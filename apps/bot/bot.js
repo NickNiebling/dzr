@@ -1,8 +1,9 @@
 const Sentry = require("./instrument");
-const { Client, GatewayIntentBits, REST, Routes, Partials } = require("discord.js");
+const { Client, Events, GatewayIntentBits, REST, Routes, Partials } = require("discord.js");
 const config = require("./config/config");
 const commands = require("./commands/slashCommands");
 const { setupKeepAliveServer } = require("./services/server");
+const { announceStartupReleases } = require("./services/startupReleases");
 const { handleInteractions } = require("./handlers/interactionHandler");
 const { handleGuildMemberAdd, handleGuildMemberUpdate } = require("./handlers/memberHandler");
 const { startScheduler } = require("./services/scheduler");
@@ -60,12 +61,13 @@ const streaming = createStreamingService({
 const streamingHandlers = createStreamingHandlers({ service: streaming, guildId: config.discord.guildId,
   adminRoleId: shared.discord.roles.admin, publicUrl: config.streaming.publicUrl, channelId: config.streaming.channelId,
   getClubRoleId: () => getClubRoleId(db) });
+
 setupKeepAliveServer({ streaming });
 
 // Register Slash Commands
 const rest = new REST({ version: "10" }).setToken(config.discord.token);
 
-(async () => {
+const slashCommandsRegistered = (async () => {
   try {
     console.log("Registering slash commands...");
     await rest.put(
@@ -73,8 +75,10 @@ const rest = new REST({ version: "10" }).setToken(config.discord.token);
       { body: commands }
     );
     console.log("✅ Slash commands registered.");
+    return true;
   } catch (error) {
     console.error("❌ Error registering commands:", error);
+    return false;
   }
 })();
 
@@ -201,7 +205,7 @@ client.on("messageDelete", (message) => handleAnnouncementDelete(message));
 client.on("voiceStateUpdate", handleVoiceStateUpdate);
 
 // Bot ready event
-client.once("ready", () => {
+client.once(Events.ClientReady, () => {
   console.log(`✅ Logged in as ${client.user.tag}`);
   warmLadderCatalog();
   
@@ -217,6 +221,18 @@ client.once("ready", () => {
   // Start the message scheduler
   startScheduler(client);
   streaming.start();
+  if (config.productionBotCommit && !shuttingDown) {
+    const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
+    announceStartupReleases({
+      client, db,
+      guildId: config.discord.guildId,
+      channelId: config.discord.itChannelId,
+      botVersion: slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
+        && client.guilds.cache.get(config.discord.guildId)?.available && config.productionBotCommit),
+      websiteUrl: `${shared.siteOrigin}/api/release`,
+      apiUrl: apiBaseUrl && `${apiBaseUrl}/release`,
+    }).catch((error) => console.error("Could not announce production releases:", error.message));
+  }
 });
 
 // Graceful shutdown handling.

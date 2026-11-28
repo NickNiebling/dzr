@@ -3871,6 +3871,14 @@ def index():
         "admin": "https://www.dzrracingseries.com/admin",
     })
 
+@app.get('/release')
+def release():
+    headers = {"Cache-Control": "no-store"}
+    revision = os.getenv("K_REVISION")
+    if os.getenv("K_SERVICE") != "zwiftpower" or not revision:
+        return "", 404, headers
+    return jsonify(service="api", version=revision), 200, headers
+
 def index_content():
     """
     API Endpoint Overview - Lists all available endpoints in this service

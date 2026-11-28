@@ -2,6 +2,8 @@ require("dotenv").config();
 const fs = require("fs");
 const path = require("path");
 const shared = require("../constants.json");
+const PRODUCTION_BOT_URL = "https://bot-tdnm.onrender.com";
+const renderCommit = process.env.RENDER_GIT_COMMIT;
 
 // The website keeps the DCU club-API login in the repo-root .env.local.
 // Use it for a local bot when the process does not already have the vars. Never override.
@@ -67,11 +69,14 @@ module.exports = {
     keepAliveUrl:
       process.env.RENDER_EXTERNAL_URL ||
       process.env.KEEP_ALIVE_URL ||
-      "https://bot-tdnm.onrender.com",
+      PRODUCTION_BOT_URL,
     keepAliveInterval: 24 * 60 * 60 * 1000, // 24 hours. Not needed anymore. Remove at some point
   },
+  productionBotCommit: process.env.RENDER_EXTERNAL_URL === PRODUCTION_BOT_URL
+    && process.env.RENDER_GIT_BRANCH === "main" && /^[a-f0-9]{40}$/.test(renderCommit || "")
+    ? renderCommit : null,
   streaming: {
-    publicUrl: process.env.STREAMING_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "https://bot-tdnm.onrender.com",
+    publicUrl: process.env.STREAMING_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || PRODUCTION_BOT_URL,
     channelId: process.env.STREAMING_CHANNEL_ID || "1196454773558345768",
     youtubeApiKey: process.env.YOUTUBE_API_KEY,
     twitchClientId: process.env.TWITCH_CLIENT_ID,
