@@ -7,5 +7,5 @@ export function GET() {
     return new Response(null, { status: 404, headers })
   }
 
-  return Response.json({ service: 'website', version, commit: process.env.VERCEL_GIT_COMMIT_SHA }, { headers })
+  return Response.json({ service: 'website', version }, { headers })
 }

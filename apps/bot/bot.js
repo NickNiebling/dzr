@@ -3,7 +3,7 @@ const { Client, Events, GatewayIntentBits, REST, Routes, Partials } = require("d
 const config = require("./config/config");
 const commands = require("./commands/slashCommands");
 const { setupKeepAliveServer } = require("./services/server");
-const { checkStartupReleases } = require("./services/startupReleases");
+const { announceStartupReleases } = require("./services/startupReleases");
 const { handleInteractions } = require("./handlers/interactionHandler");
 const { handleGuildMemberAdd, handleGuildMemberUpdate } = require("./handlers/memberHandler");
 const { startScheduler } = require("./services/scheduler");
@@ -62,34 +62,25 @@ const streamingHandlers = createStreamingHandlers({ service: streaming, guildId:
   adminRoleId: shared.discord.roles.admin, publicUrl: config.streaming.publicUrl, channelId: config.streaming.channelId,
   getClubRoleId: () => getClubRoleId(db) });
 
-let commandsRegistered = false;
-const releaseStartup = new AbortController();
-let shuttingDown = false;
-setupKeepAliveServer({
-  streaming,
-  botRelease: config.release && {
-    version: config.release.botVersion,
-    isReady: () => !shuttingDown && commandsRegistered && client.isReady()
-      && client.guilds.cache.get(config.discord.guildId)?.available === true,
-  },
-});
+setupKeepAliveServer({ streaming });
 
 // Register Slash Commands
 const rest = new REST({ version: "10" }).setToken(config.discord.token);
 
-async function registerSlashCommands() {
+const slashCommandsRegistered = (async () => {
   try {
     console.log("Registering slash commands...");
     await rest.put(
       Routes.applicationCommands(config.discord.clientId),
       { body: commands }
     );
-    commandsRegistered = true;
     console.log("✅ Slash commands registered.");
+    return true;
   } catch (error) {
     console.error("❌ Error registering commands:", error);
+    return false;
   }
-}
+})();
 
 // Handle approval reactions
 client.on("messageReactionAdd", async (reaction, user) => {
@@ -230,23 +221,17 @@ client.once(Events.ClientReady, () => {
   // Start the message scheduler
   startScheduler(client);
   streaming.start();
-  if (config.release && !shuttingDown) {
+  if (config.productionBotCommit && !shuttingDown) {
     const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
-    void checkStartupReleases({
-      db,
-      rest: new REST({ version: "10", timeout: 8000, retries: 0, rejectOnRateLimit: () => true })
-        .setToken(config.discord.token),
-      botUserId: client.user.id,
+    announceStartupReleases({
+      client, db,
       guildId: config.discord.guildId,
       channelId: config.discord.itChannelId,
-      botVersion: config.release.botVersion,
-      signal: releaseStartup.signal,
-      urls: {
-        website: `${config.release.websiteUrl}/api/release`,
-        api: apiBaseUrl && `${apiBaseUrl}/release`,
-        bot: `${config.release.botUrl}/release`,
-      },
-    });
+      botVersion: slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
+        && client.guilds.cache.get(config.discord.guildId)?.available && config.productionBotCommit),
+      websiteUrl: `${shared.siteOrigin}/api/release`,
+      apiUrl: apiBaseUrl && `${apiBaseUrl}/release`,
+    }).catch((error) => console.error("Could not announce production releases:", error.message));
   }
 });
 
@@ -255,11 +240,11 @@ client.once(Events.ClientReady, () => {
 // summarised with an OpenAI call each, which takes far longer than the old 2-second exit.
 const SHUTDOWN_STATS_MS = 2000;
 const SHUTDOWN_MAX_MS = 20000;
+let shuttingDown = false;
 
 async function gracefulShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  releaseStartup.abort();
   streaming.stop();
   console.log('🔄 Graceful shutdown initiated...');
   forceSaveStats();
@@ -313,7 +298,6 @@ loadZwiftCatalog()
   .catch((err) => console.warn("Zwift catalog:", err?.message || err))
   .finally(() => startZwiftCatalogRefresh());
 
-registerSlashCommands();
 client.login(config.discord.token);
 
 verifyCoachKeyOrExit()

@@ -72,10 +72,9 @@ module.exports = {
       PRODUCTION_BOT_URL,
     keepAliveInterval: 24 * 60 * 60 * 1000, // 24 hours. Not needed anymore. Remove at some point
   },
-  release: process.env.RENDER_EXTERNAL_URL === PRODUCTION_BOT_URL
+  productionBotCommit: process.env.RENDER_EXTERNAL_URL === PRODUCTION_BOT_URL
     && process.env.RENDER_GIT_BRANCH === "main" && /^[a-f0-9]{40}$/.test(renderCommit || "")
-    ? { botUrl: PRODUCTION_BOT_URL, botVersion: renderCommit, websiteUrl: shared.siteOrigin }
-    : null,
+    ? renderCommit : null,
   streaming: {
     publicUrl: process.env.STREAMING_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || PRODUCTION_BOT_URL,
     channelId: process.env.STREAMING_CHANNEL_ID || "1196454773558345768",

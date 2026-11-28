@@ -4,18 +4,11 @@ const axios = require("axios");
 const config = require("../config/config");
 const { createStreamingRouter } = require("./streaming/router");
 
-function createHttpApp({ streaming, botRelease } = {}) {
+function createHttpApp({ streaming } = {}) {
   const app = express();
   // Render terminates HTTPS and forwards through one trusted proxy hop.
   app.set("trust proxy", 1);
   app.get("/", (req, res) => res.send("Bot is running!"));
-  if (botRelease) {
-    app.get("/release", (_req, res) => {
-      res.set("Cache-Control", "no-store");
-      if (!botRelease.isReady()) return res.status(503).end();
-      return res.json({ service: "bot", version: botRelease.version });
-    });
-  }
   if (streaming) app.use("/streaming", createStreamingRouter(streaming));
   Sentry.setupExpressErrorHandler(app);
   return app;
