@@ -1,8 +1,9 @@
 const Sentry = require("./instrument");
-const { Client, GatewayIntentBits, REST, Routes, Partials } = require("discord.js");
+const { Client, Events, GatewayIntentBits, REST, Routes, Partials } = require("discord.js");
 const config = require("./config/config");
 const commands = require("./commands/slashCommands");
 const { setupKeepAliveServer } = require("./services/server");
+const { checkStartupReleases } = require("./services/startupReleases");
 const { handleInteractions } = require("./handlers/interactionHandler");
 const { handleGuildMemberAdd, handleGuildMemberUpdate } = require("./handlers/memberHandler");
 const { startScheduler } = require("./services/scheduler");
@@ -60,23 +61,35 @@ const streaming = createStreamingService({
 const streamingHandlers = createStreamingHandlers({ service: streaming, guildId: config.discord.guildId,
   adminRoleId: shared.discord.roles.admin, publicUrl: config.streaming.publicUrl, channelId: config.streaming.channelId,
   getClubRoleId: () => getClubRoleId(db) });
-setupKeepAliveServer({ streaming });
+
+let commandsRegistered = false;
+const releaseStartup = new AbortController();
+let shuttingDown = false;
+setupKeepAliveServer({
+  streaming,
+  botRelease: config.release && {
+    version: config.release.botVersion,
+    isReady: () => !shuttingDown && commandsRegistered && client.isReady()
+      && client.guilds.cache.get(config.discord.guildId)?.available === true,
+  },
+});
 
 // Register Slash Commands
 const rest = new REST({ version: "10" }).setToken(config.discord.token);
 
-(async () => {
+async function registerSlashCommands() {
   try {
     console.log("Registering slash commands...");
     await rest.put(
       Routes.applicationCommands(config.discord.clientId),
       { body: commands }
     );
+    commandsRegistered = true;
     console.log("✅ Slash commands registered.");
   } catch (error) {
     console.error("❌ Error registering commands:", error);
   }
-})();
+}
 
 // Handle approval reactions
 client.on("messageReactionAdd", async (reaction, user) => {
@@ -201,7 +214,7 @@ client.on("messageDelete", (message) => handleAnnouncementDelete(message));
 client.on("voiceStateUpdate", handleVoiceStateUpdate);
 
 // Bot ready event
-client.once("ready", () => {
+client.once(Events.ClientReady, () => {
   console.log(`✅ Logged in as ${client.user.tag}`);
   warmLadderCatalog();
   
@@ -217,6 +230,24 @@ client.once("ready", () => {
   // Start the message scheduler
   startScheduler(client);
   streaming.start();
+  if (config.release && !shuttingDown) {
+    const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
+    void checkStartupReleases({
+      db,
+      rest: new REST({ version: "10", timeout: 8000, retries: 0, rejectOnRateLimit: () => true })
+        .setToken(config.discord.token),
+      botUserId: client.user.id,
+      guildId: config.discord.guildId,
+      channelId: config.discord.itChannelId,
+      botVersion: config.release.botVersion,
+      signal: releaseStartup.signal,
+      urls: {
+        website: `${config.release.websiteUrl}/api/release`,
+        api: apiBaseUrl && `${apiBaseUrl}/release`,
+        bot: `${config.release.botUrl}/release`,
+      },
+    });
+  }
 });
 
 // Graceful shutdown handling.
@@ -224,11 +255,11 @@ client.once("ready", () => {
 // summarised with an OpenAI call each, which takes far longer than the old 2-second exit.
 const SHUTDOWN_STATS_MS = 2000;
 const SHUTDOWN_MAX_MS = 20000;
-let shuttingDown = false;
 
 async function gracefulShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  releaseStartup.abort();
   streaming.stop();
   console.log('🔄 Graceful shutdown initiated...');
   forceSaveStats();
@@ -282,6 +313,7 @@ loadZwiftCatalog()
   .catch((err) => console.warn("Zwift catalog:", err?.message || err))
   .finally(() => startZwiftCatalogRefresh());
 
+registerSlashCommands();
 client.login(config.discord.token);
 
 verifyCoachKeyOrExit()
