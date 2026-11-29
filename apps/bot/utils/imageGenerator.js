@@ -124,10 +124,10 @@ function drawRiderStatsText(ctx, value, x, y, maxWidth) {
 
 async function generateSingleRiderStatsImage(rider) {
   const hasZftp = rider.zFTP.watts != null || rider.zFTP.wkg != null;
-  const hasZwiftPowerFtp = rider.ftp.watts != null || rider.ftp.wkg != null;
-  const zwiftPowerFtpRow = ["ZwiftPower FTP", formatMetric(rider.ftp)];
-  const ftpRow = !hasZftp && hasZwiftPowerFtp
-    ? zwiftPowerFtpRow
+  const hasLastRaceZftp = rider.ftp.watts != null || rider.ftp.wkg != null;
+  const lastRaceZftpRow = ["zFTP (last race)", formatMetric(rider.ftp)];
+  const ftpRow = !hasZftp && hasLastRaceZftp
+    ? lastRaceZftpRow
     : ["zFTP", formatMetric(rider.zFTP)];
 
   const rows = [
@@ -138,7 +138,7 @@ async function generateSingleRiderStatsImage(rider) {
     ["ZRL", rider.zrl.label, true],
     ftpRow,
     ["zMAP", formatMetric(rider.zMAP)],
-    ...(hasZftp && hasZwiftPowerFtp ? [zwiftPowerFtpRow] : []),
+    ...(hasZftp && hasLastRaceZftp ? [lastRaceZftpRow] : []),
     ["30s", formatMetric(rider.power.w30)],
     ["1m", formatMetric(rider.power.w60)],
     ["5m", formatMetric(rider.power.w300)],
