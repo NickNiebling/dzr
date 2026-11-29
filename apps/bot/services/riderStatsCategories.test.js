@@ -57,17 +57,17 @@ test("Ladder keeps the Max30 rating when its category details are missing", () =
   });
 });
 
-test("Rider Stats keeps the ZRL category provisional and excludes estimated metrics", async () => {
-  const { zrl, zFTP, zMAP } = await getRiderStatsCategories({
+test("Rider Stats omits zMAP and keeps ZRL provisional with only ZwiftPower FTP", async () => {
+  const result = await getRiderStatsCategories({
     zpCategory: "B",
     zpFTP: 245,
     weight: 70,
-    power: { w300: 301 },
+    zMAP: 301,
   });
 
-  assert.deepEqual(zrl, { category: "B", developmentEligible: null, label: "🟢 B (ZwiftPower est.)" });
-  assert.deepEqual(zFTP, { watts: null, wkg: null });
-  assert.deepEqual(zMAP, { watts: null, wkg: null });
+  assert.deepEqual(result.zrl, { category: "B", developmentEligible: null, label: "🟢 B (ZwiftPower est.)" });
+  assert.deepEqual(result.zFTP, { watts: null, wkg: null });
+  assert.equal(Object.hasOwn(result, "zMAP"), false);
 });
 
 test("Rider Stats formats live vELO with the API category number and its emoji", async () => {
