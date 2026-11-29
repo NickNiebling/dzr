@@ -59,10 +59,6 @@ async function getRiderStatsCategories(rider) {
       watts: metrics.ftpSource === "zFTP" ? metrics.ftpW : null,
       wkg: metrics.ftpSource === "zFTP" ? metrics.ftpWkg : null,
     },
-    zMAP: {
-      watts: metrics.mapSource === "zMAP" ? metrics.mapW : null,
-      wkg: metrics.mapSource === "zMAP" ? metrics.mapWkg : null,
-    },
   };
 }
 

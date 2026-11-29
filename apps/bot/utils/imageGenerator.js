@@ -137,7 +137,6 @@ async function generateSingleRiderStatsImage(rider) {
     ["vELO2", rider.velo.label, true],
     ["ZRL", rider.zrl.label, true],
     ftpRow,
-    ["zMAP", formatMetric(rider.zMAP)],
     ...(hasZftp && hasLastRaceZftp ? [lastRaceZftpRow] : []),
     ["30s", formatMetric(rider.power.w30)],
     ["1m", formatMetric(rider.power.w60)],
