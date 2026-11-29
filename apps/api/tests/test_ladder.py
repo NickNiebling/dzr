@@ -47,9 +47,11 @@ class LadderSessionCookieTest(unittest.TestCase):
         client = ladder.LadderClient("club@example.com", "secret", "s%3Aexpired")
         with mock.patch.object(client, "login") as login, \
                 mock.patch.object(client, "_get", side_effect=[_page(SIGN_IN), _page("fixtures")]), \
+                mock.patch.object(ladder.logging, "critical_error") as escalate, \
                 self.assertLogs(level="WARNING") as logs:
             self.assertEqual(client.get_page("/summary")[0], "fixtures")
         login.assert_called_once()
+        escalate.assert_not_called()
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
         self.assertFalse(client.using_session_cookie)
 
@@ -63,17 +65,13 @@ class LadderSessionCookieTest(unittest.TestCase):
         self.assertEqual(client.session.cookies.get("connect.sid"), "s%3Aabc")
         self.assertEqual(client._session_expires_at, 1796083200)
 
-    def test_expiry_and_definitive_rejection_each_alert_once(self):
+    def test_expiry_alert_is_sent_once(self):
         send = mock.Mock(return_value=True)
         expires_at = 2_000_000_000
         client = ladder.LadderClient("club@example.com", "secret", "private-cookie", send_alert=send)
         client.session.cookies.set("connect.sid", "private-cookie", domain=ladder.LADDER_HOST, path="/", expires=expires_at)
         with mock.patch.object(ladder.time, "time", return_value=expires_at - ladder.RENEWAL_WINDOW) as wall_clock, \
-                mock.patch.object(ladder.time, "monotonic", return_value=1000) as clock, \
-                mock.patch.object(client, "_get", return_value=_page("fixtures")) as fetch, \
-                mock.patch.object(client.session, "get", return_value=_page(SIGN_IN)), \
-                mock.patch.object(client.session, "post", return_value=_page("Denied", status=403)), \
-                self.assertLogs(level="WARNING"):
+                mock.patch.object(client, "_get", return_value=_page("fixtures")):
             client.get_page("/summary")
             send.assert_not_called()
             wall_clock.return_value += 1
@@ -81,15 +79,31 @@ class LadderSessionCookieTest(unittest.TestCase):
             client.get_page("/summary")
             send.assert_called_once()
             self.assertIn(f"<t:{expires_at}:R>", send.call_args.args[0])
+            self.assertNotIn("private-cookie", send.call_args.args[0])
 
-            fetch.return_value = _page(SIGN_IN)
-            for advance in (0, 1, ladder.AUTH_RETRY_INITIAL):
-                clock.return_value += advance
-                with self.assertRaises(ladder.LadderAuthError):
-                    client.get_page("/summary")
-        self.assertEqual(send.call_count, 2)
-        self.assertIn("password", send.call_args.args[0])
-        self.assertNotIn("private-cookie", str(send.call_args_list))
+    def test_rejected_cookie_escalates_failed_password_recovery(self):
+        for status in (403, 503):
+            with self.subTest(status=status):
+                send_expiry = mock.Mock()
+                client = ladder.LadderClient("club@example.com", "secret", "private-cookie", send_alert=send_expiry)
+                with mock.patch.object(ladder.time, "monotonic", return_value=1000) as clock, \
+                        mock.patch.object(client.session, "get", return_value=_page(SIGN_IN)), \
+                        mock.patch.object(client.session, "post", return_value=_page("Denied", status=status)), \
+                        mock.patch.object(ladder.logging, "critical_error") as escalate, \
+                        self.assertLogs(level="WARNING"):
+                    with self.assertRaisesRegex(ladder.LadderAuthError, f"HTTP {status}"):
+                        client.get_page("/summary")
+                    with self.assertRaisesRegex(ladder.LadderAuthError, "cooldown"):
+                        client.get_page("/summary")
+                    escalate.assert_called_once()
+                    self.assertEqual(escalate.call_args.args[0], "Ladder password sign-in failed: %s. Retrying in %d seconds")
+                    self.assertIn(ladder.RENEWAL_INSTRUCTIONS, escalate.call_args.kwargs["alert_message"])
+
+                    clock.return_value += ladder.AUTH_RETRY_INITIAL
+                    with self.assertRaisesRegex(ladder.LadderAuthError, f"HTTP {status}"):
+                        client.get_page("/summary")
+                    self.assertEqual(escalate.call_count, 2)
+                send_expiry.assert_not_called()
 
     def test_rejected_password_sign_in_logs_each_attempt_and_backs_off_until_recovery(self):
         client = ladder.LadderClient("club@example.com", "secret")
@@ -136,11 +150,13 @@ class LadderSessionCookieTest(unittest.TestCase):
         client = ladder.LadderClient("club@example.com", "secret", send_alert=send)
         with mock.patch.object(client.session, "get", return_value=_page(SIGN_IN)), \
                 mock.patch.object(client.session, "post", return_value=_page("Unavailable", status=503)), \
+                mock.patch.object(ladder.logging, "critical_error") as escalate, \
                 self.assertLogs(level="ERROR") as logs:
             with self.assertRaises(ladder.LadderAuthError) as failure:
                 client.get_page("/summary")
             self.assertEqual(failure.exception.retry_after, 300)
         self.assertIn("HTTP 503", logs.output[0])
+        escalate.assert_not_called()
         send.assert_not_called()
 
     def test_upstream_page_failure_does_not_start_auth_backoff(self):
