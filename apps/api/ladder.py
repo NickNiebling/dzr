@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from observability import critical_error
+
 LADDER_BASE = "https://ladder.cycleracing.club"
 LADDER_HOST = "ladder.cycleracing.club"
 SESSION_COOKIE = "connect.sid"
@@ -37,10 +39,9 @@ _SIGN_IN_FORM = re.compile(r'<form[^>]+id="signin"', re.I)
 
 
 class LadderAuthError(Exception):
-    def __init__(self, message: str, retry_after: int = 0, *, definitive: bool = True):
+    def __init__(self, message: str, retry_after: int = 0):
         super().__init__(message)
         self.retry_after = retry_after
-        self.definitive = definitive
 
 
 def is_allowed_path(path: str) -> bool:
@@ -72,11 +73,12 @@ class LadderClient:
         self.session.headers.update({"User-Agent": "Mozilla/5.0 (compatible; DZRBot/1.0)"})
         self.logged_in = False
         self.using_session_cookie = False
+        self._session_cookie_rejected = False
         self._retry_at = 0.0
         self._retry_delay = AUTH_RETRY_INITIAL
         self._session_expires_at = session_expires_at
         self._send_alert = send_alert
-        self._alert_after: dict[str, float] = {}
+        self._expiry_alert_after = 0.0
         self._lock = threading.Lock()
         if session_cookie:
             # A browser session works even when the site refuses the password sign-in for scripts.
@@ -100,9 +102,7 @@ class LadderClient:
         except requests.RequestException as error:
             status = error.response.status_code if error.response is not None else None
             reason = f"HTTP {status}" if status is not None else type(error).__name__
-            raise LadderAuthError(
-                f"Ladder password sign-in request failed ({reason})", definitive=status in (401, 403),
-            ) from error
+            raise LadderAuthError(f"Ladder password sign-in request failed ({reason})") from error
         if _SIGN_IN_FORM.search(res.text):
             raise LadderAuthError("Ladder returned the sign-in form after password sign-in")
         self.logged_in = True
@@ -133,6 +133,7 @@ class LadderClient:
                     if self.using_session_cookie:
                         logging.warning("LADDER_SESSION was rejected and must be renewed")
                         self.using_session_cookie = False
+                        self._session_cookie_rejected = True
                     else:
                         logging.warning("Ladder session expired; trying password sign-in")
             try:
@@ -143,9 +144,14 @@ class LadderClient:
                 error.retry_after = self._retry_delay
                 self._retry_at = time.monotonic() + self._retry_delay
                 self._retry_delay = min(self._retry_delay * 2, AUTH_RETRY_MAX)
-                logging.error("Ladder password sign-in failed: %s. Retrying in %d seconds", error, error.retry_after)
-                if error.definitive:
-                    self._notify_renewal("rejected", f"Ladder-adgang kan ikke gendannes med password. {RENEWAL_INSTRUCTIONS}")
+                log_args = ("Ladder password sign-in failed: %s. Retrying in %d seconds", error, error.retry_after)
+                if self._session_cookie_rejected:
+                    critical_error(
+                        "ladder-session-recovery-failed", *log_args,
+                        alert_message=f"Ladder-adgang kan ikke gendannes med password. {RENEWAL_INSTRUCTIONS}",
+                    )
+                else:
+                    logging.error(*log_args)
                 raise
 
     def _read_page(self, path: str):
@@ -163,6 +169,7 @@ class LadderClient:
             res = self._get(path)
             _require_authenticated_page(res)
         self._retry_delay = AUTH_RETRY_INITIAL
+        self._session_cookie_rejected = False
         if self.using_session_cookie:
             self._check_session_expiry()
         return res.text, res.headers.get("Content-Type", "text/html")
@@ -174,16 +181,16 @@ class LadderClient:
             and cookie.path == "/" and cookie.expires is not None
         ), self._session_expires_at)
         if expires_at is not None and 0 < expires_at - time.time() < RENEWAL_WINDOW:
-            self._notify_renewal("expiring", f"Ladder-sessionen udløber <t:{int(expires_at)}:R>. {RENEWAL_INSTRUCTIONS}")
+            self._notify_expiry(f"Ladder-sessionen udløber <t:{int(expires_at)}:R>. {RENEWAL_INSTRUCTIONS}")
 
-    def _notify_renewal(self, reason: str, message: str):
+    def _notify_expiry(self, message: str):
         now = time.monotonic()
-        if self._send_alert is None or now < self._alert_after.get(reason, 0):
+        if self._send_alert is None or now < self._expiry_alert_after:
             return
         # The configured cookie stays fixed for this process. Retry only failed deliveries.
-        self._alert_after[reason] = now + AUTH_RETRY_INITIAL
+        self._expiry_alert_after = now + AUTH_RETRY_INITIAL
         if self._send_alert(message):
-            self._alert_after[reason] = float("inf")
+            self._expiry_alert_after = float("inf")
 
 
 def _session_expiry() -> float | None:

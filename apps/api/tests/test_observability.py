@@ -6,11 +6,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from flask import Flask, g
+import requests
 import sentry_sdk
 from sentry_sdk.transport import Transport
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from observability import DEFAULT_DSN, init_sentry, monitor_responses
+from observability import DEFAULT_DSN, critical_error, init_sentry, monitor_responses
 
 
 class MemoryTransport(Transport):
@@ -87,6 +88,54 @@ class ObservabilityTest(unittest.TestCase):
         logging.getLogger("dzr-test").error("test logged error")
         self.assertEqual(len(self.events), 1)
         self.assertEqual(self.events[0]["level"], "error")
+
+    def test_critical_errors_always_report_and_throttle_production_discord_by_id(self):
+        with (
+            patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "test-bot-token"}, clear=True),
+            patch("firebase_admin.initialize_app"),
+            patch("firebase_admin.firestore.client"),
+            patch("observability._critical_alert_after", {}),
+            patch("observability.time.monotonic", return_value=1000) as clock,
+            patch("requests.post") as post,
+            self.assertLogs(level="ERROR") as logs,
+        ):
+            critical_error("recovery-failed", "Recovery failed: %s", "development")
+            post.assert_not_called()
+            os.environ["K_SERVICE"] = "dzr-api"
+            critical_error("recovery-failed", "Recovery failed: %s", "first attempt")
+            post.assert_called_once()
+            self.assertEqual(post.call_args.args[0], "https://discord.com/api/v10/channels/1573955623157104771/messages")
+            self.assertEqual(post.call_args.kwargs["json"]["content"], "Recovery failed: first attempt")
+
+            clock.return_value += 24 * 60 * 60 - 1
+            critical_error("recovery-failed", "Recovery still failing")
+            post.assert_called_once()
+            critical_error("other-error", "Other error")
+            self.assertEqual(post.call_count, 2)
+            clock.return_value += 1
+            critical_error("recovery-failed", "Recovery failed again")
+            self.assertEqual(post.call_count, 3)
+
+        self.assertEqual(len(logs.records), 5)
+        self.assertEqual([event["level"] for event in self.events], ["error"] * 5)
+
+    def test_failed_discord_delivery_warns_and_can_be_retried(self):
+        with (
+            patch.dict(os.environ, {"K_SERVICE": "dzr-api", "DISCORD_BOT_TOKEN": "test-bot-token"}, clear=True),
+            patch("firebase_admin.initialize_app"),
+            patch("firebase_admin.firestore.client"),
+            patch("observability._critical_alert_after", {}),
+            patch("requests.post", side_effect=[requests.Timeout(), Mock()]) as post,
+            self.assertLogs(level="WARNING") as logs,
+        ):
+            for _ in range(3):
+                critical_error("recovery-failed", "Recovery failed", alert_message="Renew the session")
+
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args.kwargs["json"]["content"], "Renew the session")
+        warnings = [record.getMessage() for record in logs.records if record.levelno == logging.WARNING]
+        self.assertEqual(warnings, ["Could not deliver a notification to #it-alerts (Timeout)"])
+        self.assertEqual([event["level"] for event in self.events], ["error"] * 3)
 
     def test_zwift_auth_cooldown_reports_once_per_account_across_routes(self):
         with (
