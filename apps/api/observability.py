@@ -18,6 +18,10 @@ _CRITICAL_ALERT_INTERVAL = 24 * 60 * 60
 _critical_alert_after: dict[str, float] = {}
 _critical_alert_lock = threading.Lock()
 
+error = logging.error
+info = logging.info
+warning = logging.warning
+
 
 def _environment() -> str:
     return os.getenv("SENTRY_ENVIRONMENT") or ("production" if os.getenv("K_SERVICE") else "development")
@@ -56,18 +60,19 @@ def send_it_alert(message: str) -> bool:
     return True
 
 
-def critical_error(error_id: str, message: str, *args, alert_message: str | None = None) -> None:
-    """Log every occurrence and throttle successful production alerts per process and error ID."""
-    logging.error(message, *args, stacklevel=2)
+def critical_error(msg: str, *args, alert_message: str | None = None, **kwargs) -> None:
+    """Log every occurrence and throttle successful production alerts by message template."""
+    kwargs["stacklevel"] = kwargs.get("stacklevel", 1) + 1
+    error(msg, *args, **kwargs)
     if _environment() != "production":
         return
     with _critical_alert_lock:
-        if time.monotonic() < _critical_alert_after.get(error_id, 0):
+        if time.monotonic() < _critical_alert_after.get(msg, 0):
             return
         if alert_message is None:
-            alert_message = message % args if args else message
+            alert_message = logging.LogRecord(__name__, logging.ERROR, __file__, 0, msg, args, None).getMessage()
         if send_it_alert(alert_message):
-            _critical_alert_after[error_id] = time.monotonic() + _CRITICAL_ALERT_INTERVAL
+            _critical_alert_after[msg] = time.monotonic() + _CRITICAL_ALERT_INTERVAL
 
 
 def monitor_responses(app):

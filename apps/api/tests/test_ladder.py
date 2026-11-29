@@ -47,7 +47,7 @@ class LadderSessionCookieTest(unittest.TestCase):
         client = ladder.LadderClient("club@example.com", "secret", "s%3Aexpired")
         with mock.patch.object(client, "login") as login, \
                 mock.patch.object(client, "_get", side_effect=[_page(SIGN_IN), _page("fixtures")]), \
-                mock.patch.object(ladder, "critical_error") as escalate, \
+                mock.patch.object(ladder.logging, "critical_error") as escalate, \
                 self.assertLogs(level="WARNING") as logs:
             self.assertEqual(client.get_page("/summary")[0], "fixtures")
         login.assert_called_once()
@@ -89,14 +89,14 @@ class LadderSessionCookieTest(unittest.TestCase):
                 with mock.patch.object(ladder.time, "monotonic", return_value=1000) as clock, \
                         mock.patch.object(client.session, "get", return_value=_page(SIGN_IN)), \
                         mock.patch.object(client.session, "post", return_value=_page("Denied", status=status)), \
-                        mock.patch.object(ladder, "critical_error") as escalate, \
+                        mock.patch.object(ladder.logging, "critical_error") as escalate, \
                         self.assertLogs(level="WARNING"):
                     with self.assertRaisesRegex(ladder.LadderAuthError, f"HTTP {status}"):
                         client.get_page("/summary")
                     with self.assertRaisesRegex(ladder.LadderAuthError, "cooldown"):
                         client.get_page("/summary")
                     escalate.assert_called_once()
-                    self.assertEqual(escalate.call_args.args[0], "ladder-session-recovery-failed")
+                    self.assertEqual(escalate.call_args.args[0], "Ladder password sign-in failed: %s. Retrying in %d seconds")
                     self.assertIn(ladder.RENEWAL_INSTRUCTIONS, escalate.call_args.kwargs["alert_message"])
 
                     clock.return_value += ladder.AUTH_RETRY_INITIAL
@@ -150,7 +150,7 @@ class LadderSessionCookieTest(unittest.TestCase):
         client = ladder.LadderClient("club@example.com", "secret", send_alert=send)
         with mock.patch.object(client.session, "get", return_value=_page(SIGN_IN)), \
                 mock.patch.object(client.session, "post", return_value=_page("Unavailable", status=503)), \
-                mock.patch.object(ladder, "critical_error") as escalate, \
+                mock.patch.object(ladder.logging, "critical_error") as escalate, \
                 self.assertLogs(level="ERROR") as logs:
             with self.assertRaises(ladder.LadderAuthError) as failure:
                 client.get_page("/summary")

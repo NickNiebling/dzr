@@ -4,7 +4,6 @@ The ladder has no API, so the club account's browser session (LADDER_SESSION) is
 form as fallback, and the bot asks this service for individual pages. The credentials therefore stay here and never
 reach the bot.
 """
-import logging
 import os
 import re
 import threading
@@ -16,7 +15,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from observability import critical_error
+import observability as logging
 
 LADDER_BASE = "https://ladder.cycleracing.club"
 LADDER_HOST = "ladder.cycleracing.club"
@@ -146,8 +145,8 @@ class LadderClient:
                 self._retry_delay = min(self._retry_delay * 2, AUTH_RETRY_MAX)
                 log_args = ("Ladder password sign-in failed: %s. Retrying in %d seconds", error, error.retry_after)
                 if self._session_cookie_rejected:
-                    critical_error(
-                        "ladder-session-recovery-failed", *log_args,
+                    logging.critical_error(
+                        *log_args,
                         alert_message=f"Ladder-adgang kan ikke gendannes med password. {RENEWAL_INSTRUCTIONS}",
                     )
                 else:

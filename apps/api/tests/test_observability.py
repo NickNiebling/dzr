@@ -89,7 +89,8 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(len(self.events), 1)
         self.assertEqual(self.events[0]["level"], "error")
 
-    def test_critical_errors_always_report_and_throttle_production_discord_by_id(self):
+    def test_critical_errors_always_report_and_throttle_production_discord_by_template(self):
+        message = "Recovery failed: %s"
         with (
             patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "test-bot-token"}, clear=True),
             patch("firebase_admin.initialize_app"),
@@ -99,24 +100,27 @@ class ObservabilityTest(unittest.TestCase):
             patch("requests.post") as post,
             self.assertLogs(level="ERROR") as logs,
         ):
-            critical_error("recovery-failed", "Recovery failed: %s", "development")
+            critical_error(message, "development")
             post.assert_not_called()
             os.environ["K_SERVICE"] = "dzr-api"
-            critical_error("recovery-failed", "Recovery failed: %s", "first attempt")
+            critical_error(message, "first attempt")
             post.assert_called_once()
             self.assertEqual(post.call_args.args[0], "https://discord.com/api/v10/channels/1573955623157104771/messages")
             self.assertEqual(post.call_args.kwargs["json"]["content"], "Recovery failed: first attempt")
 
             clock.return_value += 24 * 60 * 60 - 1
-            critical_error("recovery-failed", "Recovery still failing")
+            critical_error(message, "another attempt")
             post.assert_called_once()
-            critical_error("other-error", "Other error")
+            critical_error("Other error: %(detail)s", {"detail": "timed out"}, extra={"attempt": 1})
             self.assertEqual(post.call_count, 2)
+            self.assertEqual(post.call_args.kwargs["json"]["content"], "Other error: timed out")
             clock.return_value += 1
-            critical_error("recovery-failed", "Recovery failed again")
+            critical_error(message, "attempt next day")
             self.assertEqual(post.call_count, 3)
 
         self.assertEqual(len(logs.records), 5)
+        self.assertEqual(logs.records[2].getMessage(), "Recovery failed: another attempt")
+        self.assertEqual(logs.records[3].attempt, 1)
         self.assertEqual([event["level"] for event in self.events], ["error"] * 5)
 
     def test_failed_discord_delivery_warns_and_can_be_retried(self):
@@ -129,7 +133,7 @@ class ObservabilityTest(unittest.TestCase):
             self.assertLogs(level="WARNING") as logs,
         ):
             for _ in range(3):
-                critical_error("recovery-failed", "Recovery failed", alert_message="Renew the session")
+                critical_error("Recovery failed", alert_message="Renew the session")
 
         self.assertEqual(post.call_count, 2)
         self.assertEqual(post.call_args.kwargs["json"]["content"], "Renew the session")
