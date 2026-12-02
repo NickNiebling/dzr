@@ -144,7 +144,7 @@ Onboarding DMs, reminders and the admin outreach page share one record, `onboard
 | Companion and ZwiftPower rosters | Daily configured minute, default 04:00 Europe/Paris; `bot_state` date markers | [contentApi](../../apps/bot/services/contentApi.js), [Flask roster jobs](../../apps/api/main.py) |
 | ZwiftPower pace roles | Daily configured minute, default 07:00 Europe/Paris; **add-only**, old pace roles remain | [config](../../apps/bot/config/config.js), [zpRoleSync](../../apps/bot/services/zpRoleSync.js) |
 | Weekly routes and Fifty results | Half-hour checks; route updates through the website, result fixes through Flask | [events guide](events.md#weekly-race-application-who-updates-the-live-event) |
-| Route quiz | Configured daily probability check | [quizService](../../apps/bot/services/quizService.js) |
+| Route quiz | Configured daily probability check; scores in `quiz_leaderboard` (correct +1, wrong −1) | [quizService](../../apps/bot/services/quizService.js), [quizLeaderboard](../../apps/bot/services/quizLeaderboard.js) |
 | Coach follow-ups | Opt-in cadence; catch-up window 08:00–11:00 Europe/Copenhagen | [follow-up service](../../apps/bot/services/coachFollowUp.js), [schedule rules](../../apps/bot/services/coachFollowUpSchedule.js) |
 | Ladder optakt and match-day reminders | Internal ten-minute throttle with persisted posted IDs | [ladderJobs](../../apps/bot/services/ladder/ladderJobs.js) |
 | Announcement index sync | Once a day (`bot_state` `announcement_index_sync`); live message events update it in between | [announcementIndex](../../apps/bot/services/announcementIndex.js) |

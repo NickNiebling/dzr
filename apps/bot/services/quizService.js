@@ -11,6 +11,13 @@ const {
 const { getZwiftCatalog, loadZwiftCatalog } = require("./zwiftCatalog");
 const config = require("../config/config");
 const { renderRouteSilhouette } = require("../utils/routeMapRenderer");
+const {
+  formatLeaderboard,
+  formatScoreChange,
+  loadLeaderboard,
+  recordQuizGuess,
+  yourRankLine,
+} = require("./quizLeaderboard");
 
 const CACHE_DIR = path.join(__dirname, "..", "data", "route-latlng");
 const QUIZ_TTL_MS = 4 * 60 * 60 * 1000; // auto-close after 4 hours
@@ -136,7 +143,14 @@ async function pickQuizRoute(maxAttempts = 12) {
   throw new Error("Could not load geometry for a quiz route. Try again later.");
 }
 
-function buildQuizEmbed({ answers, imageName, resolved = null, winner = null }) {
+function quizFooter(requestedBy) {
+  const bits = [];
+  if (requestedBy) bits.push(`Requested by ${requestedBy}`);
+  bits.push("Inspired by ZwiftQuiz", "+1 correct, −1 wrong", `Closes in ${QUIZ_TTL_LABEL}`);
+  return bits.join(" · ");
+}
+
+function buildQuizEmbed({ answers, imageName, resolved = null, winner = null, leaderboard = null, requestedBy = null }) {
   const embed = new EmbedBuilder()
     .setColor(resolved ? 0x2ecc71 : 0xfc6719)
     .setTitle(resolved ? "🏁 Route revealed!" : "🗺️ Zwift Route Quiz")
@@ -144,18 +158,21 @@ function buildQuizEmbed({ answers, imageName, resolved = null, winner = null }) 
 
   if (resolved) {
     const correct = answers.find((a) => a.correct) || answers[0];
-    embed.setDescription(
+    let description =
       `**${correct.name}**\n` +
-        `${getWorldName(correct.world)} · ${correct.distance?.toFixed?.(1) ?? "?"} km · ${Math.round(correct.elevation || 0)} m\n\n` +
-        (winner
-          ? `First correct answer: <@${winner}>`
-          : "Time's up — nobody got it this round.")
-    );
+      `${getWorldName(correct.world)} · ${correct.distance?.toFixed?.(1) ?? "?"} km · ${Math.round(correct.elevation || 0)} m\n\n` +
+      (winner
+        ? `First correct answer: <@${winner}>`
+        : "Time's up — nobody got it this round.");
+    if (leaderboard) {
+      description += `\n\n**Leaderboard** (+1 / −1)\n${leaderboard}`;
+    }
+    embed.setDescription(description);
   } else {
     embed.setDescription(
-      "Which Zwift route is this?\nTap a button below. First correct answer wins!"
+      "Which Zwift route is this?\nOne guess each. First correct answer wins."
     );
-    embed.setFooter({ text: `Inspired by ZwiftQuiz · Closes in ${QUIZ_TTL_LABEL}` });
+    embed.setFooter({ text: quizFooter(requestedBy) });
   }
 
   return embed;
@@ -193,6 +210,16 @@ function removeActiveQuiz(quizId) {
   }
 }
 
+async function leaderboardText(highlightUserId = null) {
+  try {
+    const entries = await loadLeaderboard();
+    return formatLeaderboard(entries, { limit: 8, highlightUserId });
+  } catch (err) {
+    console.error("Quiz leaderboard unavailable:", err.message || err);
+    return null;
+  }
+}
+
 async function closeQuiz(quizId, { winnerId = null, reason = "timeout" } = {}) {
   const quiz = activeQuizzes.get(quizId);
   if (!quiz || quiz.resolved) return;
@@ -205,6 +232,7 @@ async function closeQuiz(quizId, { winnerId = null, reason = "timeout" } = {}) {
     imageName: quiz.imageName,
     resolved: true,
     winner: winnerId,
+    leaderboard: await leaderboardText(winnerId),
   });
 
   const components = buildAnswerButtons(quizId, quiz.answers, true);
@@ -265,12 +293,7 @@ async function postQuiz(channel, { requestedBy = null } = {}) {
   const imageName = `quiz_${quizId}.png`;
   const attachment = new AttachmentBuilder(imageBuffer, { name: imageName });
 
-  const embed = buildQuizEmbed({ answers, imageName });
-  if (requestedBy) {
-    embed.setFooter({
-      text: `Requested by ${requestedBy} · Inspired by ZwiftQuiz · Closes in ${QUIZ_TTL_LABEL}`,
-    });
-  }
+  const embed = buildQuizEmbed({ answers, imageName, requestedBy });
 
   const components = buildAnswerButtons(quizId, answers, false);
 
@@ -351,14 +374,28 @@ async function handleQuizButton(interaction) {
   }
   quiz.guesses.add(userId);
 
+  let scored = null;
+  try {
+    scored = await recordQuizGuess({ userId, correct: answer.correct });
+  } catch (err) {
+    quiz.guesses.delete(userId);
+    console.error("Quiz score update failed:", err.message || err);
+    await interaction.reply({
+      content: "Couldn't save that guess. Tap the button again.",
+      ephemeral: true,
+    });
+    return true;
+  }
+
+  const scoreLine = ` ${formatScoreChange(scored.score, scored.delta)}`;
   if (answer.correct) {
     await interaction.reply({
-      content: `✅ Correct! **${quiz.correctRoute.name}** — nice one, ${interaction.user}!`,
+      content: `✅ Correct! **${quiz.correctRoute.name}** — nice one, ${interaction.user}!${scoreLine}`,
     });
     await closeQuiz(quizId, { winnerId: userId, reason: "solved" });
   } else {
     await interaction.reply({
-      content: `❌ Not **${answer.name}**. Someone else might still get it!`,
+      content: `❌ Not **${answer.name}**.${scoreLine} Someone else might still get it!`,
       ephemeral: true,
     });
   }
@@ -411,6 +448,21 @@ async function startQuizFromMessage(message) {
     console.error("Error starting quiz from message:", err);
     await message.reply(`❌ Could not start quiz: ${err.message}`);
     return { success: false, message: err.message };
+  }
+}
+
+async function showQuizLeaderboard(interaction) {
+  try {
+    const entries = await loadLeaderboard();
+    const board = formatLeaderboard(entries, { highlightUserId: interaction.user?.id })
+      || "No scores yet. Guess on the next quiz — correct is +1, wrong is −1.";
+    const you = yourRankLine(entries, interaction.user?.id);
+    await interaction.editReply({
+      content: `🏆 **Zwift quiz leaderboard**\nCorrect +1, wrong −1. One guess per quiz.\n\n${board}\n\n${you}`,
+    });
+  } catch (err) {
+    console.error("Quiz leaderboard failed:", err.message || err);
+    await interaction.editReply({ content: "❌ Could not load the quiz leaderboard." });
   }
 }
 
@@ -475,5 +527,6 @@ module.exports = {
   handleQuizButton,
   startQuizFromInteraction,
   startQuizFromMessage,
+  showQuizLeaderboard,
   maybePostScheduledQuiz,
 };

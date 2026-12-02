@@ -788,10 +788,13 @@ const commands = [
         .setRequired(false)
     ),
 
-  // Zwift route quiz (ZwiftQuiz-style)
+  // Zwift route quiz (ZwiftQuiz-style). Correct +1, wrong −1, one guess per quiz.
   new SlashCommandBuilder()
     .setName("quiz")
     .setDescription("Post a Zwift route quiz — guess the route from the map shape"),
+  new SlashCommandBuilder()
+    .setName("quiz_leaderboard")
+    .setDescription("Quiz scores — a correct guess is +1, a wrong guess is −1"),
   // Ladder optakt (team list is stored in Firestore collection ladder_bot)
   new SlashCommandBuilder()
     .setName("ladder_teams")

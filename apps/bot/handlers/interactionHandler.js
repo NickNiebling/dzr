@@ -67,6 +67,7 @@ const {
 const {
   handleQuizButton,
   startQuizFromInteraction,
+  showQuizLeaderboard,
 } = require("../services/quizService");
 const crypto = require("crypto");
 
@@ -578,6 +579,7 @@ async function handleInteractions(interaction) {
       "process_verification": handleProcessVerification,
       "disable_verification": handleDisableVerification,
       "quiz": startQuizFromInteraction,
+      "quiz_leaderboard": showQuizLeaderboard,
       "coach": handleCoach,
       "ladder_teams": handleLadderTeams,
       "ladder_link": handleLadderLink,

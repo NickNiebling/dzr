@@ -71,5 +71,9 @@ service cloud.firestore {
     match /streaming_bot/{id} {
       allow read, write: if false;
     }
+    // Quiz scores (correct +1, wrong −1). Only the Discord bot's Admin SDK writes them.
+    match /quiz_leaderboard/{id} {
+      allow read, write: if false;
+    }
   }
 }
