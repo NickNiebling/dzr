@@ -59,7 +59,7 @@ const streaming = createStreamingService({
 });
 const streamingHandlers = createStreamingHandlers({ service: streaming, guildId: config.discord.guildId,
   adminRoleId: shared.discord.roles.admin, channelId: config.streaming.channelId,
-  streamerRoleId: config.discord.guildId === shared.discord.guildId ? "1577992177546436688" : null,
+  streamerRoleId: config.discord.guildId === shared.discord.guildId ? shared.discord.roles.streamer : null,
   getClubRoleId: () => getClubRoleId(db) });
 setupKeepAliveServer({ streaming });
 
