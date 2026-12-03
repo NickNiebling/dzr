@@ -15,17 +15,17 @@ function interaction(overrides = {}) {
     async showModal(value) { calls.push(["modal", value.toJSON()]); }, calls, ...overrides };
   return item;
 }
-function handler(service = {}) { return createStreamingHandlers({ service, guildId, adminRoleId: "admin-role", publicUrl: "https://bot.example.test", channelId: "1196454773558345768", getClubRoleId: async () => "club-role" }); }
+function handler(service = {}) { return createStreamingHandlers({ service, guildId, adminRoleId: "admin-role", channelId: "1196454773558345768", getClubRoleId: async () => "club-role" }); }
 const registration = { channels: { youtube: { url: "https://www.youtube.com/@DZR" } }, tokenHash: "never-show-this-hash", registrationId: "keep-registration-id" };
 const reply = (i) => JSON.parse(JSON.stringify(i.calls.find(([method]) => method === "edit")[1]));
 
-test("new command acknowledges privately before role and registration lookups", async () => {
-  const i = interaction({ commandName: "streaming_add_new" });
+test("streaming_add acknowledges privately before role and registration lookups", async () => {
+  const i = interaction({ commandName: "streaming_add" });
   const h = createStreamingHandlers({ service: { async getRegistration(id) {
     assert.equal(id, userId);
     assert.equal(i.deferred, true);
     return null;
-  } }, guildId, publicUrl: "https://bot.example.test", getClubRoleId: async () => {
+  } }, guildId, getClubRoleId: async () => {
     assert.equal(i.deferred, true);
     return "club-role";
   } });
@@ -35,14 +35,23 @@ test("new command acknowledges privately before role and registration lookups", 
   assert.equal(reply(i).components[0].components[0].custom_id, `streaming:channels_new:${userId}`);
 });
 
-test("new flow reuses the two-platform modal and keeps the original modal unchanged", async () => {
-  for (const [action, saveAction] of [["channels", "save"], ["channels_new", "save_new"]]) {
-    const i = interaction({ customId: `streaming:${action}:${userId}`, isButton: () => true });
-    await handler({ async getRegistration() { return null; } }).handle(i);
-    assert.equal(i.calls.length, 1);
-    assert.equal(i.calls[0][0], "modal");
-    assert.equal(i.calls[0][1].custom_id, `streaming:${saveAction}:${userId}`);
-    assert.deepEqual(i.calls[0][1].components.map((component) => component.components[0].custom_id), ["youtube", "twitch"]);
+test("enrollment button opens the two-platform modal before acknowledging the interaction", async () => {
+  const i = interaction({ customId: `streaming:channels_new:${userId}`, isButton: () => true });
+  await handler({ async getRegistration() { return null; } }).handle(i);
+  assert.equal(i.calls.length, 1);
+  const [[method, modal]] = i.calls;
+  assert.equal(method, "modal");
+  assert.equal(modal.custom_id, `streaming:save_new:${userId}`);
+  assert.deepEqual(modal.components.map((component) => component.components[0].custom_id), ["youtube", "twitch"]);
+});
+
+test("components from the retired Discord setup tell members to restart", async () => {
+  const h = handler({ getRegistration() { assert.fail(); }, enroll() { assert.fail(); } });
+  for (const entry of [{ customId: `streaming:channels:${userId}`, isButton: () => true },
+    { customId: `streaming:save:${userId}`, isModalSubmit: () => true }]) {
+    const i = interaction(entry);
+    await h.handle(i);
+    assert.equal(reply(i).content, "Start igen med /streaming_add.");
   }
 });
 
@@ -59,7 +68,7 @@ test("new enrollment returns a key privately and a generic configured guide link
       assert.deepEqual(options, { createOnly: true });
       return { registration, token: "one-time-personal-key" };
     },
-  }, guildId, publicUrl: "https://bot.example.test", setupUrl, getClubRoleId: async () => "club-role" });
+  }, guildId, setupUrl, getClubRoleId: async () => "club-role" });
   await h.handle(i);
   assert.equal(i.calls[0][1].flags, MessageFlags.Ephemeral);
   const result = reply(i);
@@ -74,9 +83,9 @@ test("new enrollment returns a key privately and a generic configured guide link
   assert.deepEqual(result.allowedMentions, { parse: [] });
 });
 
-test("existing registration and stale new components only show the guide without enrollment", async () => {
+test("existing registration and stale enrollment components open the guide without rotating the key", async () => {
   const before = structuredClone(registration);
-  for (const entry of [{ commandName: "streaming_add_new" },
+  for (const entry of [{ commandName: "streaming_add" },
     { customId: `streaming:channels_new:${userId}`, isButton: () => true },
     { customId: `streaming:save_new:${userId}`, isModalSubmit: () => true }]) {
     const i = interaction(entry);
@@ -85,6 +94,8 @@ test("existing registration and stale new components only show the guide without
     assert.equal(i.calls[0][1].flags, MessageFlags.Ephemeral);
     assert.match(result.content, /allerede tilmeldt/);
     assert.match(result.content, /nøgle og dine kanaler er uændrede/);
+    assert.match(result.content, /erstatter gemning din gamle nøgle/);
+    assert.equal(result.components[0].components[2].custom_id, `streaming:edit_channels:${userId}`);
     assert.ok(result.content.endsWith(`Din YouTube kanal: ${registration.channels.youtube.url}`));
     assert.ok(!JSON.stringify(result).includes(registration.tokenHash));
     const url = new URL(result.components[0].components[0].url);
@@ -108,35 +119,39 @@ test("a concurrent enrollment conflict recovers into guide access without return
   assert.ok(!JSON.stringify(i.calls).includes(registration.tokenHash));
 });
 
-test("new channel errors offer a retry without exposing raw errors", async () => {
-  const i = interaction({ customId: `streaming:save_new:${userId}`, isModalSubmit: () => true,
-    fields: { getTextInputValue: () => "" } });
-  await handler({ async getRegistration() { return null; }, async enroll() {
-    throw new StreamingError("missing_channels", "Angiv mindst én kanal.");
-  } }).handle(i);
-  const result = reply(i);
-  assert.equal(result.content, "Angiv mindst én kanal.");
-  assert.equal(result.components[0].components[0].custom_id, `streaming:channels_new:${userId}`);
+test("channel validation errors offer the correct retry button", async () => {
+  for (const [customId, retryAction] of [[`save_new:${userId}`, "channels_new"],
+    [`save_edit:${userId}:${registration.registrationId}`, "edit_channels"]]) {
+    const i = interaction({ customId: `streaming:${customId}`, isModalSubmit: () => true,
+      fields: { getTextInputValue: () => "" } });
+    await handler({ async getRegistration() { return null; }, async enroll() {
+      throw new StreamingError("missing_channels", "Angiv mindst én kanal.");
+    } }).handle(i);
+    const result = reply(i);
+    assert.equal(result.content, "Angiv mindst én kanal.");
+    assert.equal(result.components[0].components[0].custom_id, `streaming:${retryAction}:${userId}`);
+  }
 });
 
 test("a guide URL with credentials or query parameters is rejected before enrollment", async () => {
   for (const setupUrl of ["https://preview.example.test/streaming/setup?key=secret", "https://user:secret@preview.example.test/streaming/setup", "http://preview.example.test/streaming/setup"]) {
-    const i = interaction({ commandName: "streaming_add_new" });
+    const i = interaction({ commandName: "streaming_add" });
     const h = createStreamingHandlers({ service: { getRegistration() { assert.fail(); }, enroll() { assert.fail(); } },
-      guildId, publicUrl: "https://bot.example.test", setupUrl, getClubRoleId: async () => "club-role" });
+      guildId, setupUrl, getClubRoleId: async () => "club-role" });
     await h.handle(i);
     assert.match(reply(i).content, /midlertidigt utilgængelig/);
     assert.ok(!JSON.stringify(i.calls).includes("secret"));
   }
 });
 
-test("new commands and components reject DMs, other guilds, bots and forged owners", async () => {
+test("onboarding rejects DMs, other guilds, bots and forged owners", async () => {
   const h = handler({ getRegistration() { assert.fail(); }, enroll() { assert.fail(); } });
-  for (const overrides of [{ commandName: "streaming_add_new", guildId: null },
-    { commandName: "streaming_add_new", guildId: "other-guild" },
-    { commandName: "streaming_add_new", user: { id: userId, bot: true } },
+  for (const overrides of [{ commandName: "streaming_add", guildId: null },
+    { commandName: "streaming_add", guildId: "other-guild" },
+    { commandName: "streaming_add", user: { id: userId, bot: true } },
     { customId: "streaming:save_new:222222222222222222", isModalSubmit: () => true },
-    { customId: "streaming:channels_new:222222222222222222", isButton: () => true }]) {
+    { customId: "streaming:channels_new:222222222222222222", isButton: () => true },
+    { customId: `streaming:save_edit:222222222222222222:${registration.registrationId}`, isModalSubmit: () => true }]) {
     const i = interaction(overrides);
     await h.handle(i);
     assert.equal(i.calls[0][0], "reply");
@@ -144,91 +159,10 @@ test("new commands and components reject DMs, other guilds, bots and forged owne
   }
 });
 
-test("Club Members can start private onboarding without admin permissions", async () => {
-  const i = interaction({ commandName: "streaming_add" });
-  await handler({ async getRegistration() { return null; } }).handle(i);
-  assert.equal(i.calls[0][1].flags, MessageFlags.Ephemeral);
-  assert.equal(i.calls[1][1].components[0].toJSON().components[0].custom_id, `streaming:channels:${userId}`);
-});
-
-test("channel button opens a two-platform modal before acknowledging the interaction", async () => {
-  const i = interaction({ customId: `streaming:channels:${userId}`, isButton: () => true });
-  await handler({ async getRegistration() { return null; } }).handle(i);
-  assert.equal(i.calls[0][0], "modal");
-  assert.equal(i.calls[0][1].components.length, 2);
-});
-
-test("modal returns download and personal key privately without endpoint configuration", async () => {
-  const i = interaction({ customId: `streaming:save:${userId}`, isModalSubmit: () => true, fields: { getTextInputValue: () => "@DZR" } });
-  await handler({ async enroll(id) {
-    assert.equal(id, userId);
-    return { token: "personal-key", registration: { channels: { youtube: { url: "https://youtube.com/@DZR" } } } };
-  } }).handle(i);
-  assert.equal(i.calls[0][1].flags, MessageFlags.Ephemeral);
-  const reply = JSON.stringify(i.calls[1][1]);
-  assert.ok(reply.includes("personal-key"));
-  assert.ok(reply.includes("https://bot.example.test/streaming/dzr-stream.lua"));
-  assert.ok(!reply.includes("DZR endpoint"));
-  assert.ok(!reply.includes("https://bot.example.test/streaming/obs"));
-  assert.equal(i.calls[1][1].embeds.length, 3);
-  assert.ok(reply.includes("Downloads / Overførsler"));
-  assert.ok(reply.includes("Test forbindelse"));
-  const platforms = i.calls[1][1].embeds[1].toJSON().fields.find((field) => field.name === "Dine streamingplatforme");
-  assert.match(platforms.value, /DZR finder automatisk ud af, hvilke af dine tilmeldte YouTube- og Twitch-kanaler der er live/);
-  assert.match(platforms.value, /en eller flere platforme på samme tid/);
-  assert.ok(reply.includes("inden for fem minutter"));
-  assert.ok(!reply.includes("Vælg **YouTube** eller **Twitch**"));
-  assert.equal(i.calls[1][1].components[0].toJSON().components[0].custom_id, `streaming:status:${userId}`);
-  assert.deepEqual(i.calls[1][1].allowedMentions, { parse: [] });
-});
-
-test("onboarding with both channels and a long public URL fits Discord message limits", async () => {
-  const discordId = "11111111111111111111";
-  const token = `dzrs_${discordId}.${"a".repeat(43)}`;
-  const publicUrl = `https://${["a".repeat(63), "b".repeat(63), "c".repeat(63), "example", "test"].join(".")}`;
-  const channels = {
-    youtube: { url: `https://www.youtube.com/channel/UC${"a".repeat(22)}` },
-    twitch: { url: `https://www.twitch.tv/${"b".repeat(25)}` },
-  };
-  const i = interaction({ user: { id: discordId, username: "Rider", bot: false },
-    customId: `streaming:save:${discordId}`, isModalSubmit: () => true,
-    fields: { getTextInputValue: (platform) => channels[platform].url } });
-  const h = createStreamingHandlers({ service: { async enroll() { return { token, registration: { channels } }; } },
-    guildId, publicUrl, channelId: "1196454773558345768", getClubRoleId: async () => "club-role" });
-  await h.handle(i);
-  assert.equal(i.calls[0][1].flags, MessageFlags.Ephemeral);
-  // Serializing builders also runs discord.js's embed validation.
-  const reply = JSON.parse(JSON.stringify(i.calls[1][1]));
-  const serialized = JSON.stringify(reply);
-  for (const value of [token, `${publicUrl}/streaming/dzr-stream.lua`,
-    channels.youtube.url, channels.twitch.url]) assert.ok(serialized.includes(value));
-  assert.ok(reply.content.length <= 2000);
-  assert.ok(reply.embeds.length > 0 && reply.embeds.length <= 10);
-  let total = 0;
-  for (const embed of reply.embeds) {
-    assert.ok((embed.title || "").length <= 256);
-    assert.ok((embed.description || "").length <= 4096);
-    assert.ok((embed.fields || []).length <= 25);
-    assert.ok((embed.footer?.text || "").length <= 2048);
-    assert.ok((embed.author?.name || "").length <= 256);
-    total += (embed.title || "").length + (embed.description || "").length
-      + (embed.footer?.text || "").length + (embed.author?.name || "").length;
-    for (const field of embed.fields || []) {
-      assert.ok(field.name.length <= 256);
-      assert.ok(field.value.length <= 1024);
-      total += field.name.length + field.value.length;
-    }
-  }
-  assert.ok(total <= 6000);
-});
-
-test("forged modal owner and DM commands cannot enroll or remove other members", async () => {
-  let called = false;
-  const h = handler({ enroll() { called = true; }, remove() { called = true; } });
+test("a forged removal button cannot remove another member", async () => {
+  const h = handler({ remove() { assert.fail(); } });
   const forged = interaction({ customId: "streaming:remove:222222222222222222", isButton: () => true });
   await h.handle(forged);
-  await h.handle(interaction({ commandName: "streaming_add", guildId: null }));
-  assert.equal(called, false);
   assert.match(forged.calls[0][1].content, /dit eget flow/);
 });
 
@@ -261,11 +195,12 @@ test("Club Member self-removal is confirmed and passes only the invoking user's 
 test("Club Member role is required on command, button and modal for ordinary users and administrators", async () => {
   const h = handler({ getRegistration() { assert.fail("must reject before accessing registration"); }, enroll() { assert.fail(); }, remove() { assert.fail(); } });
   for (const permissions of [0n, PermissionsBitField.Flags.Administrator]) {
-    for (const entry of [{ commandName: "streaming_add" }, { commandName: "streaming_add_new" }, { commandName: "streaming_remove" },
-      { customId: `streaming:remove:${userId}`, isButton: () => true }, { customId: `streaming:channels:${userId}`, isButton: () => true },
-      { customId: `streaming:save:${userId}`, isModalSubmit: () => true },
+    for (const entry of [{ commandName: "streaming_add" }, { commandName: "streaming_remove" },
+      { customId: `streaming:remove:${userId}`, isButton: () => true },
       { customId: `streaming:channels_new:${userId}`, isButton: () => true },
-      { customId: `streaming:save_new:${userId}`, isModalSubmit: () => true }]) {
+      { customId: `streaming:save_new:${userId}`, isModalSubmit: () => true },
+      { customId: `streaming:edit_channels:${userId}`, isButton: () => true },
+      { customId: `streaming:save_edit:${userId}:${registration.registrationId}`, isModalSubmit: () => true }]) {
       const i = interaction({ ...entry, member: { roles: permissions ? ["verified-role", "admin-role"] : ["verified-role"] },
         memberPermissions: new PermissionsBitField(permissions) });
       await h.handle(i);
@@ -276,17 +211,15 @@ test("Club Member role is required on command, button and modal for ordinary use
 });
 
 test("missing Club Member role configuration fails closed", async () => {
-  for (const commandName of ["streaming_add", "streaming_add_new"]) {
-    const i = interaction({ commandName });
-    const h = createStreamingHandlers({ service: {}, guildId, publicUrl: "https://bot.example.test" });
-    await h.handle(i);
-    assert.match((i.calls.find(([method]) => method === "edit") || i.calls[0])[1].content, /Club Members/);
-  }
+  const i = interaction({ commandName: "streaming_add" });
+  await createStreamingHandlers({ service: {}, guildId }).handle(i);
+  assert.match(reply(i).content, /Club Members/);
 });
 
-test("both member onboarding commands are available by default; overview still requires admin", () => {
-  const commands = require("../../commands/slashCommands");
-  for (const name of ["streaming_add", "streaming_add_new", "streaming_remove"]) {
+test("the bot registers one add command and keeps the streaming command permissions", () => {
+  const commands = require("../../commands/slashCommands").filter(({ name }) => name.startsWith("streaming_"));
+  assert.deepEqual(commands.map(({ name }) => name), ["streaming_add", "streaming_remove", "streaming_overview"]);
+  for (const name of ["streaming_add", "streaming_remove"]) {
     const command = commands.find((entry) => entry.name === name);
     assert.equal(command.default_member_permissions, undefined);
     assert.equal(command.dm_permission, false);
@@ -295,24 +228,27 @@ test("both member onboarding commands are available by default; overview still r
     String(PermissionsBitField.Flags.Administrator));
 });
 
-test("browser registration authenticates through the HTTP callback and reopens without key rotation", async (t) => {
+test("browser onboarding keeps the OBS key until a member explicitly replaces it", async (t) => {
   const { memoryDb } = require("./test-support");
   const { createStore } = require("./store");
   const { createStreamingService } = require("./service");
   const { createHttpApp } = require("../server");
   const { tokenMatches } = require("./model");
   const db = memoryDb();
+  const editedChannel = { id: "UCbbbbbbbbbbbbbbbbbbbbbb", url: "https://www.youtube.com/@DZR-edited" };
   let published = 0, verified = 0;
   const service = createStreamingService({
     store: createStore(db), guildId, channelId: "1196454773558345768",
     providers: {
-      async resolveChannel() { return { id: "UCaaaaaaaaaaaaaaaaaaaaaa", ...registration.channels.youtube }; },
+      async resolveChannel(_platform, input) {
+        return input === editedChannel.url ? editedChannel : { id: "UCaaaaaaaaaaaaaaaaaaaaaa", ...registration.channels.youtube };
+      },
       async verify() { verified++; return { streams: [], state: {} }; },
     },
     publisher: { async send() { published++; return "message-id"; }, async reportError() {} },
   });
   const h = handler(service);
-  const command = interaction({ commandName: "streaming_add_new" });
+  const command = interaction({ commandName: "streaming_add" });
   await h.handle(command);
   const channels = interaction({ customId: reply(command).components[0].components[0].custom_id, isButton: () => true });
   await h.handle(channels);
@@ -350,7 +286,7 @@ test("browser registration authenticates through the HTTP callback and reopens w
   assert.match(reply(status).content, /DZR har modtaget et signal fra OBS/);
   assert.ok(!JSON.stringify(status.calls).includes(token));
 
-  const reopened = interaction({ commandName: "streaming_add_new" });
+  const reopened = interaction({ commandName: "streaming_add" });
   await handler(service).handle(reopened);
   assert.match(reply(reopened).content, /allerede tilmeldt/);
   const after = await service.getRegistration(userId);
@@ -358,4 +294,32 @@ test("browser registration authenticates through the HTTP callback and reopens w
   assert.equal(after.registrationId, stored.registrationId);
   assert.deepEqual(after.channels, stored.channels);
   assert.ok(after.lastCallbackAt >= now);
+
+  const edit = interaction({ customId: reply(reopened).components[0].components[2].custom_id, isButton: () => true });
+  await h.handle(edit);
+  const [[method, modal]] = edit.calls;
+  assert.equal(method, "modal");
+  assert.equal(modal.components[0].components[0].value, stored.channels.youtube.url);
+  assert.equal((await service.getRegistration(userId)).tokenHash, stored.tokenHash);
+
+  const replacement = { customId: modal.custom_id, isModalSubmit: () => true,
+    fields: { getTextInputValue: platform => platform === "youtube" ? editedChannel.url : "" } };
+  const replace = interaction(replacement);
+  await h.handle(replace);
+  const newToken = reply(replace).content.match(/dzrs_\d+\.[A-Za-z0-9_-]{43}/)?.[0];
+  assert.ok(newToken && newToken !== token);
+  assert.equal((await post(token)).status, 401);
+  assert.equal((await post(newToken)).status, 202);
+  const changed = await service.getRegistration(userId);
+  assert.deepEqual(changed.channels.youtube, editedChannel);
+  assert.equal(changed.createdAt, stored.createdAt);
+
+  const repeatedEdit = interaction(replacement);
+  await h.handle(repeatedEdit);
+  assert.match(reply(repeatedEdit).content, /Start igen med \/streaming_add/);
+  assert.deepEqual(await service.getRegistration(userId), changed);
+
+  await service.remove(userId);
+  await h.handle(interaction(replacement));
+  assert.equal(await service.getRegistration(userId), null);
 });
