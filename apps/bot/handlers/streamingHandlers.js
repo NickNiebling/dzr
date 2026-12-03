@@ -2,6 +2,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder
   TextInputStyle, MessageFlags, PermissionsBitField } = require("discord.js");
 const { StreamingError } = require("../services/streaming/model");
 const { createTurnQueue } = require("../services/turnQueue");
+const { setMemberRole } = require("../utils/memberRoles");
 const shared = require("../constants.json");
 
 const COMMANDS = ["streaming_add", "streaming_remove", "streaming_overview"];
@@ -32,12 +33,11 @@ function createStreamingHandlers({ service, guildId, adminRoleId, channelId, str
     const userId = interaction.user.id;
     return streamerRoleUpdates.tryEnqueue(userId, async () => {
       try {
-        const member = await interaction.guild.members.fetch(userId);
         // A newer save or removal may already have completed.
-        if (await service.getRegistration(userId)) await member.roles.add(streamerRoleId);
-        else await member.roles.remove(streamerRoleId);
+        const registered = Boolean(await service.getRegistration(userId));
+        await setMemberRole(interaction.guild, userId, streamerRoleId, registered);
       } catch (error) {
-        console.warn(`Streaming could not sync the Streamer role for ${userId}.`, error?.code);
+        console.warn(`Could not read the streaming registration for ${userId}.`, error?.code);
       }
     });
   }

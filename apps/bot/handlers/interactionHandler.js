@@ -5,6 +5,7 @@ const roleService = require("../services/roleService");
 const { linkUserZwiftId, getTodaysClubStats } = require("../services/firebase");
 const { handlePublishButton, ephemeralReplyWithPublish } = require("../utils/ephemeralStore");
 const { editTextReply } = require("../utils/interactionReply");
+const { setMemberRole } = require("../utils/memberRoles");
 const { updateKmsStatus } = require("../services/scheduler");
 const {
   handleMyZwiftId,
@@ -231,6 +232,7 @@ async function handleInteractions(interaction) {
 
     // KMS signup/withdraw toggle button
     if (interaction.isButton() && interaction.customId.startsWith("kms_toggle_role_")) {
+      const failureMessage = "❌ Kunne ikke opdatere din tilmelding. Tjek bot-rollerettigheder.";
       try {
         await interaction.deferReply({ ephemeral: true });
 
@@ -248,14 +250,12 @@ async function handleInteractions(interaction) {
         }
 
         const hasRole = member.roles.cache.has(roleId);
-
-        if (hasRole) {
-          await member.roles.remove(roleId);
-          await interaction.editReply("🚪 Du er afmeldt fra Klubmesterskab.");
-        } else {
-          await member.roles.add(roleId);
-          await interaction.editReply("✅ Du er tilmeldt Klubmesterskab.");
+        const updated = await setMemberRole(interaction.guild, interaction.user.id, roleId, !hasRole);
+        if (!updated) {
+          await interaction.editReply(failureMessage);
+          return;
         }
+        await interaction.editReply(hasRole ? "🚪 Du er afmeldt fra Klubmesterskab." : "✅ Du er tilmeldt Klubmesterskab.");
 
         // Refresh KMS status message immediately
         try {
@@ -266,7 +266,7 @@ async function handleInteractions(interaction) {
       } catch (error) {
         console.error("Error handling KMS toggle:", error);
         try {
-          await interaction.editReply("❌ Kunne ikke opdatere din tilmelding. Tjek bot-rollerettigheder.");
+          await interaction.editReply(failureMessage);
         } catch { }
       }
       return;
