@@ -1,6 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder, TextInputBuilder,
   TextInputStyle, MessageFlags, PermissionsBitField } = require("discord.js");
 const { StreamingError } = require("../services/streaming/model");
+const { createTurnQueue } = require("../services/turnQueue");
 const shared = require("../constants.json");
 
 const COMMANDS = ["streaming_add", "streaming_remove", "streaming_overview"];
@@ -22,8 +23,25 @@ function channelModal(userId, registration) {
   return modal;
 }
 
-function createStreamingHandlers({ service, guildId, adminRoleId, channelId,
+function createStreamingHandlers({ service, guildId, adminRoleId, channelId, streamerRoleId,
   setupUrl = `${shared.siteOrigin}/streaming/setup`, getClubRoleId = async () => null }) {
+  const streamerRoleUpdates = createTurnQueue({ maxWaiting: Infinity });
+
+  function syncStreamerRole(interaction) {
+    if (!streamerRoleId) return;
+    const userId = interaction.user.id;
+    return streamerRoleUpdates.tryEnqueue(userId, async () => {
+      try {
+        const member = await interaction.guild.members.fetch(userId);
+        // A newer save or removal may already have completed.
+        if (await service.getRegistration(userId)) await member.roles.add(streamerRoleId);
+        else await member.roles.remove(streamerRoleId);
+      } catch (error) {
+        console.warn(`Streaming could not sync the Streamer role for ${userId}.`, error?.code);
+      }
+    });
+  }
+
   function guideUrl() {
     let url;
     try { url = new URL(setupUrl); } catch { /* reported without logging configuration */ }
@@ -127,6 +145,7 @@ function createStreamingHandlers({ service, guildId, adminRoleId, channelId,
             const { registration, token } = await service.enroll(userId, interaction.user.username, {
               youtube: interaction.fields.getTextInputValue("youtube"), twitch: interaction.fields.getTextInputValue("twitch"),
             }, replacing ? { expectedRegistrationId: registrationId } : { createOnly: true });
+            await syncStreamerRole(interaction);
             await showGuide(interaction, url, registration, token);
           } catch (error) {
             if (replacing || !(error instanceof StreamingError) || error.code !== "registration_exists") throw error;
@@ -141,6 +160,7 @@ function createStreamingHandlers({ service, guildId, adminRoleId, channelId,
           components: [row(button("remove", userId, "Afmeld min streaming", ButtonStyle.Danger), button("cancel", userId, "Behold tilmelding", ButtonStyle.Secondary))] });
       } else if (interaction.isButton() && action === "remove") {
         const removed = await service.remove(userId);
+        await syncStreamerRole(interaction);
         await interaction.editReply({ content: removed ? "Du er afmeldt. Din nøgle virker ikke længere. Du kan nu fjerne dzr-stream.lua fra OBS." : "Du er ikke tilmeldt streaming." });
       } else if (interaction.isButton() && action === "cancel") {
         await interaction.editReply({ content: "Din tilmelding er uændret." });
