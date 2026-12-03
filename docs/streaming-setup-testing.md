@@ -2,7 +2,7 @@
 
 [Repository-opsætning](../README.md#obs-streaming) · [Streamingarkitektur](architecture/streaming.md)
 
-`/streaming_add_new` registreres ved normal botstart og bruger samme medlemskontrol, registrering, private nøgle, Lua-fil og streamingtjenester som `/streaming_add`. Eksisterende medlemmer kan genåbne guiden uden nøglerotation. Browseren kræver ikke login og modtager ingen personlig nøgle; forbindelsestesten er valgfri. Det gamle flow er uændret.
+`/streaming_add` giver Club Members en personlig OBS-nøgle ved tilmelding og et link til installationsguiden. Eksisterende medlemmer kan genåbne guiden med deres nuværende nøgle. Guiden er offentlig, og medlemmer kopierer nøglen direkte fra Discord til OBS. Forbindelsestesten er valgfri.
 
 ## Automatiske kontroller
 
@@ -27,7 +27,8 @@ npm run test:streaming-setup:browser
 
 ## Kort manuel smoke test
 
-- Opret en registrering på testserveren, og genåbn guiden: privat nøgle ved oprettelse, ingen rotation ved genåbning eller dobbelt indsendelse. Kontrollér også afvisning uden Club Member-rollen og det uændrede `/streaming_add`-flow.
+- Opret en registrering med `/streaming_add` på testserveren, og kontrollér, at nøglen kun vises i det private svar. Kontrollér, at nøglen stadig virker efter genåbning af guiden og dobbelt indsendelse af tilmeldingsformularen. Kontrollér også, at kommandoen afvises uden Club Member-rollen.
+- Vælg **Redigér kanaler og få ny nøgle** som tilmeldt medlem, og kontrollér, at de gemte kanaler er udfyldt. Gem formularen, kontrollér at den gamle nøgle afvises, og indsæt den nye nøgle i OBS.
 - Følg guiden på Windows, macOS eller Linux. Klik på “Gem DZR-script”, og kontrollér det foreslåede filnavn, browserens overskrivningsbekræftelse og guidens feedback ved annullering eller fejl. Prøv også “Download DZR-script” og bekræftelse efter flytning til en fast placering. Kontrollér også mobilvisningen.
 - Hvis scriptet allerede er indlæst, så markér det i OBS, og brug knappen ved siden af **+**, der er markeret i guiden. Kontrollér, at scriptet forsvinder fra listen, og at filen bliver liggende på computeren.
 - Indlæs Lua i OBS, og kopiér din personlige nøgle fra Discord til “DZR key”. Kontrollér, at OBS kun viser “DZR key” og “Test forbindelse”, og at scriptet ignorerer en tidligere gemt endpointindstilling. Klik eventuelt på “Test forbindelse” i OBS og derefter på “Kontrollér OBS-forbindelse” i Discord. Et nyt signal vises uden offentlig annonce. Guiden kan også afsluttes uden test. Et signal fra OBS bekræfter forbindelsen.
@@ -53,11 +54,10 @@ STREAMING_TEST_GUILD_ID=TESTSERVERENS_ID
 STREAMING_TEST_CLUB_ROLE_ID=TESTROLLENS_ID
 STREAMING_TEST_CHANNEL_ID=TESTKANALENS_ID
 STREAMING_TEST_IT_CHANNEL_ID=TEST_IT_KANALENS_ID
-STREAMING_TEST_PUBLIC_URL=https://BOT-HTTPS-ADRESSE
 STREAMING_TEST_SETUP_URL=https://WEBSITE-HTTPS-ADRESSE/streaming/setup
 ```
 
-Tilføj kun providercredentials for platforme, der testes: `YOUTUBE_API_KEY` og/eller `TWITCH_CLIENT_ID` + `TWITCH_CLIENT_SECRET`. Kør `npm run dev:streaming` fra `apps/bot` i en anden terminal. Runneren kontrollerer testappens destinationer, afviser produktionsguild og produktionsadresser og skriver medlemsrollen i emulatoren. `STREAMING_TEST_SETUP_URL` gælder kun denne runner; normal botstart kræver ingen guidekonfiguration.
+Tilføj `YOUTUBE_API_KEY` for at teste YouTube og `TWITCH_CLIENT_ID` og `TWITCH_CLIENT_SECRET` for at teste Twitch. Kør `npm run dev:streaming` fra `apps/bot` i en anden terminal. Runneren kontrollerer testappens destinationer, afviser produktionsserveren og produktionsguidens adresse og skriver medlemsrollen i emulatoren. `STREAMING_TEST_SETUP_URL` gælder for testrunneren.
 
 Website-layoutet læser også Firestore. Start derfor websitet med demo-konfiguration og emulator frem for produktionscredentials. Følgende genererer en lokal testnøgle i hukommelsen; ret `botOrigin`, og kør fra roden i en tredje terminal:
 
@@ -99,18 +99,4 @@ child.on('exit', code => { process.exitCode = code || 0 })
 NODE
 ```
 
-Åbn `/streaming/setup` uden login, og kør `/streaming_add_new` på testserveren. Til denne isolerede test bruges en lokal testkopi af Lua, hvor den faste callbackadresse i kildekoden peger på testbotten. Den distribuerede fil peger på produktionsbotten og har intet endpointfelt. Lua-transporttesten bruger samme princip med en midlertidig testkopi. Kopiér testnøglen direkte fra Discord til OBS. En separat website-preview kan også bruges med egen test-Firebase-konfiguration og `STREAMING_PUBLIC_URL` sat til testbotten; denne variabel vælger kun downloadserveren.
-
-## Sammenligning og selvstændige forbedringer
-
-Lad nogle begyndere registrere en kanal og gøre OBS klar med hvert flow i testmiljøet. Brug nye registreringer eller nulstil emulatoren imellem, da det gamle flow roterer nøglen ved gemning. Notér gennemførelse, tid, behov for hjælp, filplaceringsfejl, Discord-handlinger og valg af test; der behøves ingen analytics-infrastruktur.
-
-Disse fem forslag til det oprindelige flow er uafhængige af browserguiden og er ikke implementeret her:
-
-| Prioritet | Forslag | UX-effekt / kompleksitet |
-| --- | --- | --- |
-| 1 | Tilføj **Vis opsætning**, og adskil kanalredigering fra bekræftet nøgleskift. | Meget høj / middel |
-| 2 | Brug permanent filplacering og korte Windows/macOS-trin med billeder. | Høj / lav–middel |
-| 3 | Bevar kanalinput ved fejl, og skeln mellem forkert link, optaget kanal og driftsfejl. | Høj / middel |
-| 4 | Gør testen tydeligt valgfri, og forklar signaltid kontra verificeret offentlig livestream. | Middel–høj / lav |
-| 5 | Undersøg direkte modal inden Discord-fristen. Bevar et separat kodefelt til nøglen; almindelige Discord-knapper kan ikke kopiere vilkårlig tekst. | Middel / lav–middel |
+Kør `/streaming_add` på testserveren, og åbn `/streaming/setup` fra det private svar. Til testen bruges en lokal kopi af Lua, hvor callbackadressen i kildekoden peger på testbotten. Den distribuerede fil peger på produktionsbotten. Lua-transporttesten bruger samme princip med en midlertidig testkopi. Kopiér testnøglen direkte fra Discord til OBS. En separat website-preview kan også bruges med egen test-Firebase-konfiguration og `STREAMING_PUBLIC_URL` sat til testbottens downloadadresse.

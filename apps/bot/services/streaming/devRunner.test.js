@@ -11,17 +11,15 @@ const env = {
   STREAMING_TEST_CLUB_ROLE_ID: "444444444444444444",
   STREAMING_TEST_CHANNEL_ID: "555555555555555555",
   STREAMING_TEST_IT_CHANNEL_ID: "666666666666666666",
-  STREAMING_TEST_PUBLIC_URL: "https://test-bot.example.test",
   STREAMING_TEST_SETUP_URL: "https://test-site.example.test/streaming/setup",
 };
-const commands = ["streaming_add", "streaming_add_new", "streaming_remove", "streaming_overview", "coach"]
-  .map((name) => ({ name }));
+const streamingCommands = ["streaming_add", "streaming_remove", "streaming_overview"].map((name) => ({ name }));
+const commands = [...streamingCommands, { name: "coach" }];
 
 test("test config requires explicit isolated destinations and fixes the demo project", () => {
   const config = readTestConfig(env);
   assert.equal(config.projectId, "demo-dzr-streaming");
   assert.equal(config.port, 3001);
-  assert.equal(config.publicUrl, env.STREAMING_TEST_PUBLIC_URL);
   assert.equal(config.setupUrl, env.STREAMING_TEST_SETUP_URL);
   for (const key of Object.keys(env)) assert.throws(() => readTestConfig({ ...env, [key]: "" }));
 });
@@ -50,14 +48,11 @@ test("test config only permits loopback emulator and bounded valid ports", () =>
   }
 });
 
-test("test URLs cannot contain credentials, query keys, fragments or unexpected paths", () => {
-  for (const url of ["http://localhost:3001", "https://user:secret@test.example.test", "https://test.example.test?key=secret", "https://test.example.test/#secret", "https://test.example.test/streaming"]) {
-    assert.throws(() => readTestConfig({ ...env, STREAMING_TEST_PUBLIC_URL: url }));
-  }
-  for (const url of ["https://test.example.test", "https://test.example.test/streaming/setup?key=secret", "https://test.example.test/streaming/setup#secret"]) {
+test("the test guide URL requires HTTPS and the setup path without credentials, queries or fragments", () => {
+  for (const url of ["http://test.example.test/streaming/setup", "https://user:secret@test.example.test/streaming/setup",
+    "https://test.example.test", "https://test.example.test/streaming/setup?key=secret", "https://test.example.test/streaming/setup#secret"]) {
     assert.throws(() => readTestConfig({ ...env, STREAMING_TEST_SETUP_URL: url }));
   }
-  assert.throws(() => readTestConfig({ ...env, STREAMING_TEST_PUBLIC_URL: "https://bot-tdnm.onrender.com" }));
   assert.throws(() => readTestConfig({ ...env, STREAMING_TEST_SETUP_URL: `${shared.siteOrigin}/streaming/setup` }));
 });
 
@@ -84,7 +79,7 @@ test("command setup verifies application and destinations before guild-only regi
   const registration = calls.at(-1);
   assert.equal(registration[0], "put");
   assert.equal(registration[1], `commands/${config.clientId}/${config.guildId}`);
-  assert.deepEqual(registration[2].body.map((item) => item.name), commands.slice(0, 4).map((item) => item.name));
+  assert.deepEqual(registration[2].body, streamingCommands);
   assert.equal(calls.filter(([method]) => method === "put").length, 1);
 });
 
@@ -104,7 +99,7 @@ test("mismatched bot token, foreign channels and missing role cannot register co
 });
 
 test("test command allowlist refuses missing commands and excludes unrelated bot features", () => {
-  assert.equal(testCommands(commands).length, 4);
+  assert.deepEqual(testCommands(commands), streamingCommands);
   assert.throws(() => testCommands(commands.slice(1)));
   assert.throws(() => testCommands([...commands, commands[0]]));
 });

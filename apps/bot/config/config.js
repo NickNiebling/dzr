@@ -71,7 +71,6 @@ module.exports = {
     keepAliveInterval: 24 * 60 * 60 * 1000, // 24 hours. Not needed anymore. Remove at some point
   },
   streaming: {
-    publicUrl: process.env.STREAMING_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "https://bot-tdnm.onrender.com",
     channelId: process.env.STREAMING_CHANNEL_ID || "1196454773558345768",
     youtubeApiKey: process.env.YOUTUBE_API_KEY,
     twitchClientId: process.env.TWITCH_CLIENT_ID,

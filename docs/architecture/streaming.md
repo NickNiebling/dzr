@@ -56,13 +56,11 @@ The member installs Lua in OBS Studio. OBS dispatches frontend events and timer 
 
 ## Member and administrator flows
 
-`/streaming_add` opens private onboarding for members holding the configured Club Member role (`system_settings/global.membership.clubMemberRoleId`). Add and remove are visible by default and check the role at command and effectful component submission, including for administrators. Members enter YouTube/Twitch channels and receive a generic Lua download and personal key. The callback address is fixed in Lua; OBS has no endpoint field and ignores previously saved endpoint settings. Saving again replaces channels and rotates the key. Only its SHA-256 hash is stored, so a lost key requires another enrollment.
+`/streaming_add` opens private onboarding for members holding the configured Club Member role (`system_settings/global.membership.clubMemberRoleId`). Add and remove are visible by default and check the role when members run a command or submit a component that changes their registration, including for administrators. New members enter at least one YouTube or Twitch channel and receive a personal OBS key and a link to the browser guide.
 
 YouTube channel links may include sharing parameters, which are discarded. Members can also paste a YouTube video link: the provider resolves its video ID with `videos.list`, then fetches the channel with `channels.list`. Enrollment stores the channel ID and prefers the channel's handle URL, falling back to its `/channel/UC…` URL. Resolution never uses search or fetches a user-supplied URL.
 
-The private OBS guide separates downloading `dzr-stream.lua`, opening **Tools / Værktøjer → Scripts**, clicking **+**, and selecting the file from **Downloads / Overførsler**. It explains the **DZR key** field and how DZR automatically checks registered channels, including simultaneous streams. It then directs members to test in OBS and confirm the signal time in Discord. Keys are delivered in ephemeral replies, which can disappear; they are not ordinary DMs and the guide does not promise search-based recovery.
-
-`/streaming_add_new` registers at normal bot startup and adds a browser guide using the same Club Member checks, modal, enrollment service, registration records, private keys and Lua distribution. New registrations get a private one-time key and guide link. Existing registrations reopen the guide without enrollment or key rotation. A `createOnly` transaction guard also preserves the registration on duplicate/stale form submissions. The original command keeps its messages and rotation behavior.
+Existing members reopen the guide without changing channels or rotating the key. A transaction guard preserves the registration on duplicate or stale enrollment submissions. Choosing **Redigér kanaler og få ny nøgle** opens a prefilled form, and saving it replaces the channels and rotates the key. Discord delivers the new key in an ephemeral reply. Firestore stores only its SHA-256 hash.
 
 `/streaming_remove` revokes the invoking Club Member's key and sessions. Losing the role blocks enrollment/removal commands and their effectful components; it does not itself delete an existing registration. Leaving the guild revokes enrollment. `/streaming_overview [page]` requires Administrator or the configured DZR Admin role and shows Discord users, channel links, last verified live starts, broadcast links and errors. Responses are private and components are bound to their owner.
 
@@ -122,9 +120,9 @@ The public [setup page](../../app/streaming/setup/page.tsx) requires no browser 
 
 The [website download route](../../app/api/streaming/script/route.ts) requests the bot's existing Lua download server-side. The download origin defaults to `https://bot-tdnm.onrender.com`; optional `STREAMING_PUBLIC_URL` overrides this origin, and invalid overrides fail closed. This does not change the callback address embedded in Lua. The route does not forward browser credentials or accept a destination from the request. It rejects failed, empty, oversized or invalid script downloads. This avoids browser CORS restrictions without a second script copy or extra backend service.
 
-The guide URL is generic: no key, Discord ID or registration session is appended. Members copy the private Discord key directly into OBS. Reopening the guide neither reads nor rotates a key. The guide explains that replacing a lost key through the original `/streaming_add` invalidates the old one. No key enters browser state, persistent storage, analytics or screenshots.
+Everyone opens the same guide URL. Members copy the key directly from their private Discord reply into OBS. The guide has no key field or storage.
 
-Finishing the guide and saving a file are distinct from a verified connection. The optional test still uses **Test forbindelse** in OBS and the existing private Discord status button; the browser does not poll personal status or mark a connection verified. No platform selector is added: upstream's automatic registered-channel discovery remains in use. [Testing and comparison](../streaming-setup-testing.md) covers automated checks, manual smoke testing and independent improvements to the original flow.
+To verify a connection, members can use **Test forbindelse** in OBS and confirm the signal time with the private **Kontrollér OBS-forbindelse** button in Discord. The testing guide covers automated checks and a manual smoke test. [Testing guide](../streaming-setup-testing.md)
 
 ## Callback and verification contract
 

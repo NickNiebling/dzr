@@ -3,7 +3,7 @@
 const shared = require("../constants.json");
 
 const PROJECT_ID = "demo-dzr-streaming";
-const COMMAND_NAMES = ["streaming_add", "streaming_add_new", "streaming_remove", "streaming_overview"];
+const COMMAND_NAMES = ["streaming_add", "streaming_remove", "streaming_overview"];
 
 class TestConfigurationError extends Error {}
 
@@ -18,16 +18,6 @@ function readTestConfig(env = process.env) {
     if (!/^\d{17,20}$/.test(value)) throw new TestConfigurationError(`${name} skal være et Discord-id.`);
     return value;
   };
-  const httpsUrl = (name, pathname) => {
-    let url;
-    try { url = new URL(required(name)); } catch { /* Rejected below; never print supplied URLs. */ }
-    if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash
-      || url.pathname.replace(/\/$/, "") !== pathname) {
-      throw new TestConfigurationError(`${name} skal være en HTTPS-adresse med stien ${pathname || "/"} uden login eller parametre.`);
-    }
-    return url;
-  };
-
   const emulatorHost = required("FIRESTORE_EMULATOR_HOST");
   const emulator = /^(localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})$/.exec(emulatorHost);
   if (!emulator || Number(emulator[2]) > 65535) {
@@ -49,23 +39,27 @@ function readTestConfig(env = process.env) {
     || Object.values(shared.discord.roles).includes(clubRoleId)) {
     throw new TestConfigurationError("Brug rolle- og kanal-id'er fra testserveren.");
   }
-  const publicUrl = httpsUrl("STREAMING_TEST_PUBLIC_URL", "").origin;
-  const setup = httpsUrl("STREAMING_TEST_SETUP_URL", "/streaming/setup");
-  if (publicUrl === "https://bot-tdnm.onrender.com" || setup.origin === new URL(shared.siteOrigin).origin) {
-    throw new TestConfigurationError("Testadresser må ikke pege på DZR's produktionsbot eller website.");
+  let setup;
+  try { setup = new URL(required("STREAMING_TEST_SETUP_URL")); } catch { /* Rejected below without logging the URL. */ }
+  if (!setup || setup.protocol !== "https:" || setup.username || setup.password || setup.search || setup.hash
+    || setup.pathname.replace(/\/$/, "") !== "/streaming/setup") {
+    throw new TestConfigurationError("STREAMING_TEST_SETUP_URL skal være en HTTPS-adresse med stien /streaming/setup uden login eller parametre.");
+  }
+  if (setup.origin === new URL(shared.siteOrigin).origin) {
+    throw new TestConfigurationError("Testguiden må ikke pege på DZR's produktionswebsite.");
   }
   const setupUrl = setup.href;
   const port = Number(env.STREAMING_TEST_PORT || 3001);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new TestConfigurationError("STREAMING_TEST_PORT skal være et portnummer mellem 1 og 65535.");
   }
-  return { projectId: PROJECT_ID, emulatorHost, token, clientId, guildId, clubRoleId, channelId, itChannelId, publicUrl, setupUrl, port };
+  return { projectId: PROJECT_ID, emulatorHost, token, clientId, guildId, clubRoleId, channelId, itChannelId, setupUrl, port };
 }
 
 function testCommands(commands) {
   const selected = commands.filter((command) => COMMAND_NAMES.includes(command.name));
   if (selected.length !== COMMAND_NAMES.length || new Set(selected.map((command) => command.name)).size !== COMMAND_NAMES.length) {
-    throw new TestConfigurationError("Teststarteren kræver de fire streamingkommandoer.");
+    throw new TestConfigurationError("Teststarteren kræver alle streamingkommandoer.");
   }
   return selected;
 }
@@ -139,7 +133,7 @@ async function main() {
       guildId: config.guildId, channelId: config.channelId,
     });
     const handlers = createStreamingHandlers({
-      service: streaming, guildId: config.guildId, publicUrl: config.publicUrl,
+      service: streaming, guildId: config.guildId,
       setupUrl: config.setupUrl, channelId: config.channelId,
       getClubRoleId: async () => (await membership.get()).data()?.membership?.clubMemberRoleId || null,
     });
