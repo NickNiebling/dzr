@@ -157,6 +157,44 @@ export async function fetchRiderdata(id: string): Promise<RiderData | null> {
     }
 }
 
+type RiderDemographics = Pick<ClubRiderData, 'age' | 'gender'> & { observedAt: string };
+
+export async function fetchRiderDemographics(ids: readonly number[]): Promise<Map<number, RiderDemographics> | null> {
+  const riders = new Map<number, RiderDemographics>();
+  if (!ids.length) return riders;
+
+  const authKey = process.env.ZR_AUTH_KEY;
+  if (!authKey) return null;
+
+  try {
+    for (let offset = 0; offset < ids.length; offset += 1000) {
+      const batch = ids.slice(offset, offset + 1000);
+      const response = await fetch('https://api.zwiftracing.app/api/public/riders', {
+        method: 'POST',
+        headers: { Authorization: authKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(batch),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) return null;
+
+      const data: unknown = await response.json();
+      if (!Array.isArray(data)) return null;
+
+      const observedAt = new Date().toISOString();
+      const requested = new Set(batch);
+      for (const rider of data as (ClubRiderData | null)[]) {
+        if (rider && requested.has(rider.riderId)) {
+          riders.set(rider.riderId, { age: rider.age, gender: rider.gender, observedAt });
+        }
+      }
+    }
+    return riders;
+  } catch {
+    return null;
+  }
+}
+
   export interface ClubData {
     race: {
       current: {

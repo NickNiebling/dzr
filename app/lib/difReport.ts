@@ -1,0 +1,280 @@
+type DemographicGender = 'male' | 'female' | 'other'
+
+type AgeBand = { min: number; max: number | null }
+type BirthYearRange = { earliest: number | null; latest: number }
+
+type AgeObservation = {
+  ageBand: AgeBand
+  observedAt: string
+  sourceAsOf: string | null
+}
+
+export type MemberDemographics = {
+  zwiftId: string
+  gender: DemographicGender | null
+  genderSource: 'zwiftRacing' | 'companion' | null
+  ageHistory: AgeObservation[]
+  birthYear: number | null
+  updatedAt: string
+}
+
+const zwiftRacingAgeBands: Record<string, AgeBand> = {
+  jnr: { min: 0, max: 18 },
+  u23: { min: 0, max: 22 },
+  snr: { min: 23, max: 29 },
+  mas: { min: 30, max: 39 },
+  vet: { min: 40, max: 49 },
+  '50+': { min: 50, max: 59 },
+  '60+': { min: 60, max: 69 },
+  '70+': { min: 70, max: 79 },
+  '80+': { min: 80, max: 89 },
+  '90+': { min: 90, max: null },
+}
+
+function normalizeAgeBand(value: unknown): AgeBand | null {
+  if (typeof value !== 'string') return null
+  const age = value.trim().toLowerCase()
+  if (Object.hasOwn(zwiftRacingAgeBands, age)) return zwiftRacingAgeBands[age]
+
+  const range = age.match(/^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/)
+  if (range && Number(range[1]) <= Number(range[2])) {
+    return { min: Number(range[1]), max: Number(range[2]) }
+  }
+  const openRange = age.match(/^(\d{1,3})\s*\+$/)
+  return openRange ? { min: Number(openRange[1]), max: null } : null
+}
+
+export function normalizeGender(value: unknown): DemographicGender | null {
+  if (typeof value !== 'string') return null
+  const gender = value.trim().toLowerCase()
+  if (['m', 'male'].includes(gender)) return 'male'
+  if (['f', 'female'].includes(gender)) return 'female'
+  if (['other', 'other gender identity', 'non-binary', 'nonbinary', 'non binary'].includes(gender)) return 'other'
+  return null
+}
+
+function utcDay(value: string | null | undefined): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}(?:$|T.*(?:Z|[+-]\d{2}:\d{2})$)/.test(value)) return null
+  const day = value.slice(0, 10)
+  const calendarDay = new Date(day)
+  const timestamp = new Date(value)
+  if (!Number.isFinite(calendarDay.getTime()) || !Number.isFinite(timestamp.getTime())) return null
+  if (calendarDay.toISOString().slice(0, 10) !== day) return null
+  return timestamp.toISOString().slice(0, 10)
+}
+
+function recordedSourceDay(sourceAsOf: string | null, observedAt: string): string | null {
+  if (!sourceAsOf || !utcDay(observedAt) || Date.parse(sourceAsOf) > Date.parse(observedAt)) return null
+  return utcDay(sourceAsOf)
+}
+
+// Clamp leap-day birthdays. On February 28 in a non-leap year, either
+// anniversary convention is possible, so include February 29 at the upper bound.
+function birthDateCutoff(day: string, age: number, upper: boolean) {
+  const date = new Date(day)
+  const month = date.getUTCMonth()
+  const year = date.getUTCFullYear() - age
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  const mayIncludeLeapDay = upper && month === 1 && date.getUTCDate() === 28 &&
+    new Date(Date.UTC(date.getUTCFullYear(), 2, 0)).getUTCDate() === 28
+  return Date.UTC(year, month, Math.min(lastDay, mayIncludeLeapDay ? 29 : date.getUTCDate()))
+}
+
+export function possibleBirthYears(ageHistory: AgeObservation[], forReport = false): BirthYearRange | null {
+  let earliest = -Infinity
+  let latest = Infinity
+  let undatedLatest = Infinity
+  for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
+    const sourceDay = recordedSourceDay(sourceAsOf, observedAt)
+    if (!sourceDay) {
+      // The rider had already reached the band's minimum age by retrieval.
+      const day = utcDay(observedAt)
+      if (day) undatedLatest = Math.min(undatedLatest, Number(day.slice(0, 4)) - ageBand.min)
+      continue
+    }
+    latest = Math.min(latest, birthDateCutoff(sourceDay, ageBand.min, true))
+    if (ageBand.max !== null) {
+      earliest = Math.max(earliest, birthDateCutoff(sourceDay, ageBand.max + 1, false) + 86_400_000)
+    }
+  }
+  if (earliest > latest) return null
+  if (!Number.isFinite(latest)) {
+    return forReport && Number.isFinite(undatedLatest) ? { earliest: null, latest: undatedLatest } : null
+  }
+  return {
+    earliest: Number.isFinite(earliest) ? new Date(earliest).getUTCFullYear() : null,
+    latest: new Date(latest).getUTCFullYear(),
+  }
+}
+
+export function mergeMemberDemographics(
+  previous: MemberDemographics | undefined,
+  input: {
+    zwiftId: string
+    age?: unknown
+    gender?: unknown
+    companionGender?: unknown
+    sourceAsOf?: string | null
+    observedAt: string
+  },
+): MemberDemographics {
+  const existing = previous?.zwiftId === input.zwiftId ? previous : undefined
+  const isLatest = !existing || input.observedAt >= existing.updatedAt
+  let gender = existing?.gender ?? null
+  let genderSource = existing?.genderSource ?? null
+  const zwiftRacingGender = normalizeGender(input.gender)
+  const companionGender = normalizeGender(input.companionGender)
+  if (zwiftRacingGender && (isLatest || genderSource !== 'zwiftRacing')) {
+    gender = zwiftRacingGender
+    genderSource = 'zwiftRacing'
+  } else if (companionGender && genderSource !== 'zwiftRacing' && (isLatest || !gender)) {
+    gender = companionGender
+    genderSource = 'companion'
+  }
+
+  let ageHistory = existing?.ageHistory ?? []
+  const ageBand = normalizeAgeBand(input.age)
+  const observationDay = utcDay(input.observedAt)
+  const sourceDay = recordedSourceDay(input.sourceAsOf ?? null, input.observedAt)
+  if (ageBand && observationDay && !ageHistory.some(observation =>
+    observation.ageBand.min === ageBand.min && observation.ageBand.max === ageBand.max &&
+    utcDay(observation.observedAt) === observationDay && utcDay(observation.sourceAsOf) === sourceDay
+  )) {
+    const sourceAsOf = sourceDay ? input.sourceAsOf ?? null : null
+    ageHistory = [...ageHistory, { ageBand, observedAt: input.observedAt, sourceAsOf }]
+      .sort((a, b) => a.observedAt.localeCompare(b.observedAt))
+  }
+  if (existing && ageHistory === existing.ageHistory && gender === existing.gender && genderSource === existing.genderSource) {
+    return existing
+  }
+
+  const years = possibleBirthYears(ageHistory)
+  return {
+    zwiftId: input.zwiftId,
+    gender,
+    genderSource,
+    ageHistory,
+    birthYear: years && years.earliest === years.latest ? years.latest : null,
+    updatedAt: isLatest ? input.observedAt : existing.updatedAt,
+  }
+}
+
+type FirestoreRecord = Record<string, unknown> & { id: string }
+
+const AGE_GROUPS = [
+  { ageGroup: '0–6', max: 6 },
+  { ageGroup: '7–12', max: 12 },
+  { ageGroup: '13–18', max: 18 },
+  { ageGroup: '19–24', max: 24 },
+  { ageGroup: '25–39', max: 39 },
+  { ageGroup: '40–59', max: 59 },
+  { ageGroup: '60–69', max: 69 },
+  { ageGroup: '70+', max: Infinity },
+]
+
+function memberId(value: unknown): string {
+  const id = typeof value === 'string' ? value.trim() : ''
+  return id === 'unknown' || id.includes('/') ? '' : id
+}
+
+function paymentDate(value: unknown): Date | null {
+  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
+    value = value.toDate()
+  }
+  const date = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null
+  return date && Number.isFinite(date.getTime()) ? date : null
+}
+
+function paymentYears(payment: FirestoreRecord): number[] {
+  // Legacy payment records only provide the final covered year.
+  const years = Array.isArray(payment.coversYears) && payment.coversYears.length
+    ? payment.coversYears
+    : [payment.coveredThroughYear]
+  return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100)
+}
+
+function threeMonthsAfter(start: Date): number {
+  const year = start.getUTCFullYear()
+  const month = start.getUTCMonth() + 3
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return Date.UTC(year, month, Math.min(start.getUTCDate(), lastDay))
+}
+
+export function getDifEligibility(
+  payments: readonly FirestoreRecord[],
+  memberships: readonly FirestoreRecord[],
+  year: number,
+  now = new Date(),
+): { eligibleIds: string[]; reportingYears: number[] } {
+  const currentYear = now.getUTCFullYear()
+  const reportingYears = new Set([currentYear])
+  const eligibleIds = new Set<string>()
+  const startOfYear = Date.UTC(year, 0, 1)
+  const endOfCoverage = Math.min(now.getTime(), Date.UTC(year + 1, 0, 1))
+  const membershipByPayment = new Map<string, string>()
+
+  // The rollup can identify a legacy payment by reference. Tenure comes from
+  // the payment history, including records for members who have since left.
+  for (const membership of memberships) {
+    const id = memberId(membership.userId) || memberId(membership.id)
+    const paymentId = typeof membership.lastPaymentId === 'string' ? membership.lastPaymentId.trim() : ''
+    if (!id || !paymentId) continue
+    const previousId = membershipByPayment.get(paymentId)
+    membershipByPayment.set(paymentId, previousId === undefined || previousId === id ? id : '')
+  }
+
+  for (const payment of payments) {
+    if (String(payment.status ?? '').trim().toLowerCase() !== 'succeeded') continue
+    const id = memberId(payment.userId) || memberId(payment.discordId) || membershipByPayment.get(payment.id)
+    const paid = paymentDate(payment.paidAt || payment.createdAt)
+    if (!id || !paid || paid > now) continue
+    const paidYear = paid.getUTCFullYear()
+
+    for (const coveredYear of paymentYears(payment)) {
+      if (coveredYear >= paidYear && coveredYear <= currentYear) reportingYears.add(coveredYear)
+      if (coveredYear !== year) continue
+      const paidDay = Date.UTC(paidYear, paid.getUTCMonth(), paid.getUTCDate())
+      const start = new Date(Math.max(startOfYear, paidDay))
+      if (threeMonthsAfter(start) <= endOfCoverage) eligibleIds.add(id)
+    }
+  }
+
+  return { eligibleIds: [...eligibleIds], reportingYears: [...reportingYears].sort((a, b) => b - a) }
+}
+
+function ageGroupIndex(age: number): number {
+  return age >= 0 ? AGE_GROUPS.findIndex(({ max }) => age <= max) : -1
+}
+
+export function buildDifReport(
+  accounts: (MemberDemographics | undefined)[],
+  year: number,
+) {
+  const rows = AGE_GROUPS.map(({ ageGroup }) => ({ ageGroup, male: 0, female: 0, other: 0, total: 0 }))
+  const total = { male: 0, female: 0, other: 0, total: 0 }
+
+  for (const account of accounts) {
+    if (!account?.gender) continue
+    const { gender, birthYear } = account
+    if (!['male', 'female', 'other'].includes(gender)) continue
+    const birthYears = birthYear == null ? possibleBirthYears(account.ageHistory, true) : { earliest: birthYear, latest: birthYear }
+    if (!birthYears) continue
+    // At December 31 everyone has had their birthday. Classify only when the
+    // entire range of possible years falls in the same report age group.
+    const youngestGroup = ageGroupIndex(year - birthYears.latest)
+    const oldestGroup = ageGroupIndex(birthYears.earliest === null ? Infinity : year - birthYears.earliest)
+    if (youngestGroup < 0 || youngestGroup !== oldestGroup) continue
+    const row = rows[youngestGroup]
+    row[gender] += 1
+    row.total += 1
+    total[gender] += 1
+    total.total += 1
+  }
+
+  const eligible = accounts.length
+  return {
+    rows,
+    total,
+    quality: { eligible, classified: total.total, estimated: 0, unresolved: eligible - total.total },
+  }
+}

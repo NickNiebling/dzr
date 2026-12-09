@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import AdminShell from '@/components/admin/AdminShell'
+import DifMembershipReporting from './DifMembershipReporting'
 import { Box, Button, Checkbox, Heading, Input, Table, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
@@ -149,6 +150,8 @@ export default function MembershipAdminPage() {
           <Button as="a" href="/api/admin/membership/payments.csv" variant="outline">Download CSV</Button>
         </HStack>
       </Box>
+
+      <DifMembershipReporting currentYear={year} />
 
       <Heading size="sm" mb={3}>Totals per year</Heading>
       <Table size="sm" mb={8}>
