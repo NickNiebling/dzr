@@ -1,8 +1,7 @@
 import type { CollectionReference } from 'firebase-admin/firestore'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
-import { mergeMemberDemographics, normalizeGender, reportBirthYears, type MemberDemographics } from '@/app/lib/difDemographics'
-import { buildDifReport, getDifEligibility, type DifReportDemographics } from '@/app/lib/difReport'
+import { buildDifReport, getDifEligibility, mergeMemberDemographics, normalizeGender, type MemberDemographics } from '@/app/lib/difReport'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
 import { admin, adminDb } from '@/app/utils/firebaseAdminConfig'
 import { fetchRiderDemographics } from '@/app/utils/fetchZPdata'
@@ -28,21 +27,22 @@ async function readById<T>(collection: CollectionReference, ids: string[], field
   return new Map(docs.flatMap((doc) => doc.exists ? [[doc.id, doc.data() as T] as const] : []))
 }
 
-async function linkedMembers(ids: string[]) {
-  const profiles = await readById<{ zwiftId?: unknown }>(users, ids, ['zwiftId'])
-  return [...profiles].flatMap(([discordId, profile]) => {
-    const zwiftId = parseZwiftId(profile.zwiftId)
-    return zwiftId ? [{ discordId, zwiftId }] : []
-  })
+function userProfiles(ids: string[]) {
+  return readById<{ zwiftId?: unknown }>(users, ids, ['zwiftId'])
 }
 
-function matchingAccount(stored: StoredDemographics | undefined, zwiftId: string) {
-  return stored?.zwiftId === zwiftId ? stored : stored?.previousAccounts?.[zwiftId]
+function matchingAccount(stored: StoredDemographics | undefined, zwiftId: string | null) {
+  if (!stored || !zwiftId) return undefined
+  return stored.zwiftId === zwiftId ? stored : stored.previousAccounts?.[zwiftId]
 }
 
 async function refreshDemographics(ids: string[], year: number) {
-  const linked = await linkedMembers(ids)
-  const zwiftIds = [...new Set(linked.map((member) => member.zwiftId))]
+  const profiles = await userProfiles(ids)
+  const linked = [...profiles].flatMap(([discordId, profile]) => {
+    const zwiftId = parseZwiftId(profile.zwiftId)
+    return zwiftId ? [{ discordId, zwiftId }] : []
+  })
+  const zwiftIds = [...new Set(linked.map(member => member.zwiftId))]
   const riders = await fetchRiderDemographics(zwiftIds.map(Number))
   if (!riders) return false
 
@@ -119,26 +119,18 @@ async function handleReport(req: Request, refresh: boolean) {
       return NextResponse.json({ error: 'Could not refresh data from ZwiftRacing' }, { status: 502 })
     }
 
-    const [linked, stored, state] = await Promise.all([
-      linkedMembers(ids),
+    const [profiles, stored, state] = await Promise.all([
+      userProfiles(ids),
       readById<StoredDemographics>(demographics, ids, ['zwiftId', 'gender', 'birthYear', 'ageHistory', 'previousAccounts']),
       refreshState.get(),
     ])
-    const demographicInputs = new Map<string, DifReportDemographics>()
-    for (const { discordId, zwiftId } of linked) {
-      const account = matchingAccount(stored.get(discordId), zwiftId)
-      if (account) demographicInputs.set(discordId, {
-        gender: account.gender,
-        birthYears: reportBirthYears(account),
-      })
-    }
-
+    const accounts = eligibleIds.map(id => matchingAccount(stored.get(id), parseZwiftId(profiles.get(id)?.zwiftId)))
     const snapshot = state.data()?.[year]
     return NextResponse.json({
       year,
       reportingYears: [...new Set([year, ...reportingYears])].sort((a, b) => b - a),
       lastSuccessfulRefresh: snapshot?.toDate().toISOString() ?? null,
-      ...buildDifReport(eligibleIds, demographicInputs, year),
+      ...buildDifReport(accounts, year),
     }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch {
     return NextResponse.json({ error: 'Could not load DIF membership report' }, { status: 500 })

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDifReport, getDifEligibility } from './difReport.ts'
-import type { DifPayment, DifReportDemographics } from './difReport.ts'
+import { buildDifReport, getDifEligibility, mergeMemberDemographics, possibleBirthYears } from './difReport.ts'
 
-const payment = (id: string, paidAt: string, overrides: Partial<DifPayment> = {}): DifPayment => ({
+const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
   id,
   userId: id,
   status: 'succeeded',
@@ -57,11 +56,9 @@ test('current-year tenure is limited to elapsed calendar months', () => {
 test('DIF age groups include both boundaries using age on December 31', () => {
   const year = 2025
   const ages = [0, 6, 7, 12, 13, 18, 19, 24, 25, 39, 40, 59, 60, 69, 70, 100]
-  const demographics = new Map(ages.map((age) => [String(age), {
-    gender: 'female' as const,
-    birthYears: { earliest: year - age, latest: year - age },
-  }]))
-  const report = buildDifReport([...demographics.keys()], demographics, year)
+  const member = mergeMemberDemographics(undefined, { zwiftId: '1', gender: 'female', observedAt: '2025-01-01' })
+  const accounts = ages.map(age => ({ ...member, birthYear: year - age }))
+  const report = buildDifReport(accounts, year)
 
   assert.deepEqual(report.rows.map(({ ageGroup, female }) => [ageGroup, female]), [
     ['0–6', 2], ['7–12', 2], ['13–18', 2], ['19–24', 2],
@@ -69,17 +66,62 @@ test('DIF age groups include both boundaries using age on December 31', () => {
   ])
 })
 
-test('classifications and unresolved members reconcile to unique eligible members', () => {
-  const demographics = new Map<string, DifReportDemographics>([
-    ['range', { gender: 'male', birthYears: { earliest: 1986, latest: 1995 } }],
-    ['older', { gender: 'other', birthYears: { earliest: null, latest: 1955 } }],
-    ['boundary', { gender: 'female', birthYears: { earliest: 1985, latest: 1986 } }],
-    ['no-gender', { gender: null, birthYears: { earliest: 1990, latest: 1990 } }],
-    ['no-age', { gender: 'female', birthYears: null }],
-  ])
-  const report = buildDifReport(['range', 'range', 'older', 'boundary', 'no-gender', 'no-age', 'no-data'], demographics, 2025)
-
+test('known, ambiguous and missing demographics reconcile to the eligible count', () => {
+  const input = { zwiftId: '1', gender: 'male', observedAt: '2025-12-31' }
+  const dated = mergeMemberDemographics(undefined, { ...input, age: 'Mas', sourceAsOf: input.observedAt })
+  const older = mergeMemberDemographics(undefined, { ...input, gender: 'other', age: '70+' })
+  const ambiguous = mergeMemberDemographics(undefined, { ...input, age: '60+' })
+  const report = buildDifReport([dated, older, ambiguous, { ...older, gender: null }, undefined, undefined], 2025)
   assert.deepEqual(report.quality, { eligible: 6, classified: 2, estimated: 0, unresolved: 4 })
   assert.deepEqual(report.total, { male: 1, female: 0, other: 1, total: 2 })
   assert.equal(report.rows.reduce((sum, row) => sum + row.total, 0), report.total.total)
+})
+
+function observe(age: string, observedAt: string, sourceAsOf: string | null = null) {
+  return { zwiftId: '123', age, observedAt, sourceAsOf }
+}
+
+test('dated transitions narrow the birth year and conflicting dates invalidate it', () => {
+  const first = mergeMemberDemographics(undefined, observe('Vet', '2025-05-11', '2025-05-10'))
+  assert.deepEqual(possibleBirthYears(first.ageHistory), { earliest: 1975, latest: 1985 })
+  const next = mergeMemberDemographics(first, observe('50+', '2025-08-11', '2025-08-10'))
+  assert.equal(next.birthYear, 1975)
+
+  const exact = mergeMemberDemographics(undefined, observe('40–40', '2024-01-02', '2024-01-01'))
+  const conflict = mergeMemberDemographics(exact, observe('39–39', '2024-02-02', '2024-02-01'))
+  assert.equal(conflict.birthYear, null)
+  assert.equal(possibleBirthYears(conflict.ageHistory, true), null)
+})
+
+test('retain distinct retrieval days and narrow years only on new dated evidence', () => {
+  const input = observe('Vet', '2025-12-31', '2020-12-31')
+  const first = mergeMemberDemographics(undefined, input)
+  assert.strictEqual(mergeMemberDemographics(first, { ...input, observedAt: '2025-12-31T23:59:59Z' }), first)
+  const next = mergeMemberDemographics(first, { ...input, observedAt: '2026-01-01' })
+  assert.equal(next.ageHistory.length, 2)
+  assert.deepEqual(possibleBirthYears(next.ageHistory), { earliest: 1971, latest: 1980 })
+  const fresh = mergeMemberDemographics(next, observe('Vet', '2026-01-02', '2022-12-31'))
+  assert.deepEqual(possibleBirthYears(fresh.ageHistory), { earliest: 1973, latest: 1980 })
+})
+
+test('undated, invalid and future source dates establish only a minimum age by retrieval', () => {
+  for (const date of [null, '2026-02-30', '2026-03-02']) {
+    const member = mergeMemberDemographics(undefined, observe('70+', '2026-03-01', date))
+    assert.equal(member.ageHistory[0].sourceAsOf, null)
+    assert.equal(member.birthYear, null)
+    assert.deepEqual(possibleBirthYears(member.ageHistory, true), { earliest: null, latest: 1956 })
+  }
+})
+
+test('merge missing and late observations without losing history or downgrading gender', () => {
+  const input = observe('Mas', '2025-01-01')
+  const fallback = mergeMemberDemographics(undefined, { ...input, companionGender: 'Female' })
+  assert.equal(fallback.genderSource, 'companion')
+  const primary = mergeMemberDemographics(fallback, { ...input, gender: 'Non-binary' })
+  assert.equal(primary.gender, 'other')
+  assert.strictEqual(mergeMemberDemographics(primary, { ...input, age: '', companionGender: 'Male' }), primary)
+  const older = mergeMemberDemographics(primary, { ...observe('Mas', '2024-01-01'), gender: 'Male' })
+  assert.equal(older.gender, 'other')
+  assert.equal(older.updatedAt, primary.updatedAt)
+  assert.deepEqual(older.ageHistory.map(o => o.observedAt), ['2024-01-01', '2025-01-01'])
 })
