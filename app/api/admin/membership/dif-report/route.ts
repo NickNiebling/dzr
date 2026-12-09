@@ -9,6 +9,7 @@ import { fetchRiderDemographics } from '@/app/utils/fetchZPdata'
 const users = adminDb.collection(COLLECTIONS.users)
 const demographics = adminDb.collection('member_demographics')
 const refreshState = demographics.doc('_refresh')
+const READ_BATCH_SIZE = 200
 
 type StoredDemographics = MemberDemographics & {
   previousAccounts?: Record<string, MemberDemographics>
@@ -22,9 +23,15 @@ function parseZwiftId(value: unknown): string | null {
 }
 
 async function readById<T>(collection: CollectionReference, ids: string[], fieldMask: string[]) {
-  if (!ids.length) return new Map<string, T>()
-  const docs = await adminDb.getAll(...ids.map((id) => collection.doc(id)), { fieldMask })
-  return new Map(docs.flatMap((doc) => doc.exists ? [[doc.id, doc.data() as T] as const] : []))
+  const records = new Map<string, T>()
+  for (let offset = 0; offset < ids.length; offset += READ_BATCH_SIZE) {
+    const refs = ids.slice(offset, offset + READ_BATCH_SIZE).map((id) => collection.doc(id))
+    const docs = await adminDb.getAll(...refs, { fieldMask })
+    for (const doc of docs) {
+      if (doc.exists) records.set(doc.id, doc.data() as T)
+    }
+  }
+  return records
 }
 
 function userProfiles(ids: string[]) {
@@ -44,7 +51,7 @@ async function refreshDemographics(ids: string[], year: number) {
   })
   const zwiftIds = [...new Set(linked.map(member => member.zwiftId))]
   const riders = await fetchRiderDemographics(zwiftIds.map(Number))
-  if (!riders) return false
+  if (!riders || (zwiftIds.length > 0 && riders.size === 0)) return false
 
   const observedAt = new Date().toISOString()
   const companion = await readById<{ gender?: unknown }>(
@@ -54,8 +61,8 @@ async function refreshDemographics(ids: string[], year: number) {
   )
 
   // Read and merge in a transaction so concurrent refreshes preserve each observation.
-  for (let offset = 0; offset < linked.length; offset += 200) {
-    const batch = linked.slice(offset, offset + 200)
+  for (let offset = 0; offset < linked.length; offset += READ_BATCH_SIZE) {
+    const batch = linked.slice(offset, offset + READ_BATCH_SIZE)
     await adminDb.runTransaction(async (tx) => {
       const currentLinks = await tx.getAll(...batch.map(({ discordId }) => users.doc(discordId)), { fieldMask: ['zwiftId'] })
       const docRefs = batch.map(({ discordId }) => demographics.doc(discordId))
@@ -124,7 +131,7 @@ async function handleReport(req: Request, refresh: boolean) {
       readById<StoredDemographics>(demographics, ids, ['zwiftId', 'gender', 'birthYear', 'ageHistory', 'previousAccounts']),
       refreshState.get(),
     ])
-    const accounts = eligibleIds.map(id => matchingAccount(stored.get(id), parseZwiftId(profiles.get(id)?.zwiftId)))
+    const accounts = ids.map(id => matchingAccount(stored.get(id), parseZwiftId(profiles.get(id)?.zwiftId)))
     const snapshot = state.data()?.[year]
     return NextResponse.json({
       year,
