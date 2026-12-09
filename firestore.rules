@@ -57,6 +57,9 @@ service cloud.firestore {
     match /memberships/{id} {
       allow read, write: if false;
     }
+    match /member_demographics/{document=**} {
+      allow read, write: if false;
+    }
     match /system_settings/{id} {
       allow read, write: if false;
     }
