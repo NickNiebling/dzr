@@ -24,6 +24,9 @@ const zwiftRacingAgeBands: Record<string, AgeBand> = {
   snr: { min: 23, max: 29 },
   mas: { min: 30, max: 39 },
   vet: { min: 40, max: 49 },
+  '23+': { min: 23, max: 29 },
+  '30+': { min: 30, max: 39 },
+  '40+': { min: 40, max: 49 },
   '50+': { min: 50, max: 59 },
   '60+': { min: 60, max: 69 },
   '70+': { min: 70, max: 79 },
@@ -31,7 +34,7 @@ const zwiftRacingAgeBands: Record<string, AgeBand> = {
   '90+': { min: 90, max: null },
 }
 
-function normalizeAgeBand(value: unknown): AgeBand | null {
+export function normalizeAgeBand(value: unknown): AgeBand | null {
   if (typeof value !== 'string') return null
   const age = value.trim().toLowerCase()
   if (Object.hasOwn(zwiftRacingAgeBands, age)) return zwiftRacingAgeBands[age]
@@ -80,27 +83,23 @@ function birthDateCutoff(day: string, age: number, upper: boolean) {
   return Date.UTC(year, month, Math.min(lastDay, mayIncludeLeapDay ? 29 : date.getUTCDate()))
 }
 
-export function possibleBirthYears(ageHistory: AgeObservation[], forReport = false): BirthYearRange | null {
+function validAgeBand(ageBand: AgeBand | undefined): ageBand is AgeBand {
+  return Boolean(ageBand && Number.isInteger(ageBand.min) && ageBand.min >= 0 &&
+    (ageBand.max === null || (Number.isInteger(ageBand.max) && ageBand.max >= ageBand.min)))
+}
+
+export function possibleBirthYears(ageHistory: AgeObservation[]): BirthYearRange | null {
   let earliest = -Infinity
   let latest = Infinity
-  let undatedLatest = Infinity
   for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
     const sourceDay = recordedSourceDay(sourceAsOf, observedAt)
-    if (!sourceDay) {
-      // The rider had already reached the band's minimum age by retrieval.
-      const day = utcDay(observedAt)
-      if (day) undatedLatest = Math.min(undatedLatest, Number(day.slice(0, 4)) - ageBand.min)
-      continue
-    }
+    if (!sourceDay || !validAgeBand(ageBand)) continue
     latest = Math.min(latest, birthDateCutoff(sourceDay, ageBand.min, true))
     if (ageBand.max !== null) {
       earliest = Math.max(earliest, birthDateCutoff(sourceDay, ageBand.max + 1, false) + 86_400_000)
     }
   }
-  if (earliest > latest) return null
-  if (!Number.isFinite(latest)) {
-    return forReport && Number.isFinite(undatedLatest) ? { earliest: null, latest: undatedLatest } : null
-  }
+  if (earliest > latest || !Number.isFinite(latest)) return null
   return {
     earliest: Number.isFinite(earliest) ? new Date(earliest).getUTCFullYear() : null,
     latest: new Date(latest).getUTCFullYear(),
@@ -149,12 +148,15 @@ export function mergeMemberDemographics(
   }
 
   const years = possibleBirthYears(ageHistory)
+  const inferredBirthYear = years && years.earliest === years.latest ? years.latest : null
   return {
     zwiftId: input.zwiftId,
     gender,
     genderSource,
     ageHistory,
-    birthYear: years && years.earliest === years.latest ? years.latest : null,
+    birthYear: sourceDay && ageHistory !== existing?.ageHistory
+      ? inferredBirthYear
+      : existing?.birthYear ?? inferredBirthYear,
     updatedAt: isLatest ? input.observedAt : existing.updatedAt,
   }
 }
@@ -246,25 +248,73 @@ function ageGroupIndex(age: number): number {
   return age >= 0 ? AGE_GROUPS.findIndex(({ max }) => age <= max) : -1
 }
 
+function unambiguousGroup(year: number, years: BirthYearRange | null): number {
+  if (!years) return -1
+  // On December 31 everyone has had their birthday for the reporting year.
+  const youngestGroup = ageGroupIndex(year - years.latest)
+  const oldestGroup = ageGroupIndex(years.earliest === null ? Infinity : year - years.earliest)
+  return youngestGroup === oldestGroup ? youngestGroup : -1
+}
+
+function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = false): BirthYearRange | null {
+  let latestDay = ''
+  let latestBand: AgeBand | undefined
+  for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
+    // For reporting, use retrieval day when the provider gives no age date.
+    const day = recordedSourceDay(sourceAsOf, observedAt) ?? utcDay(observedAt)
+    if (!day || day < latestDay || !validAgeBand(ageBand)) continue
+    // Older records may have stored numeric provider aliases as open intervals.
+    const band = ageBand.max === null ? zwiftRacingAgeBands[`${ageBand.min}+`] ?? ageBand : ageBand
+    if (boundedOnly && band.max === null) continue
+    latestDay = day
+    latestBand = band
+  }
+  if (!latestBand) return null
+  const referenceYear = Number(latestDay.slice(0, 4))
+  // A birthday after the age observation can add a year to the oldest possible age on December 31.
+  const extraYear = latestDay.endsWith('-12-31') ? 0 : 1
+  return {
+    earliest: latestBand.max === null ? null : referenceYear - latestBand.max - extraYear,
+    latest: referenceYear - latestBand.min,
+  }
+}
+
+function midpointGroup(year: number, ageHistory: AgeObservation[], years: BirthYearRange): number {
+  const bounded = years.earliest === null ? latestObservationYears(ageHistory, true) : years
+  if (bounded?.earliest == null) return -1
+  // An open interval from a newer observation still gives a minimum age.
+  const latest = Math.min(years.latest, bounded.latest)
+  if (bounded.earliest > latest) return -1
+  return ageGroupIndex(Math.floor(year - (bounded.earliest + latest) / 2))
+}
+
 export function buildDifReport(
   accounts: (MemberDemographics | undefined)[],
   year: number,
 ) {
   const rows = AGE_GROUPS.map(({ ageGroup }) => ({ ageGroup, male: 0, female: 0, other: 0, total: 0 }))
   const total = { male: 0, female: 0, other: 0, total: 0 }
+  let estimated = 0
 
   for (const account of accounts) {
     if (!account?.gender) continue
-    const { gender, birthYear } = account
+    const { gender } = account
+    const birthYear = Number.isInteger(account.birthYear) ? account.birthYear : null
+    const ageHistory = account.ageHistory ?? []
     if (!['male', 'female', 'other'].includes(gender)) continue
-    const birthYears = birthYear == null ? possibleBirthYears(account.ageHistory, true) : { earliest: birthYear, latest: birthYear }
-    if (!birthYears) continue
-    // At December 31 everyone has had their birthday. Classify only when the
-    // entire range of possible years falls in the same report age group.
-    const youngestGroup = ageGroupIndex(year - birthYears.latest)
-    const oldestGroup = ageGroupIndex(birthYears.earliest === null ? Infinity : year - birthYears.earliest)
-    if (youngestGroup < 0 || youngestGroup !== oldestGroup) continue
-    const row = rows[youngestGroup]
+    let group = birthYear == null
+      ? unambiguousGroup(year, possibleBirthYears(ageHistory))
+      : ageGroupIndex(year - birthYear)
+    if (group < 0 && birthYear == null) {
+      const years = latestObservationYears(ageHistory)
+      group = unambiguousGroup(year, years)
+      if (group < 0 && years) {
+        group = midpointGroup(year, ageHistory, years)
+        if (group >= 0) estimated += 1
+      }
+    }
+    if (group < 0) continue
+    const row = rows[group]
     row[gender] += 1
     row.total += 1
     total[gender] += 1
@@ -275,6 +325,6 @@ export function buildDifReport(
   return {
     rows,
     total,
-    quality: { eligible, classified: total.total, estimated: 0, unresolved: eligible - total.total },
+    quality: { eligible, classified: total.total - estimated, estimated, unresolved: eligible - total.total },
   }
 }

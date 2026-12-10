@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
 import { buildDifReport, getDifEligibility, mergeMemberDemographics, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
@@ -66,15 +67,47 @@ test('DIF age groups include both boundaries using age on December 31', () => {
   ])
 })
 
-test('known, ambiguous and missing demographics reconcile to the eligible count', () => {
+test('dated and undated age bands classify or estimate while missing demographics remain unresolved', () => {
   const input = { zwiftId: '1', gender: 'male', observedAt: '2025-12-31' }
-  const dated = mergeMemberDemographics(undefined, { ...input, age: 'Mas', sourceAsOf: input.observedAt })
-  const older = mergeMemberDemographics(undefined, { ...input, gender: 'other', age: '70+' })
-  const ambiguous = mergeMemberDemographics(undefined, { ...input, age: '60+' })
-  const report = buildDifReport([dated, older, ambiguous, { ...older, gender: null }, undefined, undefined], 2025)
-  assert.deepEqual(report.quality, { eligible: 6, classified: 2, estimated: 0, unresolved: 4 })
-  assert.deepEqual(report.total, { male: 1, female: 0, other: 1, total: 2 })
+  const dated = mergeMemberDemographics(undefined, { ...input, age: '30+', sourceAsOf: input.observedAt })
+  const undated = mergeMemberDemographics(undefined, { ...input, gender: 'other', age: '40+' })
+  const ambiguous = mergeMemberDemographics(undefined, { ...input, gender: 'female', age: '23+' })
+  const open = mergeMemberDemographics(undefined, { ...input, age: '90+' })
+  const unresolved = mergeMemberDemographics(undefined, { ...input, age: '65+' })
+  const noAge = mergeMemberDemographics(undefined, input)
+  const report = buildDifReport([dated, undated, ambiguous, open, unresolved, noAge, { ...undated, gender: null }, undefined], 2025)
+
+  assert.deepEqual(report.quality, { eligible: 8, classified: 3, estimated: 1, unresolved: 4 })
+  assert.deepEqual(report.total, { male: 2, female: 1, other: 1, total: 4 })
+  assert.equal(report.rows.find(row => row.ageGroup === '25–39')?.female, 1)
+  assert.equal(report.rows.find(row => row.ageGroup === '40–59')?.other, 1)
   assert.equal(report.rows.reduce((sum, row) => sum + row.total, 0), report.total.total)
+  assert.equal(ambiguous.birthYear, null)
+
+  const legacy = { ...undated, ageHistory: [{ ...undated.ageHistory[0], ageBand: { min: 40, max: null } }] }
+  assert.equal(buildDifReport([legacy], 2025).quality.classified, 1)
+})
+
+test('historical reports adjust the latest usable age band and prefer a verified birth year', () => {
+  const first = mergeMemberDemographics(undefined, { ...observe('U23', '2024-01-01'), gender: 'female' })
+  const latest = mergeMemberDemographics(first, observe('23+', '2025-12-31'))
+  const verified = mergeMemberDemographics({ ...latest, birthYear: 2000 }, observe('23+', '2026-01-01'))
+  const report = buildDifReport([latest, verified], 2023)
+
+  assert.equal(verified.birthYear, 2000)
+  assert.equal(report.rows.find(row => row.ageGroup === '19–24')?.female, 2)
+  assert.deepEqual(report.quality, { eligible: 2, classified: 1, estimated: 1, unresolved: 0 })
+})
+
+test('an open age band can estimate from a compatible earlier bounded observation', () => {
+  const first = mergeMemberDemographics(undefined, { ...observe('60+', '2025-01-01'), gender: 'male' })
+  const latest = mergeMemberDemographics(first, observe('65+', '2025-12-31'))
+  const incompatible = mergeMemberDemographics(first, observe('75+', '2025-12-31'))
+  const compatibleReport = buildDifReport([latest], 2025)
+
+  assert.equal(compatibleReport.quality.estimated, 1)
+  assert.equal(compatibleReport.rows.find(row => row.ageGroup === '60–69')?.male, 1)
+  assert.equal(buildDifReport([incompatible], 2019).quality.unresolved, 1)
 })
 
 function observe(age: string, observedAt: string, sourceAsOf: string | null = null) {
@@ -90,7 +123,7 @@ test('dated transitions narrow the birth year and conflicting dates invalidate i
   const exact = mergeMemberDemographics(undefined, observe('40–40', '2024-01-02', '2024-01-01'))
   const conflict = mergeMemberDemographics(exact, observe('39–39', '2024-02-02', '2024-02-01'))
   assert.equal(conflict.birthYear, null)
-  assert.equal(possibleBirthYears(conflict.ageHistory, true), null)
+  assert.equal(possibleBirthYears(conflict.ageHistory), null)
 })
 
 test('retain distinct retrieval days and narrow years only on new dated evidence', () => {
@@ -104,12 +137,12 @@ test('retain distinct retrieval days and narrow years only on new dated evidence
   assert.deepEqual(possibleBirthYears(fresh.ageHistory), { earliest: 1973, latest: 1980 })
 })
 
-test('undated, invalid and future source dates establish only a minimum age by retrieval', () => {
+test('undated, invalid and future source dates provide no verified birth years', () => {
   for (const date of [null, '2026-02-30', '2026-03-02']) {
     const member = mergeMemberDemographics(undefined, observe('70+', '2026-03-01', date))
     assert.equal(member.ageHistory[0].sourceAsOf, null)
     assert.equal(member.birthYear, null)
-    assert.deepEqual(possibleBirthYears(member.ageHistory, true), { earliest: null, latest: 1956 })
+    assert.equal(possibleBirthYears(member.ageHistory), null)
   }
 })
 
@@ -124,4 +157,43 @@ test('merge missing and late observations without losing history or downgrading 
   assert.equal(older.gender, 'other')
   assert.equal(older.updatedAt, primary.updatedAt)
   assert.deepEqual(older.ageHistory.map(o => o.observedAt), ['2024-01-01', '2025-01-01'])
+})
+
+test('ZwiftRacing demographics distinguish empty matches from configuration and request failures', async (t) => {
+  const previousKey = process.env.ZR_AUTH_KEY
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ZR_AUTH_KEY
+    else process.env.ZR_AUTH_KEY = previousKey
+  })
+
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  delete process.env.ZR_AUTH_KEY
+  assert.deepEqual(await fetchRiderDemographics([123]), {
+    riders: new Map(),
+    requested: 0,
+    error: 'ZwiftRacing API key is missing (ZR_AUTH_KEY).',
+  })
+  assert.equal(fetch.mock.callCount(), 0)
+
+  process.env.ZR_AUTH_KEY = 'test-key'
+  assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error: null })
+
+  fetch.mock.mockImplementationOnce(async () => Response.json([{ riderId: 123, age: '30+', gender: 'F' }]))
+  const { riders, error } = await fetchRiderDemographics([123, 456])
+  assert.equal(error, null)
+  assert.equal(riders.size, 1)
+  assert.equal(riders.get(123)?.age, '30+')
+  assert.equal(riders.get(123)?.gender, 'F')
+
+  const unexpectedResponse = 'ZwiftRacing returned an unexpected rider response.'
+  const failures = [
+    [() => Response.json({ message: 'Unauthorized' }, { status: 401 }), 'ZwiftRacing rejected the API key.'],
+    [() => Response.json({ riders: [] }), unexpectedResponse],
+    [() => new Response('<html>'), unexpectedResponse],
+    [() => { throw new DOMException('timeout', 'TimeoutError') }, 'ZwiftRacing request timed out.'],
+  ] as const
+  for (const [response, error] of failures) {
+    fetch.mock.mockImplementationOnce(async () => response())
+    assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error })
+  }
 })

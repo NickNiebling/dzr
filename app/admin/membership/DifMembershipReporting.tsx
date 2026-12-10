@@ -2,31 +2,46 @@
 
 import { useEffect, useState } from 'react'
 import { Box, Button, Flex, Heading, Select, Table, Tbody, Td, Text, Th, Thead, Tr } from '@chakra-ui/react'
-import type { buildDifReport } from '@/app/lib/difReport'
-
-type Report = ReturnType<typeof buildDifReport> & {
-  year: number
-  reportingYears: number[]
-  lastSuccessfulRefresh: string | null
-}
+import { diagnosticLabels, type DifRefreshResult, type DifReport } from '@/app/lib/difReportRefresh'
 
 const columns = { male: 'Male', female: 'Female', other: 'Other gender identity', total: 'Total' } as const
+const refreshStatuses = {
+  success: { label: 'Refresh successful', color: 'green.200' },
+  partial: { label: 'Refresh partially successful', color: 'yellow.200' },
+  failed: { label: 'Refresh failed', color: 'red.200' },
+} as const
 
 export default function DifMembershipReporting({ currentYear }: { currentYear: number }) {
-  const [report, setReport] = useState<Report>()
+  const [report, setReport] = useState<DifReport>()
+  const [refreshResult, setRefreshResult] = useState<DifRefreshResult>()
   const [busy, setBusy] = useState<'GET' | 'POST' | null>('GET')
   const [error, setError] = useState('')
 
   async function load(year: number, method: 'GET' | 'POST', signal?: AbortSignal) {
     setBusy(method)
     setError('')
+    setRefreshResult(undefined)
     try {
       const response = await fetch(`/api/admin/membership/dif-report?year=${year}`, { method, signal })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Could not load DIF report')
-      if (!signal?.aborted) setReport(data)
+      const data = await response.json().catch(() => null)
+      if (signal?.aborted) return
+      if (method === 'POST' && data?.diagnostics && Object.hasOwn(refreshStatuses, data.status)) {
+        setRefreshResult(data)
+        if (data.report) setReport(data.report)
+        return
+      }
+      if (!data || !response.ok || method === 'POST') {
+        throw new Error(data?.error || `Unexpected server response (HTTP ${response.status})`)
+      }
+      setReport(data)
     } catch (err) {
-      if (!signal?.aborted) setError(err instanceof Error ? err.message : 'Could not load DIF report')
+      if (signal?.aborted) return
+      const reason = err instanceof Error ? err.message : 'Could not load DIF report'
+      if (method === 'POST') {
+        setRefreshResult({ status: 'failed', diagnostics: {}, issue: { step: 'Refresh request', reason } })
+      } else {
+        setError(reason)
+      }
     } finally {
       if (!signal?.aborted) setBusy(null)
     }
@@ -39,6 +54,7 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
   }, [currentYear])
 
   const year = report?.year ?? currentYear
+  const refreshStatus = refreshResult && refreshStatuses[refreshResult.status]
   return (
     <Box as="section" borderWidth="1px" borderColor="gray.700" rounded="md" p={5} mb={6}>
       <Heading size="sm" mb={3}>DIF Membership Reporting</Heading>
@@ -53,11 +69,29 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
       </Flex>
       {busy === 'GET' && <Text role="status">Loading report…</Text>}
       {error && <Text role="alert" color="red.300">{error}</Text>}
+      {refreshResult && refreshStatus && (
+        <Box borderWidth="1px" borderColor="gray.700" bg="gray.900" rounded="md" fontSize="sm" p={3} mb={3}>
+          <Box role={refreshResult.status === 'failed' ? 'alert' : 'status'}>
+            <Text fontWeight="semibold" color={refreshStatus.color}>{refreshStatus.label}</Text>
+            {refreshResult.issue && (
+              <Text><strong>{refreshResult.issue.step}</strong> · {refreshResult.issue.reason}</Text>
+            )}
+          </Box>
+          <Flex wrap="wrap" columnGap={4} rowGap={1} mt={1}>
+            {(Object.keys(diagnosticLabels) as (keyof typeof diagnosticLabels)[]).map(key => {
+              const count = refreshResult.diagnostics[key]
+              return count === undefined ? null : (
+                <Text key={key}>{diagnosticLabels[key]} <strong>{count}</strong></Text>
+              )
+            })}
+          </Flex>
+        </Box>
+      )}
       {report && <>
         <Text fontSize="sm">Last successful refresh {report.lastSuccessfulRefresh
           ? new Date(report.lastSuccessfulRefresh).toLocaleString() : 'Never'}</Text>
         <Box overflowX="auto" my={3}>
-          <Table size="sm" aria-label={`DIF membership report for ${year}`}>
+          <Table size="sm" aria-label={`DIF membership report for ${year}`} sx={{ th: { color: 'gray.200' } }}>
             <Thead><Tr>
               <Th scope="col">Age group</Th>
               {Object.values(columns).map(label => <Th scope="col" isNumeric key={label}>{label}</Th>)}
@@ -76,7 +110,7 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
           Total eligible members {report.quality.eligible} · Unambiguously classified {report.quality.classified}
           {' · '}Estimated {report.quality.estimated} · Unresolved {report.quality.unresolved}
         </Text>
-        {report.quality.unresolved > 0 && <Text fontSize="sm">Unresolved members are included in the eligible count.</Text>}
+        <Text fontSize="sm">The table includes estimated members. Unresolved members are included only in the eligible count.</Text>
       </>}
     </Box>
   )
