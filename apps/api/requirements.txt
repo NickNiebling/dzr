@@ -3,6 +3,7 @@ requests==2.34.2
 beautifulsoup4==4.15.0
 openai==3.37.0
 firebase-admin==7.7.0
+google-cloud-secret-manager==2.34.0
 python-dotenv==1.2.4
 backoff==2.2.1
 pytz==2026.5

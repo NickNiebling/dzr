@@ -100,6 +100,29 @@ Cloud Run deploys `apps/api` from this repo. The service name stays `zwiftpower`
 
 Required API env names: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `CONTENT_API_KEY`, `ZWIFT_USERNAME`, `ZWIFT_PASSWORD`, `ZWIFTPOWER_CLUB_ID`, `FLASK_SECRET_KEY`. Legacy commentary jobs use `DISCORD_BOT_URL`, but Render has no general-purpose posting route; [the posting path is unresolved in this checkout](docs/architecture/findings.md#incomplete-and-legacy-paths).
 
+### Ladder session administration
+
+Administrators use **Save session** to renew the club account's Ladder browser session. The page shows where to copy the `connect.sid` cookie value and expiry. Saving activates the new version for subsequent Ladder requests without a restart or redeploy. [Open Ladder session administration](https://www.dzrracingseries.com/admin/ladder)
+
+The API reads the active version and status from Firestore's server-only `system_settings/ladder_session` document and keeps a Ladder client for that version. Google Cloud Secret Manager stores the cookie value together with its expiry. On Ladder reads, the API uses its existing `DISCORD_BOT_TOKEN` to warn in `#it-alerts` (`1573955623157104771`) when less than seven days remain. If Ladder rejects the active session, the API records the rejection, alerts the channel with the admin link, and returns `ladder_auth_unavailable` for that version. Saving a replacement version resumes Ladder requests.
+
+#### One-time Cloud Run and Vercel setup
+
+1. Enable Secret Manager and create an empty secret in the Google Cloud project hosting `zwiftpower`. Set `LADDER_GCP_PROJECT` to that project ID and `LADDER_RUN_SA` to the Cloud Run revision's runtime service account email.
+
+   ```sh
+   gcloud services enable secretmanager.googleapis.com --project="$LADDER_GCP_PROJECT"
+   gcloud secrets create dzr-ladder-session --replication-policy=automatic --project="$LADDER_GCP_PROJECT"
+   gcloud secrets add-iam-policy-binding dzr-ladder-session --project="$LADDER_GCP_PROJECT" \
+     --member="serviceAccount:$LADDER_RUN_SA" --role=roles/secretmanager.secretAccessor
+   gcloud secrets add-iam-policy-binding dzr-ladder-session --project="$LADDER_GCP_PROJECT" \
+     --member="serviceAccount:$LADDER_RUN_SA" --role=roles/secretmanager.secretVersionAdder
+   ```
+
+2. Set `LADDER_SECRET_NAME` on Cloud Run to `projects/PROJECT_ID/secrets/dzr-ladder-session` using the project ID from step 1. The runtime service account also needs the API's existing Firestore read and write access through Application Default Credentials (`roles/datastore.user` in the Firestore project).
+3. Generate a dedicated administration key with `openssl rand -hex 32`. Set the same value as `LADDER_ADMIN_KEY` in Cloud Run using a Secret Manager environment binding and in Vercel as a sensitive server environment variable. On Cloud Run, grant the runtime service account `roles/secretmanager.secretAccessor` on the key's separate secret. The website uses `CONTENT_API_BASE_URL` to reach Flask.
+4. Deploy the API and website. Save the first session from the admin page, check the last-updated timestamp, and verify that Flask can fetch a known fixture at `/ladder_page?path=/fixture/<id>` using `CONTENT_API_KEY`. Then remove the previous Ladder credential environment and secret bindings from the Cloud Run service. Keep the existing Zwift integration credentials.
+
 ## Discord bot (`apps/bot`)
 
 ```powershell
@@ -125,9 +148,7 @@ Required bot env names: `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_ID`, `FIREBASE_PROJ
 
 **Ladder optakt.** Use `/ladder_link` to link a team to the current channel. From a thread, it links the parent channel. On the DZR server, any member can link a new team to an unassigned channel and set its lead time. Changing or removing an existing link requires an administrator. The bot sends the optakt image and match-day reminder to the team's channel. If the channel is unset or deleted, it uses `LADDER_CHANNEL_ID` (default `1382817917984313404`). To change the default lead time of 65 minutes, set `LADDER_PREVIEW_MINUTES` on the Render bot service. The `minutes` option on `/ladder_link` sets a team's own lead time. Match-day reminders go out from 12:00 in `LADDER_TZ` (default `Europe/Copenhagen`). Use `/ladder_optakt` to post the optakt immediately in the current channel or thread. Use `/ladder_analysis` for a rule-based strength comparison and tactics.
 
-Ladder state lives in the Firestore collection `ladder_bot` (created on first write, with client access denied in `firestore.rules`). The bot calls the Flask API (`/ladder_page` for fixture pages, `/rider_data/<id>` for W/kg, `/zwift_profile/<id>` for racing score and category) with `CONTENT_API_KEY`. The API uses the club account's ladder browser session (`LADDER_SESSION`, the `connect.sid` cookie value), falling back to signing in with `ZWIFT_USERNAME` / `ZWIFT_PASSWORD`, or `LADDER_EMAIL` / `LADDER_PASSWORD`. The route picture is the site profile (`/api/route-profile`), with powerup icons when the fixture tags name them. Deploy the API before the bot. Store `LADDER_SESSION` as a secret on the API service and renew it when the API logs a rejection. An expired session is logged as a warning. The API reports each failed password sign-in to Sentry and doubles the retry delay from five minutes up to one hour. Requests that arrive during that delay reuse the same unavailable response without another login attempt or Sentry event. `/ladder_ai` adds an AI analysis of how to ride the match (tactics and points strategy) through the same OpenAI setup as the coach. It costs tokens, so each user gets `LADDER_AI_DAILY_RUNS` fresh runs per day (default 5, `0` switches it off), and an analysis is reused for 30 minutes per match and team.
-
-For Ladder renewal alerts, set `LADDER_SESSION_EXPIRES_AT` on the API to the browser cookie's expiry in ISO 8601 UTC whenever renewing `LADDER_SESSION`. The API prefers an expiry received from Ladder with the active session. It uses `DISCORD_BOT_TOKEN` to post directly in `#it-alerts` (`1573955623157104771`) when the browser session has less than seven days left, once per configured session in an API process. In production, the API also alerts if password sign-in fails to recover a rejected browser session. It sends that alert at most once every 24 hours per API process.
+Ladder bot state lives in the server-only Firestore collection `ladder_bot`. The bot calls the Flask API (`/ladder_page` for fixture pages, `/rider_data/<id>` for W/kg, `/zwift_profile/<id>` for racing score and category) with `CONTENT_API_KEY`. The API uses the club account's browser session, managed in [Ladder session administration](#ladder-session-administration). The route picture is the site profile (`/api/route-profile`), with powerup icons when the fixture tags name them. `/ladder_ai` adds an AI analysis of how to ride the match (tactics and points strategy) through the same OpenAI setup as the coach. Each user gets `LADDER_AI_DAILY_RUNS` fresh runs per day (default 5, `0` switches it off), and an analysis is reused for 30 minutes per match and team.
 
 **Ladder scout**: `/ladder_scout team:<linked DZR team> opponent:<team name or Ladder team link>` privately compares both complete current squads using the existing enrichment, power cache and chart. Select **Publish to Channel** within 15 minutes to share the full report and its attachment in the same channel. Both fields are required; select the DZR team from `/ladder_link`. Opponent suggestions come from `/summary`, cached for 15 minutes. Numeric team links also work for unlisted teams. Known Zwift ids are deduplicated; members missing identity or power remain in the comparison. Rendering failures return the full roster as text. Unknown or paginated roster formats are rejected. Deploy API support before the bot.
 
