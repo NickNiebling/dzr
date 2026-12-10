@@ -68,7 +68,7 @@ export default function LadderAdminPage() {
       }
       setMetadata(result)
       form.reset()
-      setNotice({ status: 'success', message: 'Ladder session validated and saved.' })
+      setNotice({ status: 'success', message: 'Session saved.' })
     } catch {
       setNotice({ status: 'error', message: 'Could not save the Ladder session. Try again later.' })
     }
@@ -120,7 +120,7 @@ export default function LadderAdminPage() {
               </Alert>
             )}
             <Button type="submit" colorScheme="red" alignSelf="start" isLoading={saving}>
-              Validate &amp; Save
+              Save session
             </Button>
           </Stack>
         </form>

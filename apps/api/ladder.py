@@ -86,11 +86,6 @@ class LadderClient:
                 raise LadderAuthError("Ladder still requires Discord verification after skipping")
         return response
 
-    def validate(self) -> None:
-        # /rider requires authentication. The public /summary page does not.
-        if self._read_authenticated_page("/rider").status_code != 200:
-            raise requests.RequestException("Ladder returned an unexpected validation response")
-
     def get_page(self, path: str) -> tuple[str, str]:
         if not is_allowed_path(path):
             raise ValueError("Path not allowed")

@@ -102,9 +102,9 @@ Required API env names: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `CONTENT_API_KE
 
 ### Ladder session administration
 
-Administrators use **Validate & Save** to renew the club account's Ladder browser session. The page shows where to copy the `connect.sid` cookie value and expiry. The API checks the session against Ladder before switching the version, without restarting or redeploying. [Open Ladder session administration](https://www.dzrracingseries.com/admin/ladder)
+Administrators use **Save session** to renew the club account's Ladder browser session. The page shows where to copy the `connect.sid` cookie value and expiry. Saving activates the new version for subsequent Ladder requests without a restart or redeploy. [Open Ladder session administration](https://www.dzrracingseries.com/admin/ladder)
 
-The API reads the active version and status from Firestore's server-only `system_settings/ladder_session` document and keeps a Ladder client for that version. Google Cloud Secret Manager stores the cookie value together with its expiry. On Ladder reads, the API uses its existing `DISCORD_BOT_TOKEN` to warn in `#it-alerts` (`1573955623157104771`) when less than seven days remain. If Ladder rejects the active session, the API records the rejection, alerts the channel with the admin link, and returns `ladder_auth_unavailable` until an administrator saves a valid session.
+The API reads the active version and status from Firestore's server-only `system_settings/ladder_session` document and keeps a Ladder client for that version. Google Cloud Secret Manager stores the cookie value together with its expiry. On Ladder reads, the API uses its existing `DISCORD_BOT_TOKEN` to warn in `#it-alerts` (`1573955623157104771`) when less than seven days remain. If Ladder rejects the active session, the API records the rejection, alerts the channel with the admin link, and returns `ladder_auth_unavailable` for that version. Saving a replacement version resumes Ladder requests.
 
 #### One-time Cloud Run and Vercel setup
 

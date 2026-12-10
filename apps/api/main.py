@@ -1177,12 +1177,7 @@ def ladder_session_admin():
         if cookie is None:
             active = ladder_session.get_active()
         else:
-            ladder.LadderClient(cookie).validate()
             active = ladder_session.save_session(cookie, expires_at)
-    except ladder.LadderAuthError:
-        return jsonify({"error": "Ladder rejected the session"}), 422
-    except requests.RequestException:
-        return jsonify({"error": "Could not validate the session with Ladder"}), 502
     except ladder_session.NewerSessionExistsError:
         return jsonify({"error": "A newer Ladder session has already been saved"}), 409
     except Exception:

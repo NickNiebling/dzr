@@ -69,7 +69,7 @@ class LadderSessionIntegrationTest(unittest.TestCase):
         return SimpleNamespace(payload=SimpleNamespace(data=self.versions[request["name"]]))
 
     def ladder_response(self, adapter, request, **_):
-        self.assertIn(request.url, {f"{self.ladder.LADDER_BASE}/rider", f"{self.ladder.LADDER_BASE}/fixture/42"})
+        self.assertEqual(request.url, f"{self.ladder.LADDER_BASE}/fixture/42")
         adapter.add_headers(request)
         cookie = request.headers["Cookie"].removeprefix("connect.sid=")
         response = requests.Response()
@@ -89,10 +89,12 @@ class LadderSessionIntegrationTest(unittest.TestCase):
 
     def test_valid_session_is_used_and_survives_restart(self):
         self.assertEqual(self.save(FIRST_SESSION).status_code, 200)
+        self.upstream.assert_not_called()
         self.assertEqual(self.read().data, b"previous fixtures")
 
         saved = self.save(NEW_SESSION)
         self.assertEqual(saved.status_code, 200)
+        self.upstream.assert_called_once()
         self.assertEqual(self.client.get("/ladder/session", headers=ADMIN_HEADER).json, saved.json)
         self.assertEqual(set(saved.json), {"updatedAt", "expiresAt", "invalidatedAt"})
         self.assertEqual(saved.json["expiresAt"], self.expiry)
@@ -106,22 +108,15 @@ class LadderSessionIntegrationTest(unittest.TestCase):
         with mock.patch.object(self.ladder, "_client", None):
             self.assertEqual(self.read().data, b"new fixtures")
 
-    def test_invalid_candidate_leaves_the_active_session_unchanged(self):
+    def test_unusable_session_is_saved_then_rejected_once_on_read(self):
         self.assertEqual(self.save(FIRST_SESSION).status_code, 200)
-        original_metadata = self.metadata.copy()
+        self.assertEqual(self.read().data, b"previous fixtures")
         self.rejected = NEW_SESSION
-
-        self.assertEqual(self.save(NEW_SESSION).status_code, 422)
-        self.assertEqual(self.metadata, original_metadata)
-        self.secrets.add_secret_version.assert_called_once()
-        self.assertEqual(self.read().data, b"previous fixtures")
-
-    def test_rejection_prevents_further_calls_and_alerts_until_replaced(self):
-        self.assertEqual(self.save(FIRST_SESSION).status_code, 200)
-        self.assertEqual(self.read().data, b"previous fixtures")
-        self.rejected = FIRST_SESSION
         self.upstream.reset_mock()
 
+        self.assertEqual(self.save(NEW_SESSION).status_code, 200)
+        self.upstream.assert_not_called()
+        self.alert.assert_not_called()
         with mock.patch.object(self.ladder, "_client", None):
             response = self.read()
             self.assertEqual(response.status_code, 503)
@@ -135,8 +130,8 @@ class LadderSessionIntegrationTest(unittest.TestCase):
         self.assertIn("/admin/ladder", self.alert.call_args.args[0])
         self.sentry.assert_called_once()
 
-        self.assertEqual(self.save(NEW_SESSION).status_code, 200)
-        self.assertEqual(self.read().data, b"new fixtures")
+        self.assertEqual(self.save(FIRST_SESSION).status_code, 200)
+        self.assertEqual(self.read().data, b"previous fixtures")
         self.assertIsNone(self.metadata["invalidatedAt"])
 
     def test_update_requires_the_separate_admin_key(self):

@@ -6,7 +6,6 @@ type SessionUpdate = { session: string; expiresAt: string }
 const updateErrors: Partial<Record<number, string>> = {
   400: 'Enter the connect.sid value and a future expiry.',
   409: 'Another admin saved a Ladder session. Reload the page before trying again.',
-  422: 'Ladder rejected this session. Copy a fresh connect.sid and try again.',
 }
 
 function reply(body: object, status = 200) {
