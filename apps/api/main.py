@@ -3,6 +3,8 @@ import time
 import inspect
 import logging
 import json
+import re
+from hmac import compare_digest
 from pathlib import Path
 from flask import Flask, request, jsonify, session, redirect, url_for, flash, g
 from dotenv import load_dotenv
@@ -23,6 +25,7 @@ from bisect import bisect_right
 from typing import Optional
 from zwiftpower import ZwiftPower, prime_points
 import ladder
+import ladder_session
 from zwiftcommentator import ZwiftCommentator
 
 _CONST_PATH = Path(__file__).with_name("constants.json")
@@ -51,7 +54,7 @@ def log_request_path():
     logging.info({
         "endpoint": request.path,
         "method": request.method,
-        "query": request.args.to_dict(),
+        "query": {} if request.endpoint == "ladder_session_admin" else request.args.to_dict(),
         "user_agent": request.headers.get('User-Agent', ''),
         "remote_addr": request.remote_addr,
         "timestamp": time.time()
@@ -1149,9 +1152,49 @@ def zwift_profile(rider_id: int):
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+@app.route('/ladder/session', methods=['GET', 'POST'])
+def ladder_session_admin():
+    key = os.getenv("LADDER_ADMIN_KEY", "")
+    if not key or not compare_digest(request.headers.get("X-Ladder-Admin-Key", "").encode(), key.encode()):
+        return jsonify({"error": "Unauthorized"}), 401
+
+    if request.method == 'POST':
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("session"), str) or not isinstance(data.get("expiresAt"), str):
+            return jsonify({"error": "Enter the Ladder session and expiry date"}), 400
+        cookie = data["session"].strip().removeprefix("connect.sid=")
+        # RFC 6265 cookie-octets exclude separators, quotes, backslashes and control characters.
+        if not re.fullmatch(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}", cookie):
+            return jsonify({"error": "Enter a valid connect.sid cookie value"}), 400
+        try:
+            expires_at = datetime.fromisoformat(data["expiresAt"])
+            if expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc):
+                raise ValueError
+            expires_at = expires_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return jsonify({"error": "Enter a future expiry date with a timezone"}), 400
+        try:
+            ladder.LadderClient(cookie).validate()
+        except ladder.LadderAuthError:
+            return jsonify({"error": "Ladder rejected the session"}), 422
+        except requests.RequestException:
+            return jsonify({"error": "Could not validate the session with Ladder"}), 502
+
+    try:
+        active = (ladder_session.save_session(cookie, expires_at) if request.method == 'POST'
+                  else ladder_session.get_active())
+    except ladder_session.NewerSessionExistsError:
+        return jsonify({"error": "A newer Ladder session has already been saved"}), 409
+    except Exception:
+        logging.warning("Could not access Ladder session storage")
+        return jsonify({"error": "Ladder session storage is unavailable"}), 503
+    metadata = active.public_metadata() if active else {"updatedAt": None, "expiresAt": None, "invalidatedAt": None}
+    return jsonify(metadata), 200, {"Cache-Control": "no-store"}
+
+
 @app.route('/ladder_page', methods=['GET'])
 def ladder_page():
-    """Read-only page from ladder.cycleracing.club, fetched with the club's ladder login (allow-listed paths only)"""
+    """Fetch an allow-listed Ladder page with the active club session."""
     unauthorized = require_api_or_401()
     if unauthorized:
         return unauthorized
@@ -1159,17 +1202,17 @@ def ladder_page():
     if not ladder.is_allowed_path(path):
         return jsonify({"error": "Path not allowed"}), 400
     try:
-        body, content_type = ladder.get_client(send_alert=send_it_alert).get_page(path)
+        body, content_type = ladder.get_page(path, send_alert=send_it_alert)
         return app.response_class(body, mimetype=content_type.split(';')[0].strip())
-    except ladder.LadderAuthError as error:
+    except ladder.LadderAuthError:
         g.skip_handled_failure_report = True
         return jsonify({
             "error": "Ladder sign-in is temporarily unavailable",
             "code": "ladder_auth_unavailable",
-        }), 503, {"Retry-After": str(error.retry_after)}
-    except Exception as e:
-        logging.error(f"Ladder page {path} failed: {e}")
-        return jsonify({"error": str(e)}), 502
+        }), 503, {"Retry-After": str(ladder.SESSION_RETRY_AFTER)}
+    except Exception as error:
+        logging.warning("Ladder page request failed (%s)", type(error).__name__)
+        return jsonify({"error": "Could not fetch the Ladder page"}), 502
 
 @app.route('/generate_and_post_commentary/<int:club_id>', methods=['POST'])
 def generate_and_post_commentary(club_id):

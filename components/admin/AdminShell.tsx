@@ -19,6 +19,7 @@ const NAV = [
   { href: '/admin/onboarding', label: 'Onboarding' },
   { href: '/admin/announcer', label: 'Announcer' },
   { href: '/admin/outreach', label: 'Outreach' },
+  { href: '/admin/ladder', label: 'Ladder' },
 ]
 
 export default function AdminShell({ title, children }: { title: string; children: React.ReactNode }) {
