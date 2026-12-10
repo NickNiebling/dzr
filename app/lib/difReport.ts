@@ -340,15 +340,17 @@ export function buildDifReport(
   const cells = rows.flatMap((row, group) => genders.map(gender => ({ group, gender, weight: row[gender] })))
   for (const { group, gender, count } of unresolved) {
     const candidates = cells.filter(cell => (group < 0 || cell.group === group) && (!gender || cell.gender === gender))
-    const hasMatchingData = candidates.some(cell => cell.weight > 0)
-    const weights = candidates.map(cell => hasMatchingData ? cell.weight
-      : (group < 0 ? ageCounts[cell.group] : 1) * (gender ? 1 : genderCounts[cell.gender]))
-    const weightTotal = weights.reduce((sum, weight) => sum + weight, 0)
+    const matching = candidates.filter(cell => cell.weight > 0)
+    const weighted = matching.length ? matching : candidates.map(cell => ({
+      ...cell,
+      weight: (group < 0 ? ageCounts[cell.group] : 1) * (gender ? 1 : genderCounts[cell.gender]),
+    }))
+    const weightTotal = weighted.reduce((sum, cell) => sum + cell.weight, 0)
     if (!weightTotal) continue
 
     // Largest remainder, with ties in table order (age group, then gender).
-    const shares = candidates.map((cell, index) => {
-      const quota = count * weights[index]
+    const shares = weighted.map(cell => {
+      const quota = count * cell.weight
       return { ...cell, whole: Math.floor(quota / weightTotal), remainder: quota % weightTotal }
     }).sort((a, b) => b.remainder - a.remainder)
     const leftover = count - shares.reduce((sum, share) => sum + share.whole, 0)

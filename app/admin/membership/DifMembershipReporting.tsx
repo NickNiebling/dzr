@@ -115,10 +115,12 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
         </Box>
         <Text fontSize="sm">
           Total eligible members {report.quality.eligible} · Unambiguously classified {report.quality.classified}
-          {' · '}Estimated {report.quality.estimated} · Unresolved {report.quality.unresolved}
+          {' · '}{diagnosticLabels.estimated} {report.quality.estimated} · {diagnosticLabels.unresolved} {report.quality.unresolved}
         </Text>
-        <Text fontSize="sm">In 41+<Text as="span" color="yellow.200">6</Text>=47, 41 uses member data
-          (including individual age estimates), and 6 is allocated proportionally.</Text>
+        {!!report.proportional?.total.total && (
+          <Text fontSize="sm">In 41+<Text as="span" color="yellow.200">6</Text>=47, 41 uses member data
+            (including individual age estimates), and 6 is allocated proportionally.</Text>
+        )}
         {unallocated > 0 && (
           <Text fontSize="sm" color="yellow.200">Proportional estimation unavailable for{' '}
             {unallocated} eligible {unallocated === 1 ? 'member' : 'members'} due to insufficient demographic data.</Text>

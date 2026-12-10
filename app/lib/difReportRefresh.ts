@@ -22,8 +22,8 @@ export const diagnosticLabels = {
   storedGender: 'Members with stored gender',
   storedAgeAndGender: 'Members with stored age and gender',
   classified: 'Unambiguously classified',
-  estimated: 'Estimated',
-  unresolved: 'Unresolved',
+  estimated: 'Classified with an age estimate',
+  unresolved: 'Unresolved from member data',
 } as const
 
 export type DifRefreshResult = {

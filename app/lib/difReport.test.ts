@@ -104,6 +104,11 @@ test('proportional allocations preserve known attributes when matching data is s
   })
   assert.deepEqual(report.total, { male: 2, female: 0, other: 1, total: 3 })
   assert.deepEqual(accounts, before)
+
+  const partialOnly = buildDifReport([ageOnly, genderOnly], 2025)
+  assert.equal(partialOnly.quality.unresolved, 2)
+  assert.equal(partialOnly.rows.find(row => row.ageGroup === '25–39')?.other, 2)
+  assert.equal(partialOnly.total.total, partialOnly.quality.eligible)
 })
 
 test('largest remainder allocates by weight and breaks ties in table order', () => {
