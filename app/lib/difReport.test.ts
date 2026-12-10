@@ -67,6 +67,39 @@ test('DIF age groups include both boundaries using age on December 31', () => {
   ])
 })
 
+test('younger ZwiftRacing categories store estimated age bands', () => {
+  for (const [age, min, max] of [
+    ['Jnr', 13, 18],
+    ['U19', 13, 18],
+    ['U23', 19, 22],
+  ] as const) {
+    const member = mergeMemberDemographics(undefined, observe(age, '2025-12-31'))
+
+    assert.deepEqual(member.ageHistory.map(({ ageBand }) => ageBand), [{ min, max }], age)
+    assert.equal(member.birthYear, null, age)
+  }
+
+  const junior = mergeMemberDemographics(undefined, observe('Jnr', '2024-12-31', '2024-12-31'))
+  const under23 = observe('U23', '2025-12-31', '2025-12-31')
+  assert.equal(mergeMemberDemographics(junior, under23).birthYear, null)
+  assert.equal(mergeMemberDemographics({ ...junior, birthYear: 2007 }, under23).birthYear, 2007)
+})
+
+test('DIF reports use the corrected age bands for legacy junior and U23 observations', () => {
+  const observedAt = '2025-12-31'
+  const member = mergeMemberDemographics(undefined, { zwiftId: '1', gender: 'female', observedAt })
+  const accounts = [18, 22].map(max => ({
+    ...member,
+    ageHistory: [{ ageBand: { min: 0, max }, observedAt, sourceAsOf: null }],
+  }))
+  const report = buildDifReport(accounts, 2025)
+
+  assert.deepEqual(report.rows.filter(row => row.total).map(({ ageGroup, female }) => [ageGroup, female]), [
+    ['13–18', 1], ['19–24', 1],
+  ])
+  assert.deepEqual(report.quality, { eligible: 2, classified: 0, estimated: 2, unresolved: 0 })
+})
+
 test('dated and undated age bands classify or estimate while missing demographics remain unresolved', () => {
   const input = { zwiftId: '1', gender: 'male', observedAt: '2025-12-31' }
   const dated = mergeMemberDemographics(undefined, { ...input, age: '30+', sourceAsOf: input.observedAt })
