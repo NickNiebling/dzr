@@ -211,7 +211,7 @@ async function handleReport(req: Request, refresh: boolean) {
       const { status, ...issue } = inputFailure
       return failed(issue, status)
     }
-    if (ids.length > 0 && report.total.total === 0) {
+    if (ids.length > 0 && report.quality.unresolved === ids.length) {
       return diagnostics.ridersReturned === 0
         ? failed({ step: 'ZwiftRacing', reason: 'ZwiftRacing returned no riders and stored data could not classify any eligible members.' }, 422)
         : failed({ step, reason: 'No eligible members have enough usable age and gender data for this reporting year.' }, 422)
