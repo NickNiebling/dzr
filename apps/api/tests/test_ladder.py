@@ -62,13 +62,10 @@ class LadderSessionCookieTest(unittest.TestCase):
 
     def test_response_cannot_replace_the_saved_session_cookie(self):
         client = ladder.LadderClient("private-cookie")
-
-        def respond(*args, **kwargs):
-            client.session.cookies.set("connect.sid", "replacement", domain=ladder.LADDER_HOST, path="/")
-            return _page("fixtures")
-
-        with mock.patch.object(client.session, "get", side_effect=respond):
-            client.get_page("/summary")
-        cookie, = client.session.cookies
-        self.assertEqual(cookie.value, "private-cookie")
-        self.assertTrue(cookie.secure)
+        client.session.cookies.set("connect.sid", "replacement", domain=ladder.LADDER_HOST, path="/")
+        url = f"{ladder.LADDER_BASE}/summary"
+        request = client.session.prepare_request(requests.Request("GET", url))
+        client.session.get_adapter(url).add_headers(request)
+        self.assertEqual(request.headers["Cookie"], "connect.sid=private-cookie")
+        with self.assertRaises(requests.exceptions.InvalidSchema):
+            client.session.get_adapter(f"http://{ladder.LADDER_HOST}/")

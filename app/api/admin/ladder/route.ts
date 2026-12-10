@@ -3,6 +3,11 @@ import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { flaskData } from '@/app/api/admin/_lib/flask'
 
 type SessionUpdate = { session: string; expiresAt: string }
+const updateErrors: Partial<Record<number, string>> = {
+  400: 'Enter the connect.sid value and a future expiry.',
+  409: 'Another admin saved a Ladder session. Reload the page before trying again.',
+  422: 'Ladder rejected this session. Copy a fresh connect.sid and try again.',
+}
 
 function reply(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -17,27 +22,18 @@ function unavailable() {
   return reply({ error: 'Ladder session management is unavailable. Try again later.' }, 503)
 }
 
-function invalidInput() {
-  return reply({ error: 'Enter the connect.sid value and a future expiry.' }, 400)
-}
-
 async function ladderSession(update?: SessionUpdate) {
   const key = process.env.LADDER_ADMIN_KEY
   if (!key) return unavailable()
 
   try {
     const { status, body } = await flaskData('/ladder/session', {
-      method: update ? 'POST' : 'GET',
+      method: update ? 'POST' : undefined,
       body: update,
-      auth: { 'X-Ladder-Admin-Key': key },
+      key,
     })
-    if (update && status === 400) return invalidInput()
-    if (update && status === 422) {
-      return reply({ error: 'Ladder rejected this session. Copy a fresh connect.sid and try again.' }, 422)
-    }
-    if (update && status === 409) {
-      return reply({ error: 'Another admin saved a Ladder session. Reload the page before trying again.' }, 409)
-    }
+    const error = update && updateErrors[status]
+    if (error) return reply({ error }, status)
     if (status < 200 || status >= 300 || body?.updatedAt === undefined) return unavailable()
 
     const updatedAt = timestamp(body?.updatedAt)
@@ -49,16 +45,12 @@ async function ladderSession(update?: SessionUpdate) {
   }
 }
 
-export async function GET(req: Request) {
+async function handle(req: Request) {
   const auth = await requireAdmin(req)
   if (auth.error) return auth.error
-  return ladderSession()
-}
+  if (req.method !== 'POST') return ladderSession()
 
-export async function POST(req: Request) {
-  const auth = await requireAdmin(req)
-  if (auth.error) return auth.error
-
+  const invalidInput = () => reply({ error: updateErrors[400] }, 400)
   const contentType = req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
   if (contentType !== 'application/json') return invalidInput()
   const body = await req.json().catch(() => null)
@@ -69,3 +61,5 @@ export async function POST(req: Request) {
   }
   return ladderSession({ session: body.session, expiresAt })
 }
+
+export { handle as GET, handle as POST }

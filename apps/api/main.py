@@ -237,18 +237,15 @@ def check_discord_admin(discord_id, access_token):
         print(f"Error checking Discord admin status: {e}")
         return False
 
-def verify_api_key():
+def verify_api_key(key=None):
     """Verify API key from Authorization header"""
-    auth_header = request.headers.get('Authorization', '')
-    if not auth_header.startswith('Bearer '):
-        return False
-    
-    token = auth_header.replace('Bearer ', '')
-    return token == CONTENT_API_KEY
+    expected = CONTENT_API_KEY if key is None else key
+    authorization = request.headers.get("Authorization", "")
+    return bool(expected) and compare_digest(authorization.encode(), f"Bearer {expected}".encode())
 
 
-def require_api_or_401():
-    if not verify_api_key():
+def require_api_or_401(key=None):
+    if not verify_api_key(key):
         return jsonify({"error": "Unauthorized"}), 401
     return None
 
@@ -1154,41 +1151,47 @@ def zwift_profile(rider_id: int):
 
 @app.route('/ladder/session', methods=['GET', 'POST'])
 def ladder_session_admin():
-    key = os.getenv("LADDER_ADMIN_KEY", "")
-    if not key or not compare_digest(request.headers.get("X-Ladder-Admin-Key", "").encode(), key.encode()):
-        return jsonify({"error": "Unauthorized"}), 401
+    unauthorized = require_api_or_401(os.getenv("LADDER_ADMIN_KEY", ""))
+    if unauthorized:
+        return unauthorized
 
-    if request.method == 'POST':
+    cookie = None
+    if request.method == "POST":
         data = request.get_json(silent=True)
-        if not isinstance(data, dict) or not isinstance(data.get("session"), str) or not isinstance(data.get("expiresAt"), str):
-            return jsonify({"error": "Enter the Ladder session and expiry date"}), 400
-        cookie = data["session"].strip().removeprefix("connect.sid=")
-        # RFC 6265 cookie-octets exclude separators, quotes, backslashes and control characters.
-        if not re.fullmatch(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}", cookie):
-            return jsonify({"error": "Enter a valid connect.sid cookie value"}), 400
+        if not isinstance(data, dict):
+            data = {}
+        candidate = data.get("session")
+        cookie = candidate.strip() if isinstance(candidate, str) else ""
         try:
-            expires_at = datetime.fromisoformat(data["expiresAt"])
+            expires_at = datetime.fromisoformat(data.get("expiresAt"))
+            # RFC 6265 cookie octets exclude separators and control characters.
+            if not re.fullmatch(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}", cookie):
+                raise ValueError
             if expires_at.tzinfo is None or expires_at <= datetime.now(timezone.utc):
                 raise ValueError
             expires_at = expires_at.astimezone(timezone.utc)
-        except (ValueError, OverflowError):
-            return jsonify({"error": "Enter a future expiry date with a timezone"}), 400
-        try:
-            ladder.LadderClient(cookie).validate()
-        except ladder.LadderAuthError:
-            return jsonify({"error": "Ladder rejected the session"}), 422
-        except requests.RequestException:
-            return jsonify({"error": "Could not validate the session with Ladder"}), 502
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({"error": "Enter the Ladder session and a future expiry with a timezone"}), 400
 
     try:
-        active = (ladder_session.save_session(cookie, expires_at) if request.method == 'POST'
-                  else ladder_session.get_active())
+        if cookie is None:
+            active = ladder_session.get_active()
+        else:
+            ladder.LadderClient(cookie).validate()
+            active = ladder_session.save_session(cookie, expires_at)
+    except ladder.LadderAuthError:
+        return jsonify({"error": "Ladder rejected the session"}), 422
+    except requests.RequestException:
+        return jsonify({"error": "Could not validate the session with Ladder"}), 502
     except ladder_session.NewerSessionExistsError:
         return jsonify({"error": "A newer Ladder session has already been saved"}), 409
     except Exception:
         logging.warning("Could not access Ladder session storage")
         return jsonify({"error": "Ladder session storage is unavailable"}), 503
-    metadata = active.public_metadata() if active else {"updatedAt": None, "expiresAt": None, "invalidatedAt": None}
+    metadata = {}
+    for field in ("updatedAt", "expiresAt", "invalidatedAt"):
+        timestamp = active.get(field)
+        metadata[field] = timestamp.isoformat() if timestamp else None
     return jsonify(metadata), 200, {"Cache-Control": "no-store"}
 
 

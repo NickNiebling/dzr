@@ -11,8 +11,8 @@ import sentry_sdk
 
 import ladder_session
 
-LADDER_BASE = "https://ladder.cycleracing.club"
 LADDER_HOST = "ladder.cycleracing.club"
+LADDER_BASE = f"https://{LADDER_HOST}"
 SESSION_COOKIE = "connect.sid"
 SESSION_RETRY_AFTER = 30
 RENEWAL_WINDOW = 7 * 24 * 60 * 60
@@ -23,7 +23,7 @@ RENEWAL_INSTRUCTIONS = "Forny klubbens Ladder-session på https://www.dzrracings
 ALLOWED_PATH = re.compile(
     r"/(summary|team/n/[1-9][0-9]*|profile/[1-9][0-9]*|matchlist/fixtures/[^/?#]+|fixture/\d+|rSignups/\d+)"
 )
-_FIXTURE_PATH = re.compile(r"^/fixture/(\d+)$")
+_FIXTURE_PATH = re.compile(r"/fixture/\d+")
 _SIGN_IN_FORM = re.compile(r'<form[^>]+id="signin"', re.I)
 _DISCORD_VERIFICATION = "Discord Verification Required"
 
@@ -44,6 +44,18 @@ def _require_authenticated_page(response: requests.Response) -> None:
         raise LadderAuthError("Ladder returned the sign-in page")
 
 
+class _LadderAdapter(requests.adapters.HTTPAdapter):
+    def __init__(self, session_cookie: str):
+        super().__init__()
+        self._cookie_header = f"{SESSION_COOKIE}={session_cookie}"
+
+    def add_headers(self, request: requests.PreparedRequest, **kwargs) -> None:
+        # Pin the configured cookie at send time, even on a redirect with Set-Cookie.
+        cookies = request.headers.get("Cookie", "").split("; ")
+        cookies = [cookie for cookie in cookies if cookie and not cookie.startswith(f"{SESSION_COOKIE}=")]
+        request.headers["Cookie"] = "; ".join([self._cookie_header, *cookies])
+
+
 class LadderClient:
     def __init__(
         self, session_cookie: str, *, session_expires_at: float | None = None,
@@ -53,43 +65,21 @@ class LadderClient:
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": "Mozilla/5.0 (compatible; DZRBot/1.0)"})
         # Restrict the transport to Ladder, including when requests follows redirects.
-        self.session.adapters.pop("http://")
-        self.session.mount(f"{LADDER_BASE}/", self.session.adapters.pop("https://"))
-        self._keep_session_cookie()
+        self.session.adapters.clear()
+        self.session.mount(f"{LADDER_BASE}/", _LadderAdapter(session_cookie))
         self._session_expires_at = session_expires_at
         self._send_alert = send_alert
         self._expiry_alert_after = 0.0
 
-    def _keep_session_cookie(self) -> None:
-        # Accept a new expiry for the configured cookie but keep the saved session value.
-        cookies = self.session.cookies
-        for cookie in list(cookies):
-            if cookie.name != SESSION_COOKIE:
-                continue
-            if cookie.value != self._session_cookie or cookie.domain.lstrip(".") != LADDER_HOST or cookie.path != "/":
-                cookies.clear(cookie.domain, cookie.path, cookie.name)
-            else:
-                cookie.secure = True
-        if SESSION_COOKIE not in cookies:
-            cookies.set(SESSION_COOKIE, self._session_cookie, domain=LADDER_HOST, path="/", secure=True)
-
-    def _request(
-        self, send: Callable[..., requests.Response], path: str, timeout: int,
-    ) -> requests.Response:
-        try:
-            return send(f"{LADDER_BASE}{path}", timeout=timeout)
-        finally:
-            self._keep_session_cookie()
-
     def _get(self, path: str) -> requests.Response:
-        return self._request(self.session.get, path, timeout=30)
+        return self.session.get(f"{LADDER_BASE}{path}", timeout=30)
 
     def _read_authenticated_page(self, path: str) -> requests.Response:
         response = self._get(path)
         _require_authenticated_page(response)
         # Ladder offers /discord/skip for accounts without linked Discord.
         if _DISCORD_VERIFICATION in response.text:
-            _require_authenticated_page(self._request(self.session.get, "/discord/skip", timeout=20))
+            _require_authenticated_page(self.session.get(f"{LADDER_BASE}/discord/skip", timeout=20))
             response = self._get(path)
             _require_authenticated_page(response)
             if _DISCORD_VERIFICATION in response.text:
@@ -107,10 +97,9 @@ class LadderClient:
         response = self._read_authenticated_page(path)
         # A stale fixture shows a spinner until the signup refresh has been triggered.
         if "Refreshing Signups" in response.text:
-            match = _FIXTURE_PATH.fullmatch(path)
-            if match:
+            if _FIXTURE_PATH.fullmatch(path):
                 logging.info("Ladder fixture %s was waiting on a signup refresh", path)
-                refresh = self._request(self.session.post, f"/fixture/{match.group(1)}/doRefresh", timeout=60)
+                refresh = self.session.post(f"{LADDER_BASE}{path}/doRefresh", timeout=60)
                 _require_authenticated_page(refresh)
             response = self._read_authenticated_page(path)
         self._check_session_expiry()
@@ -122,8 +111,8 @@ class LadderClient:
             return
         expires_at = next((
             cookie.expires for cookie in self.session.cookies
-            if cookie.name == SESSION_COOKIE and cookie.domain.lstrip(".") == LADDER_HOST
-            and cookie.path == "/" and cookie.expires is not None
+            if cookie.name == SESSION_COOKIE and cookie.value == self._session_cookie
+            and cookie.domain.lstrip(".") == LADDER_HOST and cookie.path == "/" and cookie.expires is not None
         ), self._session_expires_at)
         if expires_at is not None and 0 < expires_at - time.time() < RENEWAL_WINDOW:
             # Retry a failed expiry warning, at most once every five minutes.
@@ -153,21 +142,20 @@ def get_page(path: str, *, send_alert: Callable[[str], bool]) -> tuple[str, str]
     with _client_lock:
         # Read the pointer for each operation so replicas see a rejected session immediately.
         active = ladder_session.get_active()
-        if active is None or active.invalidated_at is not None:
+        if not active or active["invalidatedAt"] is not None:
             _client = None
             raise LadderAuthError("Ladder session needs renewal")
-        version = active.version
+        version = active["version"]
         if _client is None or _client[0] != version:
             session_cookie, expires_at = ladder_session.read_session(version)
             _client = version, LadderClient(
                 session_cookie, session_expires_at=expires_at.timestamp(), send_alert=send_alert,
             )
-        client = _client[1]
-        if client is None:
-            # The invalidation could have failed. Retry only the Firestore write.
-            _mark_rejected(version, send_alert)
-            raise LadderAuthError("Ladder session needs renewal")
         try:
+            client = _client[1]
+            if client is None:
+                # Retry a failed invalidation write without contacting Ladder.
+                raise LadderAuthError("Ladder session needs renewal")
             return client.get_page(path)
         except LadderAuthError:
             _client = version, None
