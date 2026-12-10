@@ -12,17 +12,17 @@ const payment = (id: string, paidAt: string, overrides: Record<string, unknown> 
   ...overrides,
 })
 
-test('historical eligibility uses paid coverage during the reporting year', () => {
+test('historical eligibility requires paid coverage before October 1 and counts each member once', () => {
   const memberships = [
     { id: 'former', currentStatus: 'community' },
     { id: 'free', currentStatus: 'community' },
     { id: 'legacy', lastPaymentId: 'legacy-payment' },
   ]
   const { eligibleIds, reportingYears } = getDifEligibility([
-    payment('former', '2025-10-01T12:00:00Z'),
-    payment('duplicate', '2025-08-01', { userId: 'former' }),
-    payment('too-late', '2025-10-02'),
+    payment('former', '2025-09-30T23:59:59.999Z'),
+    payment('too-late', '2025-10-01T00:00:00Z'),
     payment('prepaid', '2024-12-01', { coversYears: [2025, 2026] }),
+    payment('duplicate', '2025-08-01', { userId: 'prepaid' }),
     payment('wrong-year', '2025-03-01', { coversYears: [2024, 2026] }),
     payment('later', '2026-01-01'),
     payment('refunded', '2025-02-01', { status: 'refunded' }),
@@ -42,16 +42,16 @@ test('historical eligibility uses paid coverage during the reporting year', () =
   assert.deepEqual(reportingYears, [2026, 2025])
 })
 
-test('current-year tenure is limited to elapsed calendar months', () => {
+test('eligibility includes prepaid coverage and is independent of the report generation date', () => {
   const payments = [
-    payment('new', '2026-01-31', { coversYears: [2026] }),
-    payment('april', '2026-04-01', { coversYears: [2026] }),
-    payment('prepaid', '2025-08-01', { coversYears: [2026] }),
+    payment('prepaid', '2025-12-01', { coversYears: [2026] }),
+    payment('january', '2026-01-31', { coversYears: [2026] }),
+    payment('september', '2026-09-30', { coversYears: [2026] }),
   ]
 
-  assert.deepEqual(getDifEligibility(payments, [], 2026, new Date('2026-03-31')).eligibleIds, [])
-  assert.deepEqual(getDifEligibility(payments, [], 2026, new Date('2026-04-29')).eligibleIds, ['prepaid'])
-  assert.deepEqual(getDifEligibility(payments, [], 2026, new Date('2026-04-30')).eligibleIds, ['new', 'prepaid'])
+  for (const date of ['2026-03-31', '2026-10-01', '2027-01-01']) {
+    assert.deepEqual(getDifEligibility(payments, [], 2026, new Date(date)).eligibleIds, ['prepaid', 'january', 'september'], date)
+  }
 })
 
 test('DIF age groups include both boundaries using age on December 31', () => {
