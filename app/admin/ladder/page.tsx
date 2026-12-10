@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import {
   Alert,
   AlertIcon,
@@ -51,7 +51,7 @@ export default function LadderAdminPage() {
     void load()
   }, [])
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent) {
     event.preventDefault()
     if (saving || !cookie.current) return
 
