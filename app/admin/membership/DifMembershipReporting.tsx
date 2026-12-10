@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Box, Button, Flex, Heading, Select, Table, Tbody, Td, Text, Th, Thead, Tr } from '@chakra-ui/react'
-import type { DifRefreshResult, DifReport } from '@/app/lib/difReportRefresh'
+import { diagnosticLabels, type DifRefreshResult, type DifReport } from '@/app/lib/difReportRefresh'
 
 const columns = { male: 'Male', female: 'Female', other: 'Other gender identity', total: 'Total' } as const
 const refreshStatuses = {
@@ -10,25 +10,6 @@ const refreshStatuses = {
   partial: { label: 'Refresh partially successful', color: 'yellow.200' },
   failed: { label: 'Refresh failed', color: 'red.200' },
 } as const
-const diagnosticLabels = {
-  eligible: 'Eligible paid members',
-  profilesFound: 'User profiles found',
-  linkedMembers: 'Members with linked Zwift IDs',
-  ridersRequested: 'ZwiftRacing riders requested',
-  ridersReturned: 'Riders returned',
-  recognizedAge: 'Recognized age bands',
-  recognizedGender: 'Recognized genders',
-  companionGender: 'Genders found through Companion',
-  recordsWritten: 'Firestore records written',
-  recordsUnchanged: 'Records unchanged',
-  recordsSkipped: 'Records skipped',
-  storedAge: 'Members with stored age',
-  storedGender: 'Members with stored gender',
-  storedAgeAndGender: 'Members with stored age and gender',
-  classified: 'Unambiguously classified',
-  estimated: 'Estimated',
-  unresolved: 'Unresolved',
-} satisfies Record<keyof DifRefreshResult['diagnostics'], string>
 
 export default function DifMembershipReporting({ currentYear }: { currentYear: number }) {
   const [report, setReport] = useState<DifReport>()
@@ -47,12 +28,12 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
       if (method === 'POST' && data?.diagnostics && Object.hasOwn(refreshStatuses, data.status)) {
         setRefreshResult(data)
         if (data.report) setReport(data.report)
-      } else {
-        if (!data || !response.ok || method === 'POST') {
-          throw new Error(data?.error || `Unexpected server response (HTTP ${response.status})`)
-        }
-        setReport(data)
+        return
       }
+      if (!data || !response.ok || method === 'POST') {
+        throw new Error(data?.error || `Unexpected server response (HTTP ${response.status})`)
+      }
+      setReport(data)
     } catch (err) {
       if (signal?.aborted) return
       const reason = err instanceof Error ? err.message : 'Could not load DIF report'

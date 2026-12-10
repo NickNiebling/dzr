@@ -83,24 +83,9 @@ function birthDateCutoff(day: string, age: number, upper: boolean) {
   return Date.UTC(year, month, Math.min(lastDay, mayIncludeLeapDay ? 29 : date.getUTCDate()))
 }
 
-function birthDateRange(day: string, ageBand: AgeBand) {
-  return {
-    earliest: ageBand.max === null ? -Infinity : birthDateCutoff(day, ageBand.max + 1, false) + 86_400_000,
-    latest: birthDateCutoff(day, ageBand.min, true),
-  }
-}
-
 function validAgeBand(ageBand: AgeBand | undefined): ageBand is AgeBand {
   return Boolean(ageBand && Number.isInteger(ageBand.min) && ageBand.min >= 0 &&
     (ageBand.max === null || (Number.isInteger(ageBand.max) && ageBand.max >= ageBand.min)))
-}
-
-function birthYearRange(earliest: number, latest: number): BirthYearRange | null {
-  if (earliest > latest || !Number.isFinite(latest)) return null
-  return {
-    earliest: Number.isFinite(earliest) ? new Date(earliest).getUTCFullYear() : null,
-    latest: new Date(latest).getUTCFullYear(),
-  }
 }
 
 export function possibleBirthYears(ageHistory: AgeObservation[]): BirthYearRange | null {
@@ -109,11 +94,16 @@ export function possibleBirthYears(ageHistory: AgeObservation[]): BirthYearRange
   for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
     const sourceDay = recordedSourceDay(sourceAsOf, observedAt)
     if (!sourceDay || !validAgeBand(ageBand)) continue
-    const dates = birthDateRange(sourceDay, ageBand)
-    earliest = Math.max(earliest, dates.earliest)
-    latest = Math.min(latest, dates.latest)
+    latest = Math.min(latest, birthDateCutoff(sourceDay, ageBand.min, true))
+    if (ageBand.max !== null) {
+      earliest = Math.max(earliest, birthDateCutoff(sourceDay, ageBand.max + 1, false) + 86_400_000)
+    }
   }
-  return birthYearRange(earliest, latest)
+  if (earliest > latest || !Number.isFinite(latest)) return null
+  return {
+    earliest: Number.isFinite(earliest) ? new Date(earliest).getUTCFullYear() : null,
+    latest: new Date(latest).getUTCFullYear(),
+  }
 }
 
 export function mergeMemberDemographics(
@@ -280,8 +270,13 @@ function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = fals
     latestBand = band
   }
   if (!latestBand) return null
-  const { earliest, latest } = birthDateRange(latestDay, latestBand)
-  return birthYearRange(earliest, latest)
+  const referenceYear = Number(latestDay.slice(0, 4))
+  // A birthday after the age observation can add a year to the oldest possible age on December 31.
+  const extraYear = latestDay.endsWith('-12-31') ? 0 : 1
+  return {
+    earliest: latestBand.max === null ? null : referenceYear - latestBand.max - extraYear,
+    latest: referenceYear - latestBand.min,
+  }
 }
 
 function midpointGroup(year: number, ageHistory: AgeObservation[], years: BirthYearRange): number {

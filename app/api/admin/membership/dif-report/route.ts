@@ -63,13 +63,10 @@ async function writeDemographics(
       const currentLinks = await tx.getAll(...batch.map(({ discordId }) => users.doc(discordId)), { fieldMask: ['zwiftId'] })
       const docRefs = batch.map(({ discordId }) => demographics.doc(discordId))
       const records = await tx.getAll(...docRefs)
-      const counts = { written: 0, unchanged: 0, skipped: 0 }
+      const counts = { written: 0, unchanged: 0 }
 
       for (const [index, { zwiftId }] of batch.entries()) {
-        if (parseZwiftId(currentLinks[index].data()?.zwiftId) !== zwiftId) {
-          counts.skipped++
-          continue
-        }
+        if (parseZwiftId(currentLinks[index].data()?.zwiftId) !== zwiftId) continue
         const stored = records[index].data() as StoredDemographics | undefined
         const rider = riders.get(Number(zwiftId))
         const updated = mergeMemberDemographics(matchingAccount(stored, zwiftId), {
@@ -78,17 +75,12 @@ async function writeDemographics(
           age: rider?.age,
           companionGender: companion.get(zwiftId)?.gender,
           observedAt: rider?.observedAt ?? observedAt,
-          // ZwiftRacing does not date the last recorded age band in its batch response.
-          sourceAsOf: null,
         })
         if (updated === stored) {
           counts.unchanged++
           continue
         }
-        if (!stored && !updated.gender && !updated.ageHistory.length) {
-          counts.skipped++
-          continue
-        }
+        if (!stored && !updated.gender && !updated.ageHistory.length) continue
 
         const previousAccounts = { ...stored?.previousAccounts }
         if (stored && stored.zwiftId !== zwiftId) {
@@ -103,7 +95,7 @@ async function writeDemographics(
     })
     diagnostics.recordsWritten += counts.written
     diagnostics.recordsUnchanged += counts.unchanged
-    diagnostics.recordsSkipped += counts.skipped
+    diagnostics.recordsSkipped += batch.length - counts.written - counts.unchanged
   }
 }
 
@@ -113,14 +105,15 @@ async function handleReport(req: Request, refresh: boolean) {
   let step = 'Admin authorization'
   const reply = (data: DifReport | DifRefreshResult | { error: string }, status = 200) =>
     NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
-  const failed = (issue: NonNullable<DifRefreshResult['issue']>, status: number) => {
+  const failed = (issue: NonNullable<DifRefreshResult['issue']>, status = 500) => {
+    const error = 'Could not load DIF membership report'
     // Keep exception text and context limited to fixed reasons and aggregate counts.
-    Sentry.captureException(new Error('DIF membership refresh failed'), {
-      fingerprint: ['dif-membership-refresh', issue.step, issue.reason],
+    Sentry.captureException(new Error(refresh ? 'DIF membership refresh failed' : error), {
+      fingerprint: refresh ? ['dif-membership-refresh', issue.step, issue.reason] : undefined,
       tags: { feature: 'dif-membership-report' },
-      extra: { ...issue, diagnostics },
+      extra: refresh ? { ...issue, diagnostics } : { step: issue.step },
     })
-    return reply({ status: 'failed', report, diagnostics, issue }, status)
+    return reply(refresh ? { status: 'failed', report, diagnostics, issue } : { error }, status)
   }
 
   try {
@@ -148,7 +141,6 @@ async function handleReport(req: Request, refresh: boolean) {
     )
     const ids = eligibleIds.filter((id) => id !== refreshState.id)
     let inputFailure: { step: string; reason: string; status: number } | undefined
-    let missingRiders = false
     if (refresh) {
       diagnostics.eligible = ids.length
       step = 'Linked Zwift profiles'
@@ -170,7 +162,6 @@ async function handleReport(req: Request, refresh: boolean) {
         diagnostics.ridersReturned = riders.size
         diagnostics.recognizedAge = [...riders.values()].filter(rider => normalizeAgeBand(rider.age)).length
         diagnostics.recognizedGender = [...riders.values()].filter(rider => normalizeGender(rider.gender)).length
-        missingRiders = riders.size < requested
         if (error) {
           inputFailure = { step, reason: error, status: 502 }
         } else {
@@ -194,8 +185,7 @@ async function handleReport(req: Request, refresh: boolean) {
       refreshState.get(),
     ])
     const accounts = ids.map(id => matchingAccount(stored.get(id), parseZwiftId(profiles.get(id)?.zwiftId)))
-    const snapshot = state.data()?.[year]
-    const lastSuccessfulRefresh = snapshot?.toDate().toISOString() ?? null
+    const lastSuccessfulRefresh = state.data()?.[year]?.toDate().toISOString() ?? null
     step = 'DIF classification'
     report = {
       year,
@@ -228,7 +218,7 @@ async function handleReport(req: Request, refresh: boolean) {
     }
 
     let issue: DifRefreshResult['issue']
-    if (missingRiders) {
+    if (diagnostics.ridersReturned !== diagnostics.ridersRequested) {
       issue = { step: 'ZwiftRacing', reason: diagnostics.ridersReturned === 0
         ? 'ZwiftRacing returned no riders. The report uses stored age data.'
         : 'ZwiftRacing did not return every requested rider. Check rider availability and profile links.' }
@@ -242,12 +232,7 @@ async function handleReport(req: Request, refresh: boolean) {
     report.lastSuccessfulRefresh = saved.writeTime.toDate().toISOString()
     return reply({ status: issue ? 'partial' : 'success', report, diagnostics, issue })
   } catch {
-    if (refresh) return failed({ step, reason: 'An unexpected error occurred while completing this step.' }, 500)
-    Sentry.captureException(new Error('Could not load DIF membership report'), {
-      tags: { feature: 'dif-membership-report' },
-      extra: { step },
-    })
-    return reply({ error: 'Could not load DIF membership report' }, 500)
+    return failed({ step, reason: 'An unexpected error occurred while completing this step.' })
   }
 }
 

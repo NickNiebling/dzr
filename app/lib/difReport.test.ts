@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
 import { buildDifReport, getDifEligibility, mergeMemberDemographics, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
@@ -156,4 +157,43 @@ test('merge missing and late observations without losing history or downgrading 
   assert.equal(older.gender, 'other')
   assert.equal(older.updatedAt, primary.updatedAt)
   assert.deepEqual(older.ageHistory.map(o => o.observedAt), ['2024-01-01', '2025-01-01'])
+})
+
+test('ZwiftRacing demographics distinguish empty matches from configuration and request failures', async (t) => {
+  const previousKey = process.env.ZR_AUTH_KEY
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ZR_AUTH_KEY
+    else process.env.ZR_AUTH_KEY = previousKey
+  })
+
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  delete process.env.ZR_AUTH_KEY
+  assert.deepEqual(await fetchRiderDemographics([123]), {
+    riders: new Map(),
+    requested: 0,
+    error: 'ZwiftRacing API key is missing (ZR_AUTH_KEY).',
+  })
+  assert.equal(fetch.mock.callCount(), 0)
+
+  process.env.ZR_AUTH_KEY = 'test-key'
+  assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error: null })
+
+  fetch.mock.mockImplementationOnce(async () => Response.json([{ riderId: 123, age: '30+', gender: 'F' }]))
+  const { riders, error } = await fetchRiderDemographics([123, 456])
+  assert.equal(error, null)
+  assert.equal(riders.size, 1)
+  assert.equal(riders.get(123)?.age, '30+')
+  assert.equal(riders.get(123)?.gender, 'F')
+
+  const unexpectedResponse = 'ZwiftRacing returned an unexpected rider response.'
+  const failures = [
+    [() => Response.json({ message: 'Unauthorized' }, { status: 401 }), 'ZwiftRacing rejected the API key.'],
+    [() => Response.json({ riders: [] }), unexpectedResponse],
+    [() => new Response('<html>'), unexpectedResponse],
+    [() => { throw new DOMException('timeout', 'TimeoutError') }, 'ZwiftRacing request timed out.'],
+  ] as const
+  for (const [response, error] of failures) {
+    fetch.mock.mockImplementationOnce(async () => response())
+    assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error })
+  }
 })
