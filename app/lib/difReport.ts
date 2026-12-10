@@ -18,13 +18,10 @@ export type MemberDemographics = {
   updatedAt: string
 }
 
-const juniorAgeBand = { min: 13, max: 18 }
-const under23AgeBand = { min: 19, max: 22 }
-
 const zwiftRacingAgeBands: Record<string, AgeBand> = {
-  jnr: juniorAgeBand,
-  u19: juniorAgeBand,
-  u23: under23AgeBand,
+  jnr: { min: 13, max: 18 },
+  u19: { min: 13, max: 18 },
+  u23: { min: 19, max: 22 },
   snr: { min: 23, max: 29 },
   mas: { min: 30, max: 39 },
   vet: { min: 40, max: 49 },
@@ -36,12 +33,6 @@ const zwiftRacingAgeBands: Record<string, AgeBand> = {
   '70+': { min: 70, max: 79 },
   '80+': { min: 80, max: 89 },
   '90+': { min: 90, max: null },
-}
-
-// Match both the current estimates and their previously stored zero-based bands.
-function estimatedYouthAgeBand({ min, max }: AgeBand): AgeBand | undefined {
-  if (max === juniorAgeBand.max && (min === 0 || min === juniorAgeBand.min)) return juniorAgeBand
-  if (max === under23AgeBand.max && (min === 0 || min === under23AgeBand.min)) return under23AgeBand
 }
 
 export function normalizeAgeBand(value: unknown): AgeBand | null {
@@ -103,8 +94,7 @@ export function possibleBirthYears(ageHistory: AgeObservation[]): BirthYearRange
   let latest = Infinity
   for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
     const sourceDay = recordedSourceDay(sourceAsOf, observedAt)
-    // Estimated youth bands are only used to assign a reporting group.
-    if (!sourceDay || !validAgeBand(ageBand) || estimatedYouthAgeBand(ageBand)) continue
+    if (!sourceDay || !validAgeBand(ageBand)) continue
     latest = Math.min(latest, birthDateCutoff(sourceDay, ageBand.min, true))
     if (ageBand.max !== null) {
       earliest = Math.max(earliest, birthDateCutoff(sourceDay, ageBand.max + 1, false) + 86_400_000)
@@ -165,7 +155,7 @@ export function mergeMemberDemographics(
     gender,
     genderSource,
     ageHistory,
-    birthYear: sourceDay && ageBand && !estimatedYouthAgeBand(ageBand) && ageHistory !== existing?.ageHistory
+    birthYear: sourceDay && ageHistory !== existing?.ageHistory
       ? inferredBirthYear
       : existing?.birthYear ?? inferredBirthYear,
     updatedAt: isLatest ? input.observedAt : existing.updatedAt,
@@ -267,21 +257,18 @@ function unambiguousGroup(year: number, years: BirthYearRange | null): number {
   return youngestGroup === oldestGroup ? youngestGroup : -1
 }
 
-function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = false): (BirthYearRange & { estimated: boolean }) | null {
+function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = false): BirthYearRange | null {
   let latestDay = ''
   let latestBand: AgeBand | undefined
-  let latestIsEstimate = false
   for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
     // For reporting, use retrieval day when the provider gives no age date.
     const day = recordedSourceDay(sourceAsOf, observedAt) ?? utcDay(observedAt)
     if (!day || day < latestDay || !validAgeBand(ageBand)) continue
-    const youthEstimate = estimatedYouthAgeBand(ageBand)
     // Older records may have stored numeric provider aliases as open intervals.
-    const band = youthEstimate ?? (ageBand.max === null ? zwiftRacingAgeBands[`${ageBand.min}+`] ?? ageBand : ageBand)
+    const band = ageBand.max === null ? zwiftRacingAgeBands[`${ageBand.min}+`] ?? ageBand : ageBand
     if (boundedOnly && band.max === null) continue
     latestDay = day
     latestBand = band
-    latestIsEstimate = youthEstimate !== undefined
   }
   if (!latestBand) return null
   const referenceYear = Number(latestDay.slice(0, 4))
@@ -290,7 +277,6 @@ function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = fals
   return {
     earliest: latestBand.max === null ? null : referenceYear - latestBand.max - extraYear,
     latest: referenceYear - latestBand.min,
-    estimated: latestIsEstimate,
   }
 }
 
@@ -322,11 +308,10 @@ export function buildDifReport(
       : ageGroupIndex(year - birthYear)
     if (group < 0 && birthYear == null) {
       const years = latestObservationYears(ageHistory)
-      if (years) {
-        group = unambiguousGroup(year, years)
-        const usesEstimate = years.estimated || group < 0
-        if (group < 0) group = midpointGroup(year, ageHistory, years)
-        if (group >= 0 && usesEstimate) estimated += 1
+      group = unambiguousGroup(year, years)
+      if (group < 0 && years) {
+        group = midpointGroup(year, ageHistory, years)
+        if (group >= 0) estimated += 1
       }
     }
     if (group < 0) continue
