@@ -159,40 +159,56 @@ export async function fetchRiderdata(id: string): Promise<RiderData | null> {
 
 type RiderDemographics = Pick<ClubRiderData, 'age' | 'gender'> & { observedAt: string };
 
-export async function fetchRiderDemographics(ids: readonly number[]): Promise<Map<number, RiderDemographics> | null> {
-  const riders = new Map<number, RiderDemographics>();
-  if (!ids.length) return riders;
+export async function fetchRiderDemographics(ids: readonly number[]) {
+  const result = { riders: new Map<number, RiderDemographics>(), requested: 0, error: null as string | null };
+  if (!ids.length) return result;
 
   const authKey = process.env.ZR_AUTH_KEY;
-  if (!authKey) return null;
+  if (!authKey) return { ...result, error: 'ZwiftRacing API key is missing (ZR_AUTH_KEY).' };
 
-  try {
-    for (let offset = 0; offset < ids.length; offset += 1000) {
-      const batch = ids.slice(offset, offset + 1000);
+  for (let offset = 0; offset < ids.length; offset += 1000) {
+    const batch = ids.slice(offset, offset + 1000);
+    const signal = AbortSignal.timeout(15_000);
+    result.requested += batch.length;
+    try {
       const response = await fetch('https://api.zwiftracing.app/api/public/riders', {
         method: 'POST',
         headers: { Authorization: authKey, 'Content-Type': 'application/json' },
         body: JSON.stringify(batch),
         cache: 'no-store',
-        signal: AbortSignal.timeout(15_000),
+        signal,
       });
-      if (!response.ok) return null;
+      if (response.status === 401 || response.status === 403) {
+        return { ...result, error: 'ZwiftRacing rejected the API key.' };
+      }
+      if (response.status === 429) return { ...result, error: 'ZwiftRacing API rate limit reached.' };
+      if (!response.ok) return { ...result, error: 'ZwiftRacing returned an unexpected HTTP status.' };
 
       const data: unknown = await response.json();
-      if (!Array.isArray(data)) return null;
+      const batchIds = new Set(batch);
+      if (!Array.isArray(data) || data.some((rider) => !batchIds.has(rider?.riderId))) {
+        return { ...result, error: 'ZwiftRacing returned an unexpected rider response.' };
+      }
 
       const observedAt = new Date().toISOString();
-      const requested = new Set(batch);
-      for (const rider of data as (ClubRiderData | null)[]) {
-        if (rider && requested.has(rider.riderId)) {
-          riders.set(rider.riderId, { age: rider.age, gender: rider.gender, observedAt });
-        }
+      for (const rider of data) {
+        result.riders.set(rider.riderId, {
+          age: typeof rider.age === 'string' ? rider.age : undefined,
+          gender: typeof rider.gender === 'string' ? rider.gender : undefined,
+          observedAt,
+        });
       }
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'TimeoutError')) {
+        return { ...result, error: 'ZwiftRacing request timed out.' };
+      }
+      if (error instanceof SyntaxError) {
+        return { ...result, error: 'ZwiftRacing returned an unexpected rider response.' };
+      }
+      return { ...result, error: 'Could not connect to ZwiftRacing.' };
     }
-    return riders;
-  } catch {
-    return null;
   }
+  return result;
 }
 
   export interface ClubData {
