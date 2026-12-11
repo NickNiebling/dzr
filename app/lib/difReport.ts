@@ -19,8 +19,9 @@ export type MemberDemographics = {
 }
 
 const zwiftRacingAgeBands: Record<string, AgeBand> = {
-  jnr: { min: 0, max: 18 },
-  u23: { min: 0, max: 22 },
+  jnr: { min: 13, max: 18 },
+  u19: { min: 13, max: 18 },
+  u23: { min: 19, max: 22 },
   snr: { min: 23, max: 29 },
   mas: { min: 30, max: 39 },
   vet: { min: 40, max: 49 },

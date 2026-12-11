@@ -67,6 +67,19 @@ test('DIF age groups include both boundaries using age on December 31', () => {
   ])
 })
 
+test('younger ZwiftRacing categories store estimated age bands', () => {
+  for (const [age, min, max] of [
+    ['Jnr', 13, 18],
+    ['U19', 13, 18],
+    ['U23', 19, 22],
+  ] as const) {
+    const member = mergeMemberDemographics(undefined, observe(age, '2025-12-31'))
+
+    assert.deepEqual(member.ageHistory.map(({ ageBand }) => ageBand), [{ min, max }], age)
+    assert.equal(member.birthYear, null, age)
+  }
+})
+
 test('dated and undated age bands classify or estimate while missing demographics remain unresolved', () => {
   const input = { zwiftId: '1', gender: 'male', observedAt: '2025-12-31' }
   const dated = mergeMemberDemographics(undefined, { ...input, age: '30+', sourceAsOf: input.observedAt })
