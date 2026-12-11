@@ -1,15 +1,8 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
+import { paymentDate } from '@/app/lib/difReport'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
-
-function parseDate(value: unknown): Date | null {
-  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
-    value = value.toDate()
-  }
-  const date = value instanceof Date ? value : typeof value === 'string' || typeof value === 'number' ? new Date(value) : null
-  return date && Number.isFinite(date.getTime()) ? date : null
-}
 
 async function userLookups() {
   const users = await adminDb.collection(COLLECTIONS.users).get()
@@ -32,8 +25,8 @@ function enrich(p: any, lookups: { discordToZwift: Record<string, string>; disco
   const provider = String(p.paymentProvider || '').trim().toLowerCase() || 'unknown'
   const vipps = p.vipps || {}
   const checkout = p.checkout || {}
-  const createdAt = parseDate(p.createdAt)
-  const paidAt = parseDate(p.paidAt)
+  const createdAt = paymentDate(p.createdAt)
+  const paidAt = paymentDate(p.paidAt)
   let providerState = String(p.status || '').toUpperCase()
   let providerRef = String(p.id || '')
   if (provider === 'vipps-checkout') {
@@ -48,7 +41,7 @@ function enrich(p: any, lookups: { discordToZwift: Record<string, string>; disco
     discordId: did,
     zwiftId: lookups.discordToZwift[did] || String(p.zwiftId || '').trim(),
     userEmail: String(p.userEmail || '').trim() || lookups.discordToEmail[did] || '',
-    paymentDate: createdAt ?? paidAt ?? parseDate(p.updatedAt),
+    paymentDate: createdAt ?? paidAt ?? paymentDate(p.updatedAt),
     paymentYear: (paidAt ?? createdAt)?.getUTCFullYear() ?? null,
     provider,
     providerState,

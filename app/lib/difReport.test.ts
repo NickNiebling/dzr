@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
-import { buildDifReport, getDifEligibility, mergeMemberDemographics, possibleBirthYears } from './difReport.ts'
+import { buildDifReport, getDifEligibility, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -10,6 +10,12 @@ const payment = (id: string, paidAt: string, overrides: Record<string, unknown> 
   coversYears: [2025],
   paidAt,
   ...overrides,
+})
+
+test('payment dates accept epoch milliseconds and reject invalid timestamps', () => {
+  const date = new Date('2025-01-01T00:00:00Z')
+  assert.deepEqual(paymentDate(date.getTime()), date)
+  assert.equal(paymentDate('invalid date'), null)
 })
 
 test('historical eligibility requires paid coverage before October 1 and counts each member once', () => {
@@ -28,6 +34,7 @@ test('historical eligibility requires paid coverage before October 1 and counts 
     payment('refunded', '2025-02-01', { status: 'refunded' }),
     payment('pending', '2025-02-01', { status: 'created' }),
     payment('without-date', '', { coveredThroughYear: 2025, coversYears: [] }),
+    payment('numeric-date', '', { paidAt: Date.UTC(2025, 0, 1) }),
     payment('without-coverage', '2025-01-01', { coversYears: [] }),
     payment('legacy-payment', '', {
       userId: undefined,
