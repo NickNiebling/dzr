@@ -25,6 +25,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@sentry/nextjs": "^11.12.0",
+    "@tanstack/react-table": "^8.21.3",
     "@types/gsap": "^3.0.0",
     "@types/node": "^22.20.5",
     "@vercel/analytics": "^1.2.2",

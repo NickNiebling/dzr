@@ -180,11 +180,11 @@ function memberId(value: unknown): string {
   return id === 'unknown' || id.includes('/') ? '' : id
 }
 
-function paymentDate(value: unknown): Date | null {
+export function paymentDate(value: unknown): Date | null {
   if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
     value = value.toDate()
   }
-  const date = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null
+  const date = value instanceof Date ? value : typeof value === 'string' || typeof value === 'number' ? new Date(value) : null
   return date && Number.isFinite(date.getTime()) ? date : null
 }
 
@@ -221,7 +221,9 @@ export function getDifEligibility(
   for (const payment of payments) {
     if (String(payment.status ?? '').trim().toLowerCase() !== 'succeeded') continue
     const id = memberId(payment.userId) || memberId(payment.discordId) || membershipByPayment.get(payment.id)
-    const paid = paymentDate(payment.paidAt || payment.createdAt)
+    const rawPaidAt = payment.paidAt || payment.createdAt
+    // DIF has historically excluded raw numeric timestamps.
+    const paid = typeof rawPaidAt === 'number' ? null : paymentDate(rawPaidAt)
     if (!id || !paid) continue
     const paidYear = paid.getUTCFullYear()
 
