@@ -19,8 +19,9 @@ export type MemberDemographics = {
 }
 
 const zwiftRacingAgeBands: Record<string, AgeBand> = {
-  jnr: { min: 0, max: 18 },
-  u23: { min: 0, max: 22 },
+  jnr: { min: 13, max: 18 },
+  u19: { min: 13, max: 18 },
+  u23: { min: 19, max: 22 },
   snr: { min: 23, max: 29 },
   mas: { min: 30, max: 39 },
   vet: { min: 40, max: 49 },
@@ -195,13 +196,6 @@ function paymentYears(payment: FirestoreRecord): number[] {
   return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100)
 }
 
-function threeMonthsAfter(start: Date): number {
-  const year = start.getUTCFullYear()
-  const month = start.getUTCMonth() + 3
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  return Date.UTC(year, month, Math.min(start.getUTCDate(), lastDay))
-}
-
 export function getDifEligibility(
   payments: readonly FirestoreRecord[],
   memberships: readonly FirestoreRecord[],
@@ -211,11 +205,10 @@ export function getDifEligibility(
   const currentYear = now.getUTCFullYear()
   const reportingYears = new Set([currentYear])
   const eligibleIds = new Set<string>()
-  const startOfYear = Date.UTC(year, 0, 1)
-  const endOfCoverage = Math.min(now.getTime(), Date.UTC(year + 1, 0, 1))
+  const paymentCutoff = Date.UTC(year, 9, 1)
   const membershipByPayment = new Map<string, string>()
 
-  // The rollup can identify a legacy payment by reference. Tenure comes from
+  // The rollup can identify a legacy payment by reference. Coverage comes from
   // the payment history, including records for members who have since left.
   for (const membership of memberships) {
     const id = memberId(membership.userId) || memberId(membership.id)
@@ -229,15 +222,12 @@ export function getDifEligibility(
     if (String(payment.status ?? '').trim().toLowerCase() !== 'succeeded') continue
     const id = memberId(payment.userId) || memberId(payment.discordId) || membershipByPayment.get(payment.id)
     const paid = paymentDate(payment.paidAt || payment.createdAt)
-    if (!id || !paid || paid > now) continue
+    if (!id || !paid) continue
     const paidYear = paid.getUTCFullYear()
 
     for (const coveredYear of paymentYears(payment)) {
       if (coveredYear >= paidYear && coveredYear <= currentYear) reportingYears.add(coveredYear)
-      if (coveredYear !== year) continue
-      const paidDay = Date.UTC(paidYear, paid.getUTCMonth(), paid.getUTCDate())
-      const start = new Date(Math.max(startOfYear, paidDay))
-      if (threeMonthsAfter(start) <= endOfCoverage) eligibleIds.add(id)
+      if (coveredYear === year && paid.getTime() < paymentCutoff) eligibleIds.add(id)
     }
   }
 
