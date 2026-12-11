@@ -282,16 +282,19 @@ export function buildDifReport(
   accounts: (MemberDemographics | undefined)[],
   year: number,
 ) {
-  const rows = AGE_GROUPS.map(({ ageGroup }) => ({ ageGroup, male: 0, female: 0, other: 0, total: 0 }))
-  const total = { male: 0, female: 0, other: 0, total: 0 }
+  const genders = ['male', 'female', 'other'] as const
+  const emptyCounts = () => ({ male: 0, female: 0, other: 0, total: 0 })
+  const rows = AGE_GROUPS.map(({ ageGroup }) => ({ ageGroup, ...emptyCounts() }))
+  const total = emptyCounts()
+  const ageCounts = AGE_GROUPS.map(() => 0)
+  const genderCounts = emptyCounts()
+  const unresolved: { group: number; gender: DemographicGender | null; count: number }[] = []
   let estimated = 0
 
   for (const account of accounts) {
-    if (!account?.gender) continue
-    const { gender } = account
-    const birthYear = Number.isInteger(account.birthYear) ? account.birthYear : null
-    const ageHistory = account.ageHistory ?? []
-    if (!['male', 'female', 'other'].includes(gender)) continue
+    const gender = account?.gender && genders.includes(account.gender) ? account.gender : null
+    const birthYear = account && Number.isInteger(account.birthYear) ? account.birthYear : null
+    const ageHistory = account?.ageHistory ?? []
     let group = birthYear == null
       ? unambiguousGroup(year, possibleBirthYears(ageHistory))
       : ageGroupIndex(year - birthYear)
@@ -300,10 +303,17 @@ export function buildDifReport(
       group = unambiguousGroup(year, years)
       if (group < 0 && years) {
         group = midpointGroup(year, ageHistory, years)
-        if (group >= 0) estimated += 1
+        if (group >= 0 && gender) estimated += 1
       }
     }
-    if (group < 0) continue
+    if (group >= 0) ageCounts[group] += 1
+    if (gender) genderCounts[gender] += 1
+    if (group < 0 || !gender) {
+      const cohort = unresolved.find(member => member.group === group && member.gender === gender)
+      if (cohort) cohort.count += 1
+      else unresolved.push({ group, gender, count: 1 })
+      continue
+    }
     const row = rows[group]
     row[gender] += 1
     row.total += 1
@@ -312,9 +322,35 @@ export function buildDifReport(
   }
 
   const eligible = accounts.length
-  return {
-    rows,
-    total,
-    quality: { eligible, classified: total.total - estimated, estimated, unresolved: eligible - total.total },
+  const quality = { eligible, classified: total.total - estimated, estimated, unresolved: eligible - total.total }
+  if (!quality.unresolved) return { rows, total, quality }
+
+  const proportional = { rows: AGE_GROUPS.map(emptyCounts), total: emptyCounts() }
+  // Freeze the observed distribution before applying any allocations.
+  const cells = rows.flatMap((row, group) => genders.map(gender => ({ group, gender, weight: row[gender] })))
+  for (const { group, gender, count } of unresolved) {
+    const candidates = cells.filter(cell => (group < 0 || cell.group === group) && (!gender || cell.gender === gender))
+    const matching = candidates.filter(cell => cell.weight > 0)
+    const weighted = matching.length ? matching : candidates.map(cell => ({
+      ...cell,
+      weight: (group < 0 ? ageCounts[cell.group] : 1) * (gender ? 1 : genderCounts[cell.gender]),
+    }))
+    const weightTotal = weighted.reduce((sum, cell) => sum + cell.weight, 0)
+    if (!weightTotal) continue
+
+    // Largest remainder, with ties in table order (age group, then gender).
+    const shares = weighted.map(cell => {
+      const quota = count * cell.weight
+      return { ...cell, whole: Math.floor(quota / weightTotal), remainder: quota % weightTotal }
+    }).sort((a, b) => b.remainder - a.remainder)
+    const leftover = count - shares.reduce((sum, share) => sum + share.whole, 0)
+    shares.forEach((share, index) => {
+      const added = share.whole + Number(index < leftover)
+      for (const counts of [rows[share.group], total, proportional.rows[share.group], proportional.total]) {
+        counts[share.gender] += added
+        counts.total += added
+      }
+    })
   }
+  return { rows, total, quality, proportional: { ...proportional, unallocated: eligible - total.total } }
 }

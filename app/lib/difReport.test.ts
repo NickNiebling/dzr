@@ -80,7 +80,7 @@ test('younger ZwiftRacing categories store estimated age bands', () => {
   }
 })
 
-test('dated and undated age bands classify or estimate while missing demographics remain unresolved', () => {
+test('individual age estimates remain separate from proportional allocations', () => {
   const input = { zwiftId: '1', gender: 'male', observedAt: '2025-12-31' }
   const dated = mergeMemberDemographics(undefined, { ...input, age: '30+', sourceAsOf: input.observedAt })
   const undated = mergeMemberDemographics(undefined, { ...input, gender: 'other', age: '40+' })
@@ -91,14 +91,60 @@ test('dated and undated age bands classify or estimate while missing demographic
   const report = buildDifReport([dated, undated, ambiguous, open, unresolved, noAge, { ...undated, gender: null }, undefined], 2025)
 
   assert.deepEqual(report.quality, { eligible: 8, classified: 3, estimated: 1, unresolved: 4 })
-  assert.deepEqual(report.total, { male: 2, female: 1, other: 1, total: 4 })
+  assert.deepEqual(report.total, { male: 5, female: 1, other: 2, total: 8 })
+  assert.deepEqual(report.proportional?.total, { male: 3, female: 0, other: 1, total: 4 })
+  assert.equal(report.total.total, report.quality.eligible)
+  assert.equal(report.proportional?.unallocated, 0)
   assert.equal(report.rows.find(row => row.ageGroup === '25–39')?.female, 1)
-  assert.equal(report.rows.find(row => row.ageGroup === '40–59')?.other, 1)
+  assert.equal(report.rows.find(row => row.ageGroup === '40–59')?.other, 2)
   assert.equal(report.rows.reduce((sum, row) => sum + row.total, 0), report.total.total)
   assert.equal(ambiguous.birthYear, null)
 
   const legacy = { ...undated, ageHistory: [{ ...undated.ageHistory[0], ageBand: { min: 40, max: null } }] }
   assert.equal(buildDifReport([legacy], 2025).quality.classified, 1)
+})
+
+test('proportional allocations preserve known attributes when matching data is sparse', () => {
+  const member = mergeMemberDemographics(undefined, { ...observe('40+', '2025-12-31'), gender: 'male' })
+  const ageOnly = { ...member, birthYear: 2000, gender: null }
+  const genderOnly = { ...member, ageHistory: [], gender: 'other' as const }
+  const accounts = [member, ageOnly, genderOnly]
+  const before = structuredClone(accounts)
+  const report = buildDifReport(accounts, 2025)
+
+  assert.deepEqual(report.rows.find(row => row.ageGroup === '25–39'), {
+    ageGroup: '25–39', male: 1, female: 0, other: 1, total: 2,
+  })
+  assert.deepEqual(report.total, { male: 2, female: 0, other: 1, total: 3 })
+  assert.deepEqual(accounts, before)
+
+  const partialOnly = buildDifReport([ageOnly, genderOnly], 2025)
+  assert.equal(partialOnly.quality.unresolved, 2)
+  assert.equal(partialOnly.rows.find(row => row.ageGroup === '25–39')?.other, 2)
+  assert.equal(partialOnly.total.total, partialOnly.quality.eligible)
+})
+
+test('largest remainder allocates by weight and breaks ties in table order', () => {
+  const member = mergeMemberDemographics(undefined, { ...observe('40+', '2025-12-31'), gender: 'male' })
+  const accounts = [member, member, { ...member, gender: 'female' as const },
+    { ...member, gender: 'other' as const }, undefined, undefined]
+  const report = buildDifReport(accounts, 2025)
+
+  assert.deepEqual(report.proportional?.total, { male: 1, female: 1, other: 0, total: 2 })
+  assert.deepEqual(buildDifReport(accounts.toReversed(), 2025), report)
+  assert.equal(report.total.total, accounts.length)
+})
+
+test('proportional estimation requires data for the missing attributes', () => {
+  const genderOnly = mergeMemberDemographics(undefined, { zwiftId: '1', gender: 'male', observedAt: '2025-01-01' })
+  for (const accounts of [[undefined, undefined], [genderOnly, undefined]]) {
+    const report = buildDifReport(accounts, 2025)
+
+    assert.equal(report.quality.eligible, 2)
+    assert.equal(report.total.total, 0)
+    assert.equal(report.proportional?.total.total, 0)
+    assert.equal(report.proportional?.unallocated, 2)
+  }
 })
 
 test('historical reports adjust the latest usable age band and prefer a verified birth year', () => {
@@ -110,6 +156,8 @@ test('historical reports adjust the latest usable age band and prefer a verified
   assert.equal(verified.birthYear, 2000)
   assert.equal(report.rows.find(row => row.ageGroup === '19–24')?.female, 2)
   assert.deepEqual(report.quality, { eligible: 2, classified: 1, estimated: 1, unresolved: 0 })
+  assert.deepEqual(report.total, { male: 0, female: 2, other: 0, total: 2 })
+  assert.equal('proportional' in report, false)
 })
 
 test('an open age band can estimate from a compatible earlier bounded observation', () => {

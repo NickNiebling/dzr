@@ -54,6 +54,7 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
   }, [currentYear])
 
   const year = report?.year ?? currentYear
+  const unallocated = report?.proportional?.unallocated ?? 0
   const refreshStatus = refreshResult && refreshStatuses[refreshResult.status]
   return (
     <Box as="section" borderWidth="1px" borderColor="gray.700" rounded="md" p={5} mb={6}>
@@ -97,10 +98,16 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
               {Object.values(columns).map(label => <Th scope="col" isNumeric key={label}>{label}</Th>)}
             </Tr></Thead>
             <Tbody>
-              {[...report.rows, { ageGroup: 'Total', ...report.total }].map(row => (
+              {[...report.rows, { ageGroup: 'Total', ...report.total }].map((row, index) => (
                 <Tr key={row.ageGroup}>
                   <Th scope="row">{row.ageGroup}</Th>
-                  {(Object.keys(columns) as (keyof typeof columns)[]).map(key => <Td key={key} isNumeric>{row[key]}</Td>)}
+                  {(Object.keys(columns) as (keyof typeof columns)[]).map(key => {
+                    const counts = index === report.rows.length ? report.proportional?.total : report.proportional?.rows[index]
+                    const added = counts?.[key] ?? 0
+                    return <Td key={key} isNumeric>{added ? <>
+                      {row[key] - added}+<Text as="span" color="yellow.200">{added}</Text>={row[key]}
+                    </> : row[key]}</Td>
+                  })}
                 </Tr>
               ))}
             </Tbody>
@@ -108,9 +115,16 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
         </Box>
         <Text fontSize="sm">
           Total eligible members {report.quality.eligible} · Unambiguously classified {report.quality.classified}
-          {' · '}Estimated {report.quality.estimated} · Unresolved {report.quality.unresolved}
+          {' · '}{diagnosticLabels.estimated} {report.quality.estimated} · {diagnosticLabels.unresolved} {report.quality.unresolved}
         </Text>
-        <Text fontSize="sm">The table includes estimated members. Unresolved members are included only in the eligible count.</Text>
+        {!!report.proportional?.total.total && (
+          <Text fontSize="sm">In 41+<Text as="span" color="yellow.200">6</Text>=47, 41 uses member data
+            (including individual age estimates), and 6 is allocated proportionally.</Text>
+        )}
+        {unallocated > 0 && (
+          <Text fontSize="sm" color="yellow.200">Proportional estimation unavailable for{' '}
+            {unallocated} eligible {unallocated === 1 ? 'member' : 'members'} due to insufficient demographic data.</Text>
+        )}
       </>}
     </Box>
   )
