@@ -7,6 +7,8 @@ type Payment = {
   id: string
   paymentDate: string | null
   paymentYear: number | null
+  coversYears?: number[] | null
+  coveredThroughYear?: number | null
   fullName?: string
   discordId?: string
   amountDkk?: number | string | null
@@ -39,6 +41,17 @@ const columns: ColumnDef<Payment>[] = [
     sortingFn: 'basic',
     sortUndefined: 'last',
     filterFn: matchesNumber,
+  },
+  {
+    id: 'coversYears',
+    header: 'Covers years',
+    accessorFn: ({ coversYears, coveredThroughYear }) =>
+      Array.isArray(coversYears) && coversYears.length ? coversYears.join(', ') : String(coveredThroughYear ?? ''),
+    sortingFn: 'alphanumeric',
+    filterFn: (row, columnId, value: string) => {
+      const year = value.trim()
+      return !year || row.getValue<string>(columnId).split(', ').includes(year)
+    },
   },
   {
     id: 'name',
@@ -74,6 +87,7 @@ const columns: ColumnDef<Payment>[] = [
 
 const filterLabels = {
   paymentYear: 'Payment year',
+  coversYears: 'Covers years',
   name: 'Name',
   amount: 'Amount',
   status: 'Status',
