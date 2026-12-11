@@ -64,7 +64,10 @@ export default function DataTable<TData>({
                 size="sm"
                 bg="gray.900"
                 value={String(column.getFilterValue() ?? '')}
-                onChange={(event) => column.setFilterValue(event.target.value)}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  column.setFilterValue(value.trim() ? value : undefined)
+                }}
               />
             </FormControl>
           )
