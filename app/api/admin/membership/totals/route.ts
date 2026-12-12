@@ -8,6 +8,9 @@ export async function GET(req: Request) {
   if (auth.error) return auth.error
   const snap = await adminDb.collection(COLLECTIONS.payments).limit(100000).get()
   const totals: Record<number, { totalAmountDkk: number; count: number }> = {}
+  const now = new Date()
+  const lastYear = now.getUTCFullYear() + (now.getUTCMonth() >= 6 ? 1 : 0)
+  for (let year = 2025; year <= lastYear; year++) totals[year] = { totalAmountDkk: 0, count: 0 }
   snap.docs.forEach((d) => {
     const p: any = d.data()
     if (String(p.status || '').toLowerCase() !== 'succeeded') return
@@ -17,7 +20,7 @@ export async function GET(req: Request) {
     const amt = Number(p.amountDkk)
     if (!Number.isFinite(amt)) return
     const year = dt.getUTCFullYear()
-    if (!totals[year]) totals[year] = { totalAmountDkk: 0, count: 0 }
+    if (!totals[year]) return
     totals[year].totalAmountDkk += amt
     totals[year].count += 1
   })

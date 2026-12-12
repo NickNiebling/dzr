@@ -43,12 +43,11 @@ export default function MembershipAdminPage() {
   const toast = useToast()
   const [year] = useState(() => new Date().getUTCFullYear())
   const [reportYear, setReportYear] = useState(year)
-  const [settings, setSettings] = useState({ minAmountDkk: 10, maxAmountDkk: 100, clubMemberRoleId: '' })
+  const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; clubMemberRoleId: string } | null>(null)
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
   const [totals, setTotals] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
-  const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState('')
 
   const load = useCallback(async () => {
@@ -58,31 +57,32 @@ export default function MembershipAdminPage() {
     ])
     const s = await settingsRes.json()
     const t = await totalsRes.json()
-    if (!settingsRes.ok || typeof s?.minAmountDkk !== 'number') {
+    if (!settingsRes.ok || !Array.isArray(s?.paymentOptions)) {
       throw new Error(s?.error || 'Could not load settings')
     }
-    const paymentOptions = Array.isArray(s.paymentOptions) ? s.paymentOptions as PaymentOption[] : []
+    const paymentOptions: PaymentOption[] = s.paymentOptions
     setSettings({
-      minAmountDkk: s.minAmountDkk,
-      maxAmountDkk: s.maxAmountDkk,
+      minAmountDkk: String(s.minAmountDkk ?? ''),
+      maxAmountDkk: String(s.maxAmountDkk ?? ''),
       clubMemberRoleId: s.clubMemberRoleId || '',
     })
     setPeriods(periodFlags(paymentOptions, year))
     setCustomOptions(customPeriods(paymentOptions, year))
     setTotals(t.totals || [])
     setLoadError('')
-    setReady(true)
   }, [year])
 
   useEffect(() => {
     load().catch((err: unknown) => {
-      setReady(false)
       setLoadError(err instanceof Error ? err.message : 'Could not load settings')
     })
   }, [load])
 
   async function save() {
-    if (!ready) return
+    if (!settings) {
+      toast({ title: 'Settings not loaded', status: 'error' })
+      return
+    }
     setBusy(true)
     const res = await fetch('/api/admin/membership/settings', {
       method: 'POST',
@@ -115,15 +115,15 @@ export default function MembershipAdminPage() {
         <HStack mb={3} align="end">
           <Box>
             <Text fontSize="sm">Min DKK</Text>
-            <Input type="number" value={settings.minAmountDkk} onChange={(e) => setSettings({ ...settings, minAmountDkk: Number(e.target.value) })} bg="gray.900" />
+            <Input type="number" isDisabled={!settings} value={settings?.minAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, minAmountDkk: e.target.value })} bg="gray.900" />
           </Box>
           <Box>
             <Text fontSize="sm">Max DKK</Text>
-            <Input type="number" value={settings.maxAmountDkk} onChange={(e) => setSettings({ ...settings, maxAmountDkk: Number(e.target.value) })} bg="gray.900" />
+            <Input type="number" isDisabled={!settings} value={settings?.maxAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, maxAmountDkk: e.target.value })} bg="gray.900" />
           </Box>
           <Box flex="1">
             <Text fontSize="sm">Club member Discord role ID</Text>
-            <Input value={settings.clubMemberRoleId} onChange={(e) => setSettings({ ...settings, clubMemberRoleId: e.target.value })} bg="gray.900" />
+            <Input isDisabled={!settings} value={settings?.clubMemberRoleId ?? ''} onChange={(e) => settings && setSettings({ ...settings, clubMemberRoleId: e.target.value })} bg="gray.900" />
           </Box>
         </HStack>
         <Stack spacing={2} mb={4}>
@@ -144,7 +144,7 @@ export default function MembershipAdminPage() {
           ) : null}
         </Stack>
         <HStack>
-          <Button onClick={save} isLoading={busy} isDisabled={!ready} colorScheme="red">Save settings</Button>
+          <Button onClick={save} isLoading={busy} isDisabled={!settings || !settings.minAmountDkk || !settings.maxAmountDkk} colorScheme="red">Save settings</Button>
           <Button onClick={reconcile} isLoading={busy} variant="outline">Reconcile roles</Button>
           <Button as="a" href="/api/admin/membership/payments.csv" variant="outline">Download CSV</Button>
         </HStack>
