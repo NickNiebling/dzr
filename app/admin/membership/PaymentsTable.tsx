@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Heading, Text } from '@chakra-ui/react'
+import { Box, Button, Heading, Text } from '@chakra-ui/react'
 import type { ColumnDef, FilterFn } from '@tanstack/react-table'
 import DataTable from '@/components/admin/DataTable'
 
@@ -113,16 +113,18 @@ export default function PaymentsTable() {
 
   return (
     <>
-      <Heading size="sm" mb={3}>Payments</Heading>
       {state.status === 'loaded' ? (
-        <DataTable
-          label="Payments"
-          columns={columns}
-          data={state.payments}
-          filterLabels={filterLabels}
-          getRowId={(payment) => payment.id}
-          initialSorting={[{ id: 'when', desc: true }]}
-        />
+        <Box w="full">
+          <Heading size="sm" mb={3}>Payments</Heading>
+          <DataTable
+            label="Payments"
+            columns={columns}
+            data={state.payments}
+            filterLabels={filterLabels}
+            getRowId={(payment) => payment.id}
+            initialSorting={[{ id: 'when', desc: true }]}
+          />
+        </Box>
       ) : (
         <>
           {state.status === 'error' && <Text role="alert" color="red.300" mb={3}>{state.message}</Text>}

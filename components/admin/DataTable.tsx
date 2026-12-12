@@ -14,6 +14,7 @@ type DataTableProps<TData> = {
   data: TData[]
   columns: TableOptions<TData>['columns']
   label?: string
+  total?: number
   filterLabels?: Record<string, string>
   initialSorting?: SortingState
   getRowId?: TableOptions<TData>['getRowId']
@@ -25,7 +26,7 @@ function includesText<TData>(row: Row<TData>, columnId: string, query: string) {
 includesText.resolveFilterValue = (value: string) => value.trim().toLowerCase()
 
 export default function DataTable<TData>({
-  data, columns, label, filterLabels = {}, initialSorting, getRowId,
+  data, columns, label, total, filterLabels = {}, initialSorting, getRowId,
 }: DataTableProps<TData>) {
   const table = useReactTable({
     data,
@@ -121,7 +122,7 @@ export default function DataTable<TData>({
       </Box>
 
       <Flex align="center" justify="space-between" flexWrap="wrap" gap={2}>
-        <Text fontSize="sm" role="status">{table.getFilteredRowModel().rows.length} of {data.length} records</Text>
+        <Text fontSize="sm" role="status">{table.getFilteredRowModel().rows.length} of {total ?? data.length} records</Text>
         {pageCount > 1 && (
           <HStack>
             <Button size="sm" variant="outline" onClick={() => table.previousPage()} isDisabled={!table.getCanPreviousPage()}>Previous</Button>

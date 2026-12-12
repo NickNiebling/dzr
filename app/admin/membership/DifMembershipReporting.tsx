@@ -11,7 +11,7 @@ const refreshStatuses = {
   failed: { label: 'Refresh failed', color: 'red.200' },
 } as const
 
-export default function DifMembershipReporting({ currentYear }: { currentYear: number }) {
+export default function DifMembershipReporting({ currentYear, onYear }: { currentYear: number; onYear: (year: number) => void }) {
   const [report, setReport] = useState<DifReport>()
   const [refreshResult, setRefreshResult] = useState<DifRefreshResult>()
   const [busy, setBusy] = useState<'GET' | 'POST' | null>('GET')
@@ -34,6 +34,7 @@ export default function DifMembershipReporting({ currentYear }: { currentYear: n
         throw new Error(data?.error || `Unexpected server response (HTTP ${response.status})`)
       }
       setReport(data)
+      onYear(data.year)
     } catch (err) {
       if (signal?.aborted) return
       const reason = err instanceof Error ? err.message : 'Could not load DIF report'

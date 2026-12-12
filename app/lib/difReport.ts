@@ -196,16 +196,7 @@ function paymentYears(payment: FirestoreRecord): number[] {
   return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100)
 }
 
-export function getDifEligibility(
-  payments: readonly FirestoreRecord[],
-  memberships: readonly FirestoreRecord[],
-  year: number,
-  now = new Date(),
-): { eligibleIds: string[]; reportingYears: number[] } {
-  const currentYear = now.getUTCFullYear()
-  const reportingYears = new Set([currentYear])
-  const eligibleIds = new Set<string>()
-  const paymentCutoff = Date.UTC(year, 9, 1)
+function* paidMemberships(payments: readonly FirestoreRecord[], memberships: readonly FirestoreRecord[]) {
   const membershipByPayment = new Map<string, string>()
 
   // The rollup can identify a legacy payment by reference. Coverage comes from
@@ -224,13 +215,39 @@ export function getDifEligibility(
     const rawPaidAt = payment.paidAt || payment.createdAt
     // DIF has historically excluded raw numeric timestamps.
     const paid = typeof rawPaidAt === 'number' ? null : paymentDate(rawPaidAt)
-    if (!id || !paid) continue
-    const paidYear = paid.getUTCFullYear()
-
-    for (const coveredYear of paymentYears(payment)) {
-      if (coveredYear >= paidYear && coveredYear <= currentYear) reportingYears.add(coveredYear)
-      if (coveredYear === year && paid.getTime() < paymentCutoff) eligibleIds.add(id)
+    if (!id) continue
+    for (const year of paymentYears(payment)) {
+      yield { id, payment, year, paid, eligible: !!paid && paid.getTime() < Date.UTC(year, 9, 1) }
     }
+  }
+}
+
+export function payingMembers(payments: FirestoreRecord[], memberships: FirestoreRecord[]) {
+  const members = new Map<string, { id: string; name: string; zwiftId: string; years: number[]; difYears: number[] }>()
+  for (const { id, payment, year, eligible } of paidMemberships(payments, memberships)) {
+    const member = members.get(id) ?? { id, name: '', zwiftId: '', years: [], difYears: [] }
+    member.name ||= String(payment.fullName || '').trim()
+    member.zwiftId ||= String(payment.zwiftId || '').trim()
+    if (!member.years.includes(year)) member.years.push(year)
+    if (eligible && !member.difYears.includes(year)) member.difYears.push(year)
+    members.set(id, member)
+  }
+  return [...members.values()]
+}
+
+export function getDifEligibility(
+  payments: readonly FirestoreRecord[],
+  memberships: readonly FirestoreRecord[],
+  year: number,
+  now = new Date(),
+): { eligibleIds: string[]; reportingYears: number[] } {
+  const currentYear = now.getUTCFullYear()
+  const reportingYears = new Set([currentYear])
+  const eligibleIds = new Set<string>()
+  for (const { id, year: coveredYear, paid, eligible } of paidMemberships(payments, memberships)) {
+    if (!paid) continue
+    if (coveredYear >= paid.getUTCFullYear() && coveredYear <= currentYear) reportingYears.add(coveredYear)
+    if (coveredYear === year && eligible) eligibleIds.add(id)
   }
 
   return { eligibleIds: [...eligibleIds], reportingYears: [...reportingYears].sort((a, b) => b - a) }

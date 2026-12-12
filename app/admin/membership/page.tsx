@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import AdminShell from '@/components/admin/AdminShell'
 import DifMembershipReporting from './DifMembershipReporting'
 import PaymentsTable from './PaymentsTable'
+import MembersTable from './MembersTable'
 import { Box, Button, Checkbox, Heading, Input, Table, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
@@ -41,6 +42,7 @@ function periodsToOptions(flags: PeriodFlags, year: number, custom: PaymentOptio
 export default function MembershipAdminPage() {
   const toast = useToast()
   const [year] = useState(() => new Date().getUTCFullYear())
+  const [reportYear, setReportYear] = useState(year)
   const [settings, setSettings] = useState({ minAmountDkk: 10, maxAmountDkk: 100, clubMemberRoleId: '' })
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
@@ -148,7 +150,7 @@ export default function MembershipAdminPage() {
         </HStack>
       </Box>
 
-      <DifMembershipReporting currentYear={year} />
+      <DifMembershipReporting currentYear={year} onYear={setReportYear} />
 
       <Heading size="sm" mb={3}>Totals per year</Heading>
       <Table size="sm" mb={8}>
@@ -160,7 +162,10 @@ export default function MembershipAdminPage() {
         </Tbody>
       </Table>
 
-      <PaymentsTable />
+      <HStack wrap="wrap" align="start" spacing={4}>
+        <PaymentsTable />
+        <MembersTable currentYear={year} reportYear={reportYear} />
+      </HStack>
     </AdminShell>
   )
 }

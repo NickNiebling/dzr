@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
-import { buildDifReport, getDifEligibility, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
+import { buildDifReport, getDifEligibility, payingMembers, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -264,4 +264,15 @@ test('ZwiftRacing demographics distinguish empty matches from configuration and 
     fetch.mock.mockImplementationOnce(async () => response())
     assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error })
   }
+})
+
+test('paying members merge legacy and repeat payments and keep late coverage separate from DIF', () => {
+  const members = payingMembers([
+    payment('legacy', '2025-10-01', { userId: '', coversYears: [], coveredThroughYear: 2025 }),
+    payment('renewal', '2025-12-01', { userId: 'one', coversYears: [2025, 2026, 2030], fullName: 'Ada' }),
+    payment('failed', '2025-01-01', { status: 'failed' }),
+  ], [{ id: 'one', lastPaymentId: 'legacy' }])
+  assert.deepEqual(members, [
+    { id: 'one', name: 'Ada', zwiftId: '', years: [2025, 2026, 2030], difYears: [2026, 2030] },
+  ])
 })

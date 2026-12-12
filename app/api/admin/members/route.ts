@@ -1,3 +1,4 @@
+import { payingMembers } from '@/app/lib/difReport'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -9,13 +10,24 @@ export async function GET(req: Request) {
   if (auth.error) return auth.error
   const url = new URL(req.url)
   const type = url.searchParams.get('type') || 'all'
-  const members = await listGuildMembers(5000)
   const usersSnap = await adminDb.collection(COLLECTIONS.users).limit(100000).get()
   const userByDiscord: Record<string, any> = {}
   usersSnap.docs.forEach((d) => {
     const u = d.data() || {}
     userByDiscord[String(u.discordId || d.id)] = { id: d.id, ...u }
   })
+  if (type === 'paying') {
+    const [payments, memberships] = await Promise.all([
+      adminDb.collection(COLLECTIONS.payments).select('userId', 'discordId', 'status', 'coversYears', 'coveredThroughYear', 'paidAt', 'createdAt', 'fullName', 'zwiftId').get(),
+      adminDb.collection(COLLECTIONS.memberships).select('userId', 'lastPaymentId').get(),
+    ])
+    const members = payingMembers(
+      payments.docs.map(doc => ({ ...doc.data(), id: doc.id })),
+      memberships.docs.map(doc => ({ ...doc.data(), id: doc.id })),
+    ).map(member => ({ ...member, zwiftId: userByDiscord[member.id]?.zwiftId || member.zwiftId }))
+    return NextResponse.json({ members, total: members.length })
+  }
+  const members = await listGuildMembers(5000)
   const companion = new Set((await adminDb.collection(COLLECTIONS.companionClubMembers).listDocuments()).map((d) => d.id))
   const zp = new Set((await adminDb.collection(COLLECTIONS.zwiftpowerClubMembers).listDocuments()).map((d) => d.id))
 
