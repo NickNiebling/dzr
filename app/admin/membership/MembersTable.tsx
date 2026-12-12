@@ -1,17 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Box, Button, Heading, Select, Text } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
-import type { memberAge, MemberDemographics, payingMembers } from '@/app/lib/difReport'
+import type { MemberRow } from '@/app/api/admin/members/route'
 import DataTable from '@/components/admin/DataTable'
 import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
 import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
-type Member = ReturnType<typeof payingMembers>[number] & Omit<ReturnType<typeof memberAge>, 'range'> & {
-  gender: MemberDemographics['gender']
-}
-
 export default function MembersTable({ currentYear, reportYear }: { currentYear: number; reportYear: number }) {
-  const [members, setMembers] = useState<Member[] | 'idle' | 'loading' | 'error'>('idle')
+  const [members, setMembers] = useState<MemberRow[] | 'idle' | 'loading' | 'error'>('idle')
   const [filter, setFilter] = useState('all')
 
   async function load() {
@@ -39,7 +35,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   </>
 
   const years = [...new Set(members.flatMap(member => member.years))].sort((a, b) => a - b)
-  const columns: ColumnDef<Member>[] = [
+  const columns: ColumnDef<MemberRow>[] = [
     { header: 'Name', accessorFn: member => member.name || member.id },
     { header: 'Zwift ID', accessorKey: 'zwiftId', cell: ZwiftIdCell, sortingFn: 'alphanumeric' },
     issueColumn,
@@ -47,8 +43,10 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
       header: 'Birth year',
       accessorKey: 'birthYear',
       sortingFn: 'basic',
-      cell: ({ row: { original } }) => original.birthYear === null ? '—'
-        : original.estimated ? `${original.birthYear} (est)` : original.birthYear,
+      cell: ({ row }) => {
+        const { birthYear, estimated } = row.original
+        return birthYear === null ? '—' : `${birthYear}${estimated ? ' (est)' : ''}`
+      },
     },
     {
       header: 'Gender',
@@ -57,7 +55,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
       cell: ({ getValue }) => getValue<string>() ?? '—',
     },
     { header: 'Age group', accessorKey: 'ageGroup', sortingFn: 'alphanumeric', cell: ({ getValue }) => getValue<string>() ?? '—' },
-    ...years.map((year): ColumnDef<Member> => ({
+    ...years.map((year): ColumnDef<MemberRow> => ({
       header: String(year),
       enableGlobalFilter: false,
       accessorFn: member => member.years.includes(year) ? 'Yes' : 'No',

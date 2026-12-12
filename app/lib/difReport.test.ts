@@ -174,6 +174,7 @@ test('an open age band can estimate from a compatible earlier bounded observatio
   const incompatible = mergeMemberDemographics(first, observe('75+', '2025-12-31'))
   const compatibleReport = buildDifReport([latest], 2025)
 
+  assert.equal(memberAge(latest).birthYear, 1958)
   assert.equal(compatibleReport.quality.estimated, 1)
   assert.equal(compatibleReport.rows.find(row => row.ageGroup === '60–69')?.male, 1)
   assert.equal(buildDifReport([incompatible], 2019).quality.unresolved, 1)

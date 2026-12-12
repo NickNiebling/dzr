@@ -148,14 +148,17 @@ export function mergeMemberDemographics(
     return existing
   }
 
-  const years = possibleBirthYears(ageHistory)
-  const inferredBirthYear = years && years.earliest === years.latest ? years.latest : null
+  let birthYear = existing?.birthYear ?? null
+  if (birthYear === null && sourceDay && ageHistory !== existing?.ageHistory) {
+    const years = possibleBirthYears(ageHistory)
+    if (years && years.earliest === years.latest) birthYear = years.latest
+  }
   return {
     zwiftId: input.zwiftId,
     gender,
     genderSource,
     ageHistory,
-    birthYear: existing?.birthYear ?? inferredBirthYear,
+    birthYear,
     updatedAt: isLatest ? input.observedAt : existing.updatedAt,
   }
 }
@@ -302,50 +305,38 @@ function unambiguousGroup(year: number, years: BirthYearRange | null): number {
   return youngestGroup === oldestGroup ? youngestGroup : -1
 }
 
-function latestObservation(ageHistory: AgeObservation[], boundedOnly = false) {
-  let latestDay = ''
-  let latestBand: AgeBand | undefined
-  for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
-    // For reporting, use retrieval day when the provider gives no age date.
+export function memberAge(account?: MemberDemographics) {
+  let current: (BirthYearRange & { day: string; band: AgeBand }) | undefined
+  let bounded: typeof current
+  for (const { ageBand, observedAt, sourceAsOf } of account?.ageHistory ?? []) {
+    // Retrieval dates are useful for estimates, never for establishing a year.
     const day = recordedSourceDay(sourceAsOf, observedAt) ?? utcDay(observedAt)
-    if (!day || day < latestDay || !validAgeBand(ageBand)) continue
+    if (!day || !validAgeBand(ageBand)) continue
     // Older records may have stored numeric provider aliases as open intervals.
     const band = ageBand.max === null ? zwiftRacingAgeBands[`${ageBand.min}+`] ?? ageBand : ageBand
-    if (boundedOnly && band.max === null) continue
-    latestDay = day
-    latestBand = band
+    const year = Number(day.slice(0, 4))
+    const observation = { day, band, latest: year - band.min, earliest: band.max === null ? null : year - band.max }
+    if (!current || day >= current.day) current = observation
+    if (band.max !== null && (!bounded || day >= bounded.day)) bounded = observation
   }
-  if (!latestBand) return null
-  return { band: latestBand, year: Number(latestDay.slice(0, 4)), day: latestDay }
-}
 
-export function memberAge(account?: MemberDemographics) {
-  const history = account?.ageHistory ?? []
-  const latest = latestObservation(history)
-  const band = latest?.band
+  const band = current?.band
   const ageGroup = !band ? null : band.max === null ? `${band.min}+` : `${band.min}–${band.max}`
-  if (account && Number.isInteger(account.birthYear)) {
-    return { birthYear: account.birthYear, estimated: false, ageGroup, range: null }
+  const established = account && Number.isInteger(account.birthYear) ? account.birthYear : null
+  if (established !== null || !current) {
+    return { birthYear: established, estimated: false, ageGroup, range: null }
   }
-  if (!latest) return { birthYear: null, estimated: false, ageGroup, range: null }
 
-  const { min, max } = latest.band
-  // The range is for DIF classification confidence, independent of the midpoint.
-  const range = {
-    earliest: max === null ? null : latest.year - max - (latest.day.endsWith('-12-31') ? 0 : 1),
-    latest: latest.year - min,
-  }
+  // An open band can constrain the last bounded interval, but has no midpoint on its own.
   let birthYear = null
-  if (max !== null) {
-    birthYear = latest.year - Math.round((min + max) / 2)
-  } else {
-    // An open interval can constrain a compatible earlier bounded observation.
-    const prior = latestObservation(history, true)
-    if (prior && prior.band.max !== null) {
-      const oldest = prior.year - prior.band.max
-      const youngest = Math.min(range.latest, prior.year - prior.band.min)
-      if (oldest <= youngest) birthYear = Math.round((oldest + youngest) / 2)
-    }
+  if (bounded?.earliest != null) {
+    const youngest = Math.min(current.latest, bounded.latest)
+    if (bounded.earliest <= youngest) birthYear = Math.floor((bounded.earliest + youngest) / 2)
+  }
+  // DIF confidence includes birthdays still to come in the observation year.
+  const range = {
+    earliest: current.earliest === null ? null : current.earliest - (current.day.endsWith('-12-31') ? 0 : 1),
+    latest: current.latest,
   }
   return { birthYear, estimated: birthYear !== null, ageGroup, range }
 }
