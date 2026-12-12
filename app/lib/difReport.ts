@@ -196,6 +196,40 @@ function paymentYears(payment: FirestoreRecord): number[] {
   return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100)
 }
 
+function succeeded(payment: FirestoreRecord) {
+  return String(payment.status ?? '').trim().toLowerCase() === 'succeeded'
+}
+
+export function yearlyTotals(payments: FirestoreRecord[], memberships: FirestoreRecord[], now = new Date()) {
+  const totals = new Map<number, { count: number; payments: number; totalAmountDkk: number }>()
+  function row(year: number) {
+    if (!totals.has(year)) totals.set(year, { count: 0, payments: 0, totalAmountDkk: 0 })
+    return totals.get(year)!
+  }
+
+  const lastYear = now.getUTCFullYear() + (now.getUTCMonth() >= 6 ? 1 : 0)
+  for (let year = 2025; year <= lastYear; year++) row(year)
+  for (const member of payingMembers(payments, memberships)) {
+    for (const year of member.years) row(year).count++
+  }
+
+  for (const payment of payments) {
+    if (!succeeded(payment)) continue
+    const date = paymentDate(payment.paidAt || payment.createdAt)
+    const amount = Number(payment.amountDkk)
+    if (!date || !Number.isFinite(amount)) continue
+    const total = row(date.getUTCFullYear())
+    total.payments++
+    total.totalAmountDkk += amount
+  }
+
+  return [...totals].sort(([a], [b]) => b - a).map(([year, total]) => ({
+    year,
+    ...total,
+    avgPaymentDkk: total.payments ? total.totalAmountDkk / total.payments : null,
+  }))
+}
+
 function* paidMemberships(payments: readonly FirestoreRecord[], memberships: readonly FirestoreRecord[]) {
   const membershipByPayment = new Map<string, string>()
 
@@ -210,7 +244,7 @@ function* paidMemberships(payments: readonly FirestoreRecord[], memberships: rea
   }
 
   for (const payment of payments) {
-    if (String(payment.status ?? '').trim().toLowerCase() !== 'succeeded') continue
+    if (!succeeded(payment)) continue
     const id = memberId(payment.userId) || memberId(payment.discordId) || membershipByPayment.get(payment.id)
     const rawPaidAt = payment.paidAt || payment.createdAt
     // DIF has historically excluded raw numeric timestamps.
