@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Box, Button, Flex, Heading, Select, Table, Tbody, Td, Text, Th, Thead, Tr } from '@chakra-ui/react'
 import { diagnosticLabels, type DifRefreshResult, type DifReport } from '@/app/lib/difReportRefresh'
 
@@ -17,7 +17,7 @@ export default function DifMembershipReporting({ currentYear, onYear }: { curren
   const [busy, setBusy] = useState<'GET' | 'POST' | null>('GET')
   const [error, setError] = useState('')
 
-  async function load(year: number, method: 'GET' | 'POST', signal?: AbortSignal) {
+  const load = useCallback(async (year: number, method: 'GET' | 'POST', signal?: AbortSignal) => {
     setBusy(method)
     setError('')
     setRefreshResult(undefined)
@@ -46,13 +46,13 @@ export default function DifMembershipReporting({ currentYear, onYear }: { curren
     } finally {
       if (!signal?.aborted) setBusy(null)
     }
-  }
+  }, [onYear])
 
   useEffect(() => {
     const controller = new AbortController()
     void load(currentYear, 'GET', controller.signal)
     return () => controller.abort()
-  }, [currentYear])
+  }, [currentYear, load])
 
   const year = report?.year ?? currentYear
   const unallocated = report?.proportional?.unallocated ?? 0
