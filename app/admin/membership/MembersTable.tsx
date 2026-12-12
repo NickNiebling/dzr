@@ -3,6 +3,8 @@ import { Box, Button, Heading, Select, Text } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { payingMembers } from '@/app/lib/difReport'
 import DataTable from '@/components/admin/DataTable'
+import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
+import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
 type Member = ReturnType<typeof payingMembers>[number]
 
@@ -22,10 +24,12 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
     }
   }
 
-  const rows = useMemo(() => Array.isArray(members) && members.filter(member =>
+  const filtered = useMemo(() => Array.isArray(members) ? members.filter(member =>
     filter === 'all' || (filter === 'dif' ? member.difYears.includes(reportYear)
       : member.years.includes(filter === 'active' ? currentYear : Number(filter)))
-  ), [members, filter, currentYear, reportYear])
+  ) : undefined, [members, filter, currentYear, reportYear])
+
+  const { rows, selector } = useZwiftIssues(filtered)
 
   if (!Array.isArray(members) || !rows) return <>
     <Button onClick={load} isLoading={members === 'loading'} loadingText="Loading members">Load members</Button>
@@ -35,7 +39,8 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   const years = [...new Set(members.flatMap(member => member.years))].sort((a, b) => a - b)
   const columns: ColumnDef<Member>[] = [
     { header: 'Name', accessorFn: member => member.name || member.id },
-    { header: 'Zwift ID', accessorKey: 'zwiftId', sortingFn: 'alphanumeric' },
+    { header: 'Zwift ID', accessorKey: 'zwiftId', cell: ZwiftIdCell, sortingFn: 'alphanumeric' },
+    issueColumn,
     ...years.map((year): ColumnDef<Member> => ({
       header: String(year),
       enableGlobalFilter: false,
@@ -52,6 +57,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
         <option value="dif">DIF eligible ({reportYear})</option>
         {years.map(year => <option key={year}>{year}</option>)}
       </Select>
+      {selector}
       <DataTable label="Members" columns={columns} data={rows} total={members.length} getRowId={member => member.id}
         filterLabels={Object.fromEntries(years.map(year => [year, `${year} (yes/no)`]))} />
     </Box>

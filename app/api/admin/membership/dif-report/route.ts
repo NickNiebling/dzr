@@ -1,9 +1,10 @@
 import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
 import * as Sentry from '@sentry/nextjs'
-import type { CollectionReference } from 'firebase-admin/firestore'
+import { FieldPath, type CollectionReference } from 'firebase-admin/firestore'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { buildDifReport, getDifEligibility, mergeMemberDemographics, normalizeAgeBand, normalizeGender, type MemberDemographics } from '@/app/lib/difReport'
+import { parseZwiftId } from '@/app/lib/zwiftId'
 import type { DifRefreshResult, DifReport } from '@/app/lib/difReportRefresh'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
 import { admin, adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -16,13 +17,6 @@ const READ_BATCH_SIZE = 200
 
 type StoredDemographics = MemberDemographics & {
   previousAccounts?: Record<string, MemberDemographics>
-}
-
-function parseZwiftId(value: unknown): string | null {
-  if (typeof value !== 'string' && typeof value !== 'number') return null
-  const raw = String(value).trim()
-  const id = Number(raw)
-  return /^\d+$/.test(raw) && Number.isSafeInteger(id) && id > 0 ? String(id) : null
 }
 
 async function readById<T>(collection: CollectionReference, ids: string[], fieldMask: string[]) {
@@ -157,6 +151,9 @@ async function handleReport(req: Request, refresh: boolean) {
         if (error) {
           inputFailure = { step, reason: error, status: 502 }
         } else {
+          await refreshState.set({
+            missingRiderIds: { [year]: zwiftIds.filter(id => !riders.has(Number(id))) },
+          }, { mergeFields: [new FieldPath('missingRiderIds', String(year))] })
           step = 'Companion gender lookup'
           const companion = await readById<{ gender?: unknown }>(
             adminDb.collection(COLLECTIONS.companionClubMembers),
@@ -183,6 +180,7 @@ async function handleReport(req: Request, refresh: boolean) {
       year,
       reportingYears: [...new Set([year, ...reportingYears])].sort((a, b) => b - a),
       lastSuccessfulRefresh,
+      missingRiderIds: state.data()?.missingRiderIds?.[year] ?? [],
       ...buildDifReport(accounts, year),
     }
     if (!refresh) return reply(report)

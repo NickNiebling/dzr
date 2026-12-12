@@ -11,8 +11,7 @@ const refreshStatuses = {
   failed: { label: 'Refresh failed', color: 'red.200' },
 } as const
 
-export default function DifMembershipReporting({ currentYear, onYear }: { currentYear: number; onYear: (year: number) => void }) {
-  const [report, setReport] = useState<DifReport>()
+export default function DifMembershipReporting({ currentYear, report, onReport }: { currentYear: number; report?: DifReport; onReport: (report: DifReport) => void }) {
   const [refreshResult, setRefreshResult] = useState<DifRefreshResult>()
   const [busy, setBusy] = useState<'GET' | 'POST' | null>('GET')
   const [error, setError] = useState('')
@@ -27,14 +26,13 @@ export default function DifMembershipReporting({ currentYear, onYear }: { curren
       if (signal?.aborted) return
       if (method === 'POST' && data?.diagnostics && Object.hasOwn(refreshStatuses, data.status)) {
         setRefreshResult(data)
-        if (data.report) setReport(data.report)
+        if (data.report) onReport(data.report)
         return
       }
       if (!data || !response.ok || method === 'POST') {
         throw new Error(data?.error || `Unexpected server response (HTTP ${response.status})`)
       }
-      setReport(data)
-      onYear(data.year)
+      onReport(data)
     } catch (err) {
       if (signal?.aborted) return
       const reason = err instanceof Error ? err.message : 'Could not load DIF report'
@@ -46,7 +44,7 @@ export default function DifMembershipReporting({ currentYear, onYear }: { curren
     } finally {
       if (!signal?.aborted) setBusy(null)
     }
-  }, [onYear])
+  }, [onReport])
 
   useEffect(() => {
     const controller = new AbortController()

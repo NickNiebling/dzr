@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Box, Button, Heading, Text } from '@chakra-ui/react'
 import type { ColumnDef, FilterFn } from '@tanstack/react-table'
 import DataTable from '@/components/admin/DataTable'
+import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
+import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
 type Payment = {
   id: string
@@ -79,10 +81,12 @@ const columns: ColumnDef<Payment>[] = [
   },
   {
     id: 'zwiftId',
+    cell: ZwiftIdCell,
     header: 'Zwift ID',
     accessorFn: (payment) => String(payment.zwiftId ?? ''),
     sortingFn: 'alphanumeric',
   },
+  issueColumn,
 ]
 
 const filterLabels = {
@@ -96,6 +100,8 @@ const filterLabels = {
 
 export default function PaymentsTable() {
   const [state, setState] = useState<PaymentsState>({ status: 'idle' })
+
+  const { rows, selector } = useZwiftIssues(state.status === 'loaded' ? state.payments : undefined)
 
   async function loadPayments() {
     setState({ status: 'loading' })
@@ -113,13 +119,15 @@ export default function PaymentsTable() {
 
   return (
     <>
-      {state.status === 'loaded' ? (
+      {state.status === 'loaded' && rows ? (
         <Box w="full">
           <Heading size="sm" mb={3}>Payments</Heading>
+          {selector}
           <DataTable
             label="Payments"
             columns={columns}
-            data={state.payments}
+            data={rows}
+            total={state.payments.length}
             filterLabels={filterLabels}
             getRowId={(payment) => payment.id}
             initialSorting={[{ id: 'when', desc: true }]}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { zwiftIdIssue } from './zwiftId.ts'
 import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
 import { yearlyTotals, buildDifReport, getDifEligibility, payingMembers, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
 
@@ -288,4 +289,14 @@ test('yearly totals count unique members by coverage and payments by receipt dat
     { year: 2026, count: 2, payments: 0, totalAmountDkk: 0, avgPaymentDkk: null },
     { year: 2025, count: 1, payments: 3, totalAmountDkk: 135, avgPaymentDkk: 45 },
   ])
+})
+
+test('Zwift ID issues distinguish missing, invalid and unreturned riders', () => {
+  const missing = new Set(['123'])
+  for (const value of [undefined, null, '  ']) assert.equal(zwiftIdIssue(value, missing), 'missing')
+  for (const value of [0, -1, '1.2', 'abc', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(zwiftIdIssue(value, missing), 'invalid')
+  }
+  assert.equal(zwiftIdIssue(' 00123 ', missing), 'notFound')
+  assert.equal(zwiftIdIssue(123, new Set()), '')
 })

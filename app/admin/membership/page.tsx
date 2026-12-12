@@ -5,6 +5,8 @@ import type { yearlyTotals } from '@/app/lib/difReport'
 import AdminShell from '@/components/admin/AdminShell'
 import DifMembershipReporting from './DifMembershipReporting'
 import PaymentsTable from './PaymentsTable'
+import type { DifReport } from '@/app/lib/difReportRefresh'
+import { MissingRiderIds } from './ZwiftIssues'
 import MembersTable from './MembersTable'
 import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
@@ -43,7 +45,7 @@ function periodsToOptions(flags: PeriodFlags, year: number, custom: PaymentOptio
 export default function MembershipAdminPage() {
   const toast = useToast()
   const [year] = useState(() => new Date().getUTCFullYear())
-  const [reportYear, setReportYear] = useState(year)
+  const [report, setReport] = useState<DifReport>()
   const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; clubMemberRoleId: string } | null>(null)
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
@@ -151,7 +153,7 @@ export default function MembershipAdminPage() {
         </HStack>
       </Box>
 
-      <DifMembershipReporting currentYear={year} onYear={setReportYear} />
+      <DifMembershipReporting currentYear={year} report={report} onReport={setReport} />
 
       <Heading size="sm" mb={3}>Totals per year</Heading>
       <TableContainer mb={8}>
@@ -180,8 +182,10 @@ export default function MembershipAdminPage() {
       </TableContainer>
 
       <HStack wrap="wrap" align="start" spacing={4}>
-        <PaymentsTable />
-        <MembersTable currentYear={year} reportYear={reportYear} />
+        <MissingRiderIds.Provider value={report?.missingRiderIds ?? []}>
+          <PaymentsTable />
+          <MembersTable currentYear={year} reportYear={report?.year ?? year} />
+        </MissingRiderIds.Provider>
       </HStack>
     </AdminShell>
   )
