@@ -33,10 +33,3 @@ export type DifRefreshResult = {
   diagnostics: Partial<Record<keyof typeof diagnosticLabels, number>>
   issue?: { step: string; reason: string }
 }
-
-export function parseZwiftId(value: unknown): string | null {
-  if (typeof value !== 'string' && typeof value !== 'number') return null
-  const raw = String(value).trim()
-  const id = Number(raw)
-  return /^\d+$/.test(raw) && Number.isSafeInteger(id) && id > 0 ? String(id) : null
-}

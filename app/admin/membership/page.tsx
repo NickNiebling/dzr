@@ -6,7 +6,7 @@ import AdminShell from '@/components/admin/AdminShell'
 import DifMembershipReporting from './DifMembershipReporting'
 import PaymentsTable from './PaymentsTable'
 import type { DifReport } from '@/app/lib/difReportRefresh'
-import { MissingRiderIds } from './ZwiftIdCell'
+import { MissingRiderIds } from './ZwiftIssues'
 import MembersTable from './MembersTable'
 import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 

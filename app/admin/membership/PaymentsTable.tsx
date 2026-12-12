@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Box, Button, Heading, Text } from '@chakra-ui/react'
 import type { ColumnDef, FilterFn } from '@tanstack/react-table'
 import DataTable from '@/components/admin/DataTable'
-import ZwiftIdCell, { issueColumn, useZwiftIssues } from './ZwiftIdCell'
+import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
+import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
 type Payment = {
   id: string

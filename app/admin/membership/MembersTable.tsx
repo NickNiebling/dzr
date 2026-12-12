@@ -3,7 +3,8 @@ import { Box, Button, Heading, Select, Text } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { payingMembers } from '@/app/lib/difReport'
 import DataTable from '@/components/admin/DataTable'
-import ZwiftIdCell, { issueColumn, useZwiftIssues } from './ZwiftIdCell'
+import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
+import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
 type Member = ReturnType<typeof payingMembers>[number]
 
