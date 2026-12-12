@@ -155,9 +155,7 @@ export function mergeMemberDemographics(
     gender,
     genderSource,
     ageHistory,
-    birthYear: sourceDay && ageHistory !== existing?.ageHistory
-      ? inferredBirthYear
-      : existing?.birthYear ?? inferredBirthYear,
+    birthYear: existing?.birthYear ?? inferredBirthYear,
     updatedAt: isLatest ? input.observedAt : existing.updatedAt,
   }
 }
@@ -304,7 +302,7 @@ function unambiguousGroup(year: number, years: BirthYearRange | null): number {
   return youngestGroup === oldestGroup ? youngestGroup : -1
 }
 
-function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = false): BirthYearRange | null {
+function latestObservation(ageHistory: AgeObservation[], boundedOnly = false) {
   let latestDay = ''
   let latestBand: AgeBand | undefined
   for (const { ageBand, observedAt, sourceAsOf } of ageHistory) {
@@ -318,22 +316,38 @@ function latestObservationYears(ageHistory: AgeObservation[], boundedOnly = fals
     latestBand = band
   }
   if (!latestBand) return null
-  const referenceYear = Number(latestDay.slice(0, 4))
-  // A birthday after the age observation can add a year to the oldest possible age on December 31.
-  const extraYear = latestDay.endsWith('-12-31') ? 0 : 1
-  return {
-    earliest: latestBand.max === null ? null : referenceYear - latestBand.max - extraYear,
-    latest: referenceYear - latestBand.min,
-  }
+  return { band: latestBand, year: Number(latestDay.slice(0, 4)), day: latestDay }
 }
 
-function midpointGroup(year: number, ageHistory: AgeObservation[], years: BirthYearRange): number {
-  const bounded = years.earliest === null ? latestObservationYears(ageHistory, true) : years
-  if (bounded?.earliest == null) return -1
-  // An open interval from a newer observation still gives a minimum age.
-  const latest = Math.min(years.latest, bounded.latest)
-  if (bounded.earliest > latest) return -1
-  return ageGroupIndex(Math.floor(year - (bounded.earliest + latest) / 2))
+export function memberAge(account?: MemberDemographics) {
+  const history = account?.ageHistory ?? []
+  const latest = latestObservation(history)
+  const band = latest?.band
+  const ageGroup = !band ? null : band.max === null ? `${band.min}+` : `${band.min}–${band.max}`
+  if (account && Number.isInteger(account.birthYear)) {
+    return { birthYear: account.birthYear, estimated: false, ageGroup, range: null }
+  }
+  if (!latest) return { birthYear: null, estimated: false, ageGroup, range: null }
+
+  const { min, max } = latest.band
+  // The range is for DIF classification confidence, independent of the midpoint.
+  const range = {
+    earliest: max === null ? null : latest.year - max - (latest.day.endsWith('-12-31') ? 0 : 1),
+    latest: latest.year - min,
+  }
+  let birthYear = null
+  if (max !== null) {
+    birthYear = latest.year - Math.round((min + max) / 2)
+  } else {
+    // An open interval can constrain a compatible earlier bounded observation.
+    const prior = latestObservation(history, true)
+    if (prior && prior.band.max !== null) {
+      const oldest = prior.year - prior.band.max
+      const youngest = Math.min(range.latest, prior.year - prior.band.min)
+      if (oldest <= youngest) birthYear = Math.round((oldest + youngest) / 2)
+    }
+  }
+  return { birthYear, estimated: birthYear !== null, ageGroup, range }
 }
 
 export function buildDifReport(
@@ -351,19 +365,10 @@ export function buildDifReport(
 
   for (const account of accounts) {
     const gender = account?.gender && genders.includes(account.gender) ? account.gender : null
-    const birthYear = account && Number.isInteger(account.birthYear) ? account.birthYear : null
-    const ageHistory = account?.ageHistory ?? []
-    let group = birthYear == null
-      ? unambiguousGroup(year, possibleBirthYears(ageHistory))
-      : ageGroupIndex(year - birthYear)
-    if (group < 0 && birthYear == null) {
-      const years = latestObservationYears(ageHistory)
-      group = unambiguousGroup(year, years)
-      if (group < 0 && years) {
-        group = midpointGroup(year, ageHistory, years)
-        if (group >= 0 && gender) estimated += 1
-      }
-    }
+    const { birthYear, range } = memberAge(account)
+    const certainGroup = unambiguousGroup(year, range)
+    const group = birthYear === null ? certainGroup : ageGroupIndex(year - birthYear)
+    if (range && group >= 0 && certainGroup !== group && gender) estimated += 1
     if (group >= 0) ageCounts[group] += 1
     if (gender) genderCounts[gender] += 1
     if (group < 0 || !gender) {

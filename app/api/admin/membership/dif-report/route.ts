@@ -1,9 +1,10 @@
+import { demographics, matchingAccount, readById, readDemographics, READ_BATCH_SIZE, type StoredDemographics } from '@/app/api/admin/_lib/memberDemographics'
 import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
 import * as Sentry from '@sentry/nextjs'
-import { FieldPath, type CollectionReference } from 'firebase-admin/firestore'
+import { FieldPath } from 'firebase-admin/firestore'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
-import { buildDifReport, getDifEligibility, mergeMemberDemographics, normalizeAgeBand, normalizeGender, type MemberDemographics } from '@/app/lib/difReport'
+import { buildDifReport, getDifEligibility, mergeMemberDemographics, normalizeAgeBand, normalizeGender } from '@/app/lib/difReport'
 import { parseZwiftId } from '@/app/lib/zwiftId'
 import type { DifRefreshResult, DifReport } from '@/app/lib/difReportRefresh'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
@@ -11,33 +12,10 @@ import { admin, adminDb } from '@/app/utils/firebaseAdminConfig'
 import { fetchRiderDemographics } from '@/app/utils/fetchZPdata'
 
 const users = adminDb.collection(COLLECTIONS.users)
-const demographics = adminDb.collection('member_demographics')
 const refreshState = demographics.doc('_refresh')
-const READ_BATCH_SIZE = 200
-
-type StoredDemographics = MemberDemographics & {
-  previousAccounts?: Record<string, MemberDemographics>
-}
-
-async function readById<T>(collection: CollectionReference, ids: string[], fieldMask: string[]) {
-  const records = new Map<string, T>()
-  for (let offset = 0; offset < ids.length; offset += READ_BATCH_SIZE) {
-    const refs = ids.slice(offset, offset + READ_BATCH_SIZE).map((id) => collection.doc(id))
-    const docs = await adminDb.getAll(...refs, { fieldMask })
-    for (const doc of docs) {
-      if (doc.exists) records.set(doc.id, doc.data() as T)
-    }
-  }
-  return records
-}
 
 function userProfiles(ids: string[]) {
   return readById<{ zwiftId?: unknown }>(users, ids, ['zwiftId'])
-}
-
-function matchingAccount(stored: StoredDemographics | undefined, zwiftId: string | null) {
-  if (!stored || !zwiftId) return undefined
-  return stored.zwiftId === zwiftId ? stored : stored.previousAccounts?.[zwiftId]
 }
 
 async function writeDemographics(
@@ -68,6 +46,7 @@ async function writeDemographics(
           zwiftId,
           gender: rider?.gender,
           age: rider?.age,
+          sourceAsOf: rider?.sourceAsOf,
           companionGender: companion.get(zwiftId)?.gender,
           observedAt: rider?.observedAt ?? observedAt,
         })
@@ -170,7 +149,7 @@ async function handleReport(req: Request, refresh: boolean) {
     step = 'Firestore demographic read-back'
     const [profiles, stored, state] = await Promise.all([
       userProfiles(ids),
-      readById<StoredDemographics>(demographics, ids, ['zwiftId', 'gender', 'birthYear', 'ageHistory', 'previousAccounts']),
+      readDemographics(ids),
       refreshState.get(),
     ])
     const accounts = ids.map(id => matchingAccount(stored.get(id), parseZwiftId(profiles.get(id)?.zwiftId)))
