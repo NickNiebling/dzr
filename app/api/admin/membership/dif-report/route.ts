@@ -1,6 +1,6 @@
 import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
 import * as Sentry from '@sentry/nextjs'
-import type { CollectionReference } from 'firebase-admin/firestore'
+import { FieldPath, type CollectionReference } from 'firebase-admin/firestore'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { buildDifReport, getDifEligibility, mergeMemberDemographics, normalizeAgeBand, normalizeGender, type MemberDemographics } from '@/app/lib/difReport'
@@ -153,7 +153,7 @@ async function handleReport(req: Request, refresh: boolean) {
         } else {
           await refreshState.set({
             missingRiderIds: { [year]: zwiftIds.filter(id => !riders.has(Number(id))) },
-          }, { merge: true })
+          }, { mergeFields: [new FieldPath('missingRiderIds', String(year))] })
           step = 'Companion gender lookup'
           const companion = await readById<{ gender?: unknown }>(
             adminDb.collection(COLLECTIONS.companionClubMembers),
