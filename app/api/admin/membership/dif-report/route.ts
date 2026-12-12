@@ -1,3 +1,4 @@
+import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
 import * as Sentry from '@sentry/nextjs'
 import type { CollectionReference } from 'firebase-admin/firestore'
 import { NextResponse } from 'next/server'
@@ -128,17 +129,8 @@ async function handleReport(req: Request, refresh: boolean) {
     }
 
     step = 'Membership eligibility'
-    const [payments, memberships] = await Promise.all([
-      adminDb.collection(COLLECTIONS.payments)
-        .select('userId', 'discordId', 'status', 'coversYears', 'coveredThroughYear', 'paidAt', 'createdAt').get(),
-      adminDb.collection(COLLECTIONS.memberships).select('userId', 'lastPaymentId').get(),
-    ])
-    const { eligibleIds, reportingYears } = getDifEligibility(
-      payments.docs.map((doc) => ({ ...doc.data(), id: doc.id })),
-      memberships.docs.map((doc) => ({ ...doc.data(), id: doc.id })),
-      year,
-      now,
-    )
+    const { payments, memberships } = await membershipHistory()
+    const { eligibleIds, reportingYears } = getDifEligibility(payments, memberships, year, now)
     const ids = eligibleIds.filter((id) => id !== refreshState.id)
     let inputFailure: { step: string; reason: string; status: number } | undefined
     if (refresh) {

@@ -1,3 +1,4 @@
+import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
 import { payingMembers } from '@/app/lib/difReport'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
@@ -15,15 +16,11 @@ export async function GET(req: Request) {
       String(doc.get('discordId') || doc.id), String(doc.get('zwiftId') || '').trim(),
     ])))
   if (type === 'paying') {
-    const [zwiftIds, payments, memberships] = await Promise.all([
-      users,
-      adminDb.collection(COLLECTIONS.payments).select('userId', 'discordId', 'status', 'coversYears', 'coveredThroughYear', 'paidAt', 'createdAt', 'fullName', 'zwiftId').get(),
-      adminDb.collection(COLLECTIONS.memberships).select('userId', 'lastPaymentId').get(),
+    const [zwiftIds, { payments, memberships }] = await Promise.all([
+      users, membershipHistory('fullName', 'zwiftId'),
     ])
-    const members = payingMembers(
-      payments.docs.map(doc => ({ ...doc.data(), id: doc.id })),
-      memberships.docs.map(doc => ({ ...doc.data(), id: doc.id })),
-    ).map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
+    const members = payingMembers(payments, memberships)
+      .map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
     return NextResponse.json({ members, total: members.length })
   }
   const [zwiftIds, members] = await Promise.all([users, listGuildMembers(5000)])

@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import type { yearlyTotals } from '@/app/lib/difReport'
 import AdminShell from '@/components/admin/AdminShell'
 import DifMembershipReporting from './DifMembershipReporting'
 import PaymentsTable from './PaymentsTable'
 import MembersTable from './MembersTable'
-import { Box, Button, Checkbox, Heading, Input, Table, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
+import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
 type PeriodFlags = { current: boolean; next: boolean; both: boolean }
@@ -46,7 +47,7 @@ export default function MembershipAdminPage() {
   const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; clubMemberRoleId: string } | null>(null)
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
-  const [totals, setTotals] = useState<any[]>([])
+  const [totals, setTotals] = useState<ReturnType<typeof yearlyTotals>>([])
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
 
@@ -153,14 +154,30 @@ export default function MembershipAdminPage() {
       <DifMembershipReporting currentYear={year} onYear={setReportYear} />
 
       <Heading size="sm" mb={3}>Totals per year</Heading>
-      <Table size="sm" mb={8}>
-        <Thead><Tr><Th color="gray.400">Year</Th><Th color="gray.400">Amount DKK</Th><Th color="gray.400">Count</Th></Tr></Thead>
-        <Tbody>
-          {totals.map((t) => (
-            <Tr key={t.year}><Td>{t.year}</Td><Td>{t.totalAmountDkk}</Td><Td>{t.count}</Td></Tr>
-          ))}
-        </Tbody>
-      </Table>
+      <TableContainer mb={8}>
+        <Table size="sm">
+          <Thead>
+            <Tr>
+              <Th color="gray.400">Year</Th>
+              <Th color="gray.400" isNumeric>Amount DKK</Th>
+              <Th color="gray.400" isNumeric>Payments</Th>
+              <Th color="gray.400" isNumeric>Avg payment DKK</Th>
+              <Th color="gray.400" isNumeric>Members</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
+            {totals.map((t) => (
+              <Tr key={t.year}>
+                <Td>{t.year}</Td>
+                <Td isNumeric>{t.totalAmountDkk}</Td>
+                <Td isNumeric>{t.payments}</Td>
+                <Td isNumeric>{t.avgPaymentDkk?.toFixed(2) ?? '—'}</Td>
+                <Td isNumeric>{t.count}</Td>
+              </Tr>
+            ))}
+          </Tbody>
+        </Table>
+      </TableContainer>
 
       <HStack wrap="wrap" align="start" spacing={4}>
         <PaymentsTable />
