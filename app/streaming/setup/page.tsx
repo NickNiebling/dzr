@@ -16,8 +16,7 @@ export default function StreamingSetupPage() {
     return (
       <main lang="da" style={{ maxWidth: 720, margin: '0 auto', padding: '48px 24px', color: 'white' }}>
         <h1>OBS-guiden er midlertidigt utilgængelig</h1>
-        <p>Prøv igen om lidt. Du kan også bruge /streaming_add i Discord.</p>
-        <p>Hvis du allerede er tilmeldt, skal du være opmærksom på, at gemning i /streaming_add erstatter din DZR-nøgle.</p>
+        <p>Prøv igen om lidt. Du kan stadig administrere din tilmelding med /streaming_add i Discord.</p>
       </main>
     )
   }

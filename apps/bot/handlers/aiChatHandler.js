@@ -440,7 +440,7 @@ const toolDefinitions = [
     type: "function",
     function: {
       name: "start_quiz",
-      description: "Start a Zwift route quiz in the current channel. Use when the user asks for a quiz, route quiz, or ZwiftQuiz-style question.",
+      description: "Start a Zwift route quiz in the current channel. Use when the user asks for a quiz, route quiz, or ZwiftQuiz-style question. Scores (correct +1, wrong −1) are not in this tool; for the leaderboard, tell them to use /quiz_leaderboard.",
       parameters: {
         type: "object",
         properties: {}
@@ -1955,7 +1955,7 @@ You can help users with:
 - Club news, events, group rides, recons and campaigns from the announcements channel via search_announcements
 - Onboarding: where someone is in joining DZR and their next step (my_onboarding_status), membership fee and what it gives (club_overview)
 - Determining Zwift Racing League (ZRL) category from rider watts + official limits via zrl_category
-- Starting a Zwift route quiz (guess the route from the map shape) via start_quiz
+- Starting a Zwift route quiz (guess the route from the map shape) via start_quiz. A correct guess is +1 and a wrong guess is −1. If they ask for the leaderboard or their quiz score, tell them to run /quiz_leaderboard — do not invent scores
 - Zwift routes, climbs, sprints and worlds (distance, elevation, lead-in, what is on a route) via zwift_routes, zwift_route_details and zwift_segments
 - Posting a route's elevation profile image, with close-ups of its climbs, via route_profile_image
 - Researching anything else with ask_helper: general Zwift or cycling questions (web search), a DZR rider's ZwiftPower race history, DZR's recent ZwiftPower results

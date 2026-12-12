@@ -19,7 +19,8 @@
       "communityMember": "1195878123795910736",
       "newMember": "1410492230002671736",
       "holdkaptajn": "1195878349617250405",
-      "kms": "1413793742808416377"
+      "kms": "1413793742808416377",
+      "streamer": "1577992177546436688"
     }
   },
   "firestore": {
@@ -53,7 +54,8 @@
     "assistantKnowledgeGaps": "assistant_knowledge_gaps",
     "announcementIndex": "announcement_index",
     "knowledgeGapDrafts": "knowledge_gap_drafts",
-    "announcerDrafts": "announcer_drafts"
+    "announcerDrafts": "announcer_drafts",
+    "quizLeaderboard": "quiz_leaderboard"
   },
   "sentry": {
     "dsn": "https://1855deb81e725feefab5aee9b803612e@o4512324169564160.ingest.de.sentry.io/4512324393238608"

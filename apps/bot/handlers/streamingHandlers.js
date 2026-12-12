@@ -1,17 +1,20 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder, TextInputBuilder,
   TextInputStyle, MessageFlags, PermissionsBitField } = require("discord.js");
 const { StreamingError } = require("../services/streaming/model");
+const { createTurnQueue } = require("../services/turnQueue");
+const { setMemberRole } = require("../utils/memberRoles");
 const shared = require("../constants.json");
 
-const COMMANDS = ["streaming_add", "streaming_add_new", "streaming_remove", "streaming_overview"];
+const COMMANDS = ["streaming_add", "streaming_remove", "streaming_overview"];
 const isStreamingInteraction = (interaction) => COMMANDS.includes(interaction.commandName) || String(interaction.customId || "").startsWith("streaming:");
 const stamp = (time) => time ? `<t:${Math.floor(time / 1000)}:f>` : "Endnu ikke set live";
 const button = (action, userId, label, style = ButtonStyle.Primary) => new ButtonBuilder()
   .setCustomId(`streaming:${action}:${userId}`).setLabel(label).setStyle(style);
 const row = (...buttons) => new ActionRowBuilder().addComponents(...buttons);
 
-function channelModal(userId, registration, saveAction = "save") {
-  const modal = new ModalBuilder().setCustomId(`streaming:${saveAction}:${userId}`).setTitle("Dine streamingkanaler");
+function channelModal(userId, registration) {
+  const customId = registration ? `save_edit:${userId}:${registration.registrationId}` : `save_new:${userId}`;
+  const modal = new ModalBuilder().setCustomId(`streaming:${customId}`).setTitle("Dine streamingkanaler");
   for (const [platform, label, placeholder] of [["youtube", "YouTube-kanal eller video (valgfri)", "https://www.youtube.com/@din-kanal eller et videolink"], ["twitch", "Twitch-kanal (valgfri)", "https://www.twitch.tv/din-kanal"]]) {
     const input = new TextInputBuilder().setCustomId(platform).setLabel(label).setStyle(TextInputStyle.Short)
       .setRequired(false).setMaxLength(200).setPlaceholder(placeholder);
@@ -21,9 +24,23 @@ function channelModal(userId, registration, saveAction = "save") {
   return modal;
 }
 
-function createStreamingHandlers({ service, guildId, adminRoleId, publicUrl, channelId,
+function createStreamingHandlers({ service, guildId, adminRoleId, channelId, streamerRoleId,
   setupUrl = `${shared.siteOrigin}/streaming/setup`, getClubRoleId = async () => null }) {
-  const baseUrl = publicUrl.replace(/\/$/, "");
+  const streamerRoleUpdates = createTurnQueue({ maxWaiting: Infinity });
+
+  function syncStreamerRole(interaction) {
+    if (!streamerRoleId) return;
+    const userId = interaction.user.id;
+    return streamerRoleUpdates.tryEnqueue(userId, async () => {
+      try {
+        // A newer save or removal may already have completed.
+        const registered = Boolean(await service.getRegistration(userId));
+        await setMemberRole(interaction.guild, userId, streamerRoleId, registered);
+      } catch (error) {
+        console.warn(`Could not read the streaming registration for ${userId}.`, error?.code);
+      }
+    });
+  }
 
   function guideUrl() {
     let url;
@@ -34,19 +51,20 @@ function createStreamingHandlers({ service, guildId, adminRoleId, publicUrl, cha
     return url.href;
   }
 
-  async function showGuide(interaction, registration, token) {
-    const url = guideUrl();
+  async function showGuide(interaction, url, registration, token) {
     const channels = Object.entries(registration.channels).map(([platform, channel]) => `Din ${platform === "youtube" ? "YouTube" : "Twitch"} kanal: ${channel.url}`).join("\n");
+    const buttons = row(new ButtonBuilder().setLabel("Åbn installationsguiden").setEmoji("🔴").setStyle(ButtonStyle.Link).setURL(url),
+      button("status", interaction.user.id, "Kontrollér OBS-forbindelse", ButtonStyle.Secondary));
+    if (!token) buttons.addComponents(button("edit_channels", interaction.user.id, "Redigér kanaler og få ny nøgle"));
+
     await interaction.editReply({ content: (token
       ? "✅ **Dine kanaler er tilmeldt**\n\n"
       : "✅ **Du er allerede tilmeldt**\n\n")
-      + (token ? `**Din personlige OBS-nøgle:**\n\`${token}\`\nNøglen vises kun i denne private besked. Del den ikke.\n\n`
-        : "Din nøgle og dine kanaler er uændrede. Behold nøglen i OBS, hvis den allerede er indsat.\n\n")
+      + (token ? `**Din personlige OBS-nøgle:**\n\`${token}\`\nNøglen vises kun i denne private besked. Del den ikke. Opdatér OBS, hvis du havde en nøgle i forvejen.\n\n`
+        : "Din nøgle og dine kanaler er uændrede. Hvis du redigerer kanalerne, erstatter gemning din gamle nøgle.\n\n")
       + `Åbn [guiden](<${url}>) på den computer, hvor du bruger OBS. Forbindelsestesten er valgfri.\n\n`
       + channels,
-    components: [row(new ButtonBuilder().setLabel("Åbn installationsguiden").setEmoji("🔴").setStyle(ButtonStyle.Link).setURL(url),
-      button("status", interaction.user.id, "Kontrollér OBS-forbindelse", ButtonStyle.Secondary))],
-    allowedMentions: { parse: [] } });
+      components: [buttons], allowedMentions: { parse: [] } });
   }
 
   async function overview(interaction) {
@@ -72,110 +90,77 @@ function createStreamingHandlers({ service, guildId, adminRoleId, publicUrl, cha
 
   async function handle(interaction) {
     if (!isStreamingInteraction(interaction)) return false;
+    const { commandName } = interaction;
+    const [, action, owner, registrationId] = String(interaction.customId || "").split(":");
+    const opensChannels = ["channels_new", "edit_channels"].includes(action) && interaction.isButton();
+    const savesChannels = (action === "save_new" || (action === "save_edit" && registrationId)) && interaction.isModalSubmit();
     try {
       if (interaction.guildId !== guildId || interaction.user.bot) {
         throw new StreamingError("guild_required", "Brug kommandoen på DZR-serveren.", 403);
       }
       const userId = interaction.user.id;
-      const [, action, owner] = String(interaction.customId || "").split(":");
       if (interaction.customId && owner !== userId) throw new StreamingError("not_owner", "Start dit eget flow med /streaming_add.", 403);
 
-      // The new slash/modal paths can acknowledge before I/O. Buttons that open a modal cannot.
-      if (interaction.commandName === "streaming_add_new" || (interaction.isModalSubmit() && action === "save_new")) {
+      // Slash and modal submissions can acknowledge before I/O. Buttons that open a modal cannot.
+      if (commandName === "streaming_add" || savesChannels) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       }
 
-      if (["streaming_add", "streaming_add_new", "streaming_remove"].includes(interaction.commandName) || ["channels", "channels_new", "save", "save_new", "remove"].includes(action)) {
+      if (["streaming_add", "streaming_remove"].includes(commandName) || opensChannels || savesChannels || action === "remove") {
         const clubRoleId = await getClubRoleId();
         const eligible = clubRoleId && (interaction.member?.roles?.cache?.has(clubRoleId) || interaction.member?.roles?.includes?.(clubRoleId));
         if (!eligible) throw new StreamingError("club_member_required", "Streaming er kun tilgængelig for Club Members.", 403);
       }
 
-      if (interaction.commandName === "streaming_add_new" || action === "save_new") {
-        guideUrl(); // Fail before registration if the configured guide link is unusable.
-      }
+      const url = commandName === "streaming_add" || opensChannels || savesChannels ? guideUrl() : null;
 
-      if (interaction.isButton() && ["channels", "channels_new"].includes(action)) {
+      if (opensChannels) {
         const registration = await service.getRegistration(userId);
         if (action === "channels_new" && registration) {
           await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-          await showGuide(interaction, registration);
-          return true;
+          await showGuide(interaction, url, registration);
+        } else if (action === "edit_channels" && !registration) {
+          throw new StreamingError("registration_changed", "Din tilmelding er ændret. Start igen med /streaming_add.", 409);
+        } else {
+          await interaction.showModal(channelModal(userId, registration));
         }
-        await interaction.showModal(channelModal(userId, registration, action === "channels_new" ? "save_new" : "save"));
         return true;
       }
 
       if (!interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      if (interaction.commandName === "streaming_add_new") {
+      if (commandName === "streaming_add") {
         const existing = await service.getRegistration(userId);
-        if (existing) await showGuide(interaction, existing);
+        if (existing) await showGuide(interaction, url, existing);
         else await interaction.editReply({ content: "**Tilmeld din streaming til DZR**\n"
           + "Angiv mindst én af dine egne YouTube- eller Twitch-kanaler. Derefter får du din personlige OBS-nøgle og en enkel installationsguide i browseren.\n\n"
           + "Du kan også indsætte et link til en af dine YouTube-videoer; DZR finder kanalen.\n\n"
           + "Opsætningen er kun synlig for dig. Du behøver ikke forbinde din Google- eller Twitch-konto.",
         components: [row(button("channels_new", userId, "Angiv streamingkanaler"))] });
-      } else if (interaction.isModalSubmit() && action === "save_new") {
-        const existing = await service.getRegistration(userId);
-        if (existing) await showGuide(interaction, existing);
+      } else if (savesChannels) {
+        const replacing = action === "save_edit";
+        const existing = replacing ? null : await service.getRegistration(userId);
+        if (existing) await showGuide(interaction, url, existing);
         else {
           try {
             const { registration, token } = await service.enroll(userId, interaction.user.username, {
               youtube: interaction.fields.getTextInputValue("youtube"), twitch: interaction.fields.getTextInputValue("twitch"),
-            }, { createOnly: true });
-            await showGuide(interaction, registration, token);
+            }, replacing ? { expectedRegistrationId: registrationId } : { createOnly: true });
+            await syncStreamerRole(interaction);
+            await showGuide(interaction, url, registration, token);
           } catch (error) {
-            if (!(error instanceof StreamingError) || error.code !== "registration_exists") throw error;
+            if (replacing || !(error instanceof StreamingError) || error.code !== "registration_exists") throw error;
             // Another form won the transaction. Never display this attempt's discarded key.
             const registration = await service.getRegistration(userId);
             if (!registration) throw new StreamingError("registration_changed", "Din tilmelding er ændret. Start igen med /streaming_add.", 409);
-            await showGuide(interaction, registration);
+            await showGuide(interaction, url, registration);
           }
         }
-      } else if (interaction.isModalSubmit() && action === "save") {
-        const { registration, token } = await service.enroll(userId, interaction.user.username, {
-          youtube: interaction.fields.getTextInputValue("youtube"), twitch: interaction.fields.getTextInputValue("twitch"),
-        });
-        const installation = new EmbedBuilder().setTitle("1. Hent og tilføj hjælpefilen i OBS").setColor(0x3498db)
-          .setDescription(`1. [Download dzr-stream.lua](${baseUrl}/streaming/dzr-stream.lua) på den computer, hvor du bruger OBS.\n`
-            + "2. Åbn **OBS Studio**, programmet du streamer fra.\n"
-            + "3. Vælg **Værktøjer / Tools → Scripts** i menuen øverst i OBS.\n"
-            + "4. Klik på **+** (plusset) under listen med scripts.\n"
-            + "5. Find og vælg **dzr-stream.lua**, som du lige har downloadet. Den ligger ofte i **Downloads / Overførsler**. Klik **Åbn / Open**.\n"
-            + "6. Klik på **dzr-stream.lua** i listen. Nu vises de felter, du skal udfylde i næste afsnit.");
-        const settings = new EmbedBuilder().setTitle("2. Forbind OBS med DZR").setColor(0x3498db)
-          .setDescription("Vælg **dzr-stream.lua** i Scripts-vinduet, og indsæt din personlige nøgle i **DZR key**.")
-          .addFields(
-            { name: "DZR key — din personlige DZR-nøgle", value: `Kopiér denne nøgle, og indsæt den i **DZR key**:\n\`${token}\`\n`
-              + "Den forbinder OBS med din DZR-tilmelding. Det er ikke din streamnøgle til YouTube eller Twitch.\n"
-              + "Nøglen vises kun i denne private besked. Del den ikke. En tidligere DZR-nøgle er nu ugyldig; opdatér derfor også OBS, hvis du var tilmeldt før." },
-            { name: "Dine streamingplatforme", value: "DZR finder automatisk ud af, hvilke af dine tilmeldte YouTube- og Twitch-kanaler der er live. Du kan streame til en eller flere platforme på samme tid og behøver ikke nøjes med én." },
-          );
-        const connection = new EmbedBuilder().setTitle("3. Test forbindelsen").setColor(0x3498db)
-          .setDescription("1. Klik på **Test forbindelse** i OBS.\n"
-            + "2. Gå tilbage til denne besked i Discord, og klik på **Kontrollér OBS-forbindelse** nedenfor.\n"
-            + "3. Du skal se en bekræftelse med tidspunktet for signalet fra OBS. Kontrollér, at tidspunktet passer med din test.\n\n"
-            + "Hvis der ikke er modtaget et signal: Kontrollér **DZR key** i OBS, tryk **Test forbindelse** igen, og kontrollér derefter i Discord.\n\n"
-            + `Testen sender ingen offentlig besked. Når din offentlige stream er bekræftet live, poster DZR én besked i <#${channelId}>. Ekstra platforme tilføjes til samme opslag, hvis de bliver fundet inden for fem minutter. Planlagte streams annonceres ikke.\n\n`
-            + "Du kan afmelde dig med /streaming_remove. Har du mistet DZR-nøglen, kan du få en ny med /streaming_add. Det gør den gamle nøgle ugyldig, så husk at opdatere OBS.");
-        await interaction.editReply({ content:
-          `✅ **Dine kanaler er tilmeldt — gør nu OBS klar**\n${Object.entries(registration.channels).map(([platform, channel]) => `${platform === "youtube" ? "YouTube" : "Twitch"}: ${channel.url}`).join("\n")}\n\n`
-          + "Følg de tre afsnit nedenfor på din OBS-computer. Opsætningen er kun synlig for dig.",
-          embeds: [installation, settings, connection],
-          components: [row(button("status", userId, "Kontrollér OBS-forbindelse", ButtonStyle.Secondary))], allowedMentions: { parse: [] } });
-      } else if (interaction.commandName === "streaming_add") {
-        const existing = await service.getRegistration(userId);
-        await interaction.editReply({ content: "**Tilmeld din streaming til DZR**\n"
-          + "Få automatisk en besked i DZR, når din stream går live. Først angiver du din YouTube- eller Twitch-kanal. Derefter hjælper vi dig med at tilføje en lille hjælpefil i **OBS Studio**, programmet du streamer fra.\n\n"
-          + "Klik på knappen nedenfor, og indsæt linket til din egen kanal, fx `https://www.youtube.com/@din-kanal` eller `https://www.twitch.tv/din-kanal`. Du kan også bruge et link til en af dine YouTube-videoer; DZR finder kanalen. Udfyld mindst én kanal; den anden må gerne være tom.\n\n"
-          + "Opsætningen er kun synlig for dig. Du behøver ikke forbinde din Google- eller Twitch-konto.\n\n"
-          + (existing ? "**Du er allerede tilmeldt.** Når du gemmer formularen, erstattes kanalerne og din gamle DZR-nøgle. Opdatér derefter nøglen i OBS." : "Når du har gemt formularen, får du en vejledning trin for trin."),
-          components: [row(button("channels", userId, existing ? "Redigér kanaler og få ny nøgle" : "Angiv streamingkanaler"))] });
-      } else if (interaction.commandName === "streaming_remove") {
+      } else if (commandName === "streaming_remove") {
         await interaction.editReply({ content: "Vil du afmelde din streaming? Din DZR-nøgle spærres, og ventende annonceringer stoppes. Fjern også scriptet fra OBS bagefter.",
           components: [row(button("remove", userId, "Afmeld min streaming", ButtonStyle.Danger), button("cancel", userId, "Behold tilmelding", ButtonStyle.Secondary))] });
       } else if (interaction.isButton() && action === "remove") {
         const removed = await service.remove(userId);
+        await syncStreamerRole(interaction);
         await interaction.editReply({ content: removed ? "Du er afmeldt. Din nøgle virker ikke længere. Du kan nu fjerne dzr-stream.lua fra OBS." : "Du er ikke tilmeldt streaming." });
       } else if (interaction.isButton() && action === "cancel") {
         await interaction.editReply({ content: "Din tilmelding er uændret." });
@@ -184,7 +169,7 @@ function createStreamingHandlers({ service, guildId, adminRoleId, publicUrl, cha
         await interaction.editReply({ content: registration?.lastCallbackAt
           ? `✅ DZR har modtaget et signal fra OBS ${stamp(registration.lastCallbackAt)}. En test sender ingen offentlig Discord-besked.`
           : "Der er endnu ikke modtaget et signal. Kontrollér din DZR key, og tryk Test forbindelse i OBS." });
-      } else if (interaction.commandName === "streaming_overview") {
+      } else if (commandName === "streaming_overview") {
         await overview(interaction);
       } else {
         await interaction.editReply({ content: "Start igen med /streaming_add." });
@@ -192,11 +177,12 @@ function createStreamingHandlers({ service, guildId, adminRoleId, publicUrl, cha
     } catch (error) {
       // In particular, never log Discord payloads: onboarding contains the one-time plaintext key.
       const content = error instanceof StreamingError ? error.userMessage : "DZR Streaming kunne ikke gennemføre handlingen. Prøv igen om lidt.";
-      const retryNewChannels = String(interaction.customId || "").startsWith("streaming:save_new:")
+      const retryChannels = savesChannels
         && error instanceof StreamingError && ["missing_channels", "invalid_channel", "channel_not_found", "channel_in_use"].includes(error.code);
       try {
         if (interaction.deferred || interaction.replied) await interaction.editReply({ content,
-          components: retryNewChannels ? [row(button("channels_new", interaction.user.id, "Ret kanalerne og prøv igen"))] : [] });
+          components: retryChannels ? [row(button(action === "save_edit" ? "edit_channels" : "channels_new",
+            interaction.user.id, "Ret kanalerne og prøv igen"))] : [] });
         else await interaction.reply({ content, flags: MessageFlags.Ephemeral });
       } catch { /* An expired interaction contains no recoverable reply path. */ }
     }

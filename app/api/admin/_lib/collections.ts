@@ -6,6 +6,7 @@ const BLOCKED = new Set([
   COLLECTIONS.coachProfiles,
   COLLECTIONS.coachChatNotes,
   COLLECTIONS.payments,
+  'member_demographics',
 ])
 
 export const ADMIN_COLLECTION_ALLOWED = new Set(

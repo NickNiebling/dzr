@@ -76,7 +76,6 @@ module.exports = {
     && process.env.RENDER_GIT_BRANCH === "main" && /^[a-f0-9]{40}$/.test(renderCommit || "")
     ? renderCommit : null,
   streaming: {
-    publicUrl: process.env.STREAMING_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || PRODUCTION_BOT_URL,
     channelId: process.env.STREAMING_CHANNEL_ID || "1196454773558345768",
     youtubeApiKey: process.env.YOUTUBE_API_KEY,
     twitchClientId: process.env.TWITCH_CLIENT_ID,

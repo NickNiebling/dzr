@@ -1,20 +1,11 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
+import { paymentDate } from '@/app/lib/difReport'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
 
-function parseDate(x: any) {
-  for (const field of ['createdAt', 'paidAt', 'updatedAt']) {
-    const val = x?.[field]
-    if (!val) continue
-    const d = new Date(typeof val?.toDate === 'function' ? val.toDate() : val)
-    if (!Number.isNaN(d.getTime())) return d
-  }
-  return new Date(0)
-}
-
 async function userLookups() {
-  const users = await adminDb.collection(COLLECTIONS.users).limit(100000).get()
+  const users = await adminDb.collection(COLLECTIONS.users).get()
   const discordToZwift: Record<string, string> = {}
   const discordToEmail: Record<string, string> = {}
   users.docs.forEach((d) => {
@@ -34,6 +25,8 @@ function enrich(p: any, lookups: { discordToZwift: Record<string, string>; disco
   const provider = String(p.paymentProvider || '').trim().toLowerCase() || 'unknown'
   const vipps = p.vipps || {}
   const checkout = p.checkout || {}
+  const createdAt = paymentDate(p.createdAt)
+  const paidAt = paymentDate(p.paidAt)
   let providerState = String(p.status || '').toUpperCase()
   let providerRef = String(p.id || '')
   if (provider === 'vipps-checkout') {
@@ -46,8 +39,10 @@ function enrich(p: any, lookups: { discordToZwift: Record<string, string>; disco
   return {
     ...p,
     discordId: did,
-    zwiftId: lookups.discordToZwift[did] || '',
+    zwiftId: lookups.discordToZwift[did] || String(p.zwiftId || '').trim(),
     userEmail: String(p.userEmail || '').trim() || lookups.discordToEmail[did] || '',
+    paymentDate: createdAt ?? paidAt ?? paymentDate(p.updatedAt),
+    paymentYear: (paidAt ?? createdAt)?.getUTCFullYear() ?? null,
     provider,
     providerState,
     providerRef,
@@ -59,11 +54,12 @@ export async function GET(req: Request) {
   if (auth.error) return auth.error
   const url = new URL(req.url)
   const statusFilter = (url.searchParams.get('status') || '').trim().toLowerCase()
-  const limit = Math.min(Number(url.searchParams.get('limit') || 200), 2000)
-  const snap = await adminDb.collection(COLLECTIONS.payments).limit(limit).get()
-  const lookups = await userLookups()
+  const [snap, lookups] = await Promise.all([
+    adminDb.collection(COLLECTIONS.payments).get(),
+    userLookups(),
+  ])
   let payments = snap.docs.map((d) => enrich({ id: d.id, ...d.data() }, lookups))
   if (statusFilter) payments = payments.filter((p) => String(p.status || '').toLowerCase() === statusFilter)
-  payments.sort((a, b) => parseDate(b).getTime() - parseDate(a).getTime())
+  payments.sort((a, b) => (b.paymentDate?.getTime() ?? 0) - (a.paymentDate?.getTime() ?? 0))
   return NextResponse.json({ payments })
 }

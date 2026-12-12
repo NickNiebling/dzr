@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import AdminShell from '@/components/admin/AdminShell'
+import DifMembershipReporting from './DifMembershipReporting'
+import PaymentsTable from './PaymentsTable'
 import { Box, Button, Checkbox, Heading, Input, Table, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
@@ -42,20 +44,17 @@ export default function MembershipAdminPage() {
   const [settings, setSettings] = useState({ minAmountDkk: 10, maxAmountDkk: 100, clubMemberRoleId: '' })
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
-  const [payments, setPayments] = useState<any[]>([])
   const [totals, setTotals] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState('')
 
   const load = useCallback(async () => {
-    const [settingsRes, paymentsRes, totalsRes] = await Promise.all([
+    const [settingsRes, totalsRes] = await Promise.all([
       fetch('/api/admin/membership/settings'),
-      fetch('/api/admin/membership/payments'),
       fetch('/api/admin/membership/totals'),
     ])
     const s = await settingsRes.json()
-    const p = await paymentsRes.json()
     const t = await totalsRes.json()
     if (!settingsRes.ok || typeof s?.minAmountDkk !== 'number') {
       throw new Error(s?.error || 'Could not load settings')
@@ -68,7 +67,6 @@ export default function MembershipAdminPage() {
     })
     setPeriods(periodFlags(paymentOptions, year))
     setCustomOptions(customPeriods(paymentOptions, year))
-    setPayments(p.payments || [])
     setTotals(t.totals || [])
     setLoadError('')
     setReady(true)
@@ -150,6 +148,8 @@ export default function MembershipAdminPage() {
         </HStack>
       </Box>
 
+      <DifMembershipReporting currentYear={year} />
+
       <Heading size="sm" mb={3}>Totals per year</Heading>
       <Table size="sm" mb={8}>
         <Thead><Tr><Th color="gray.400">Year</Th><Th color="gray.400">Amount DKK</Th><Th color="gray.400">Count</Th></Tr></Thead>
@@ -160,31 +160,7 @@ export default function MembershipAdminPage() {
         </Tbody>
       </Table>
 
-      <Heading size="sm" mb={3}>Payments ({payments.length})</Heading>
-      <Box overflowX="auto">
-        <Table size="sm">
-          <Thead>
-            <Tr>
-              <Th color="gray.400">When</Th>
-              <Th color="gray.400">Name</Th>
-              <Th color="gray.400">Amount</Th>
-              <Th color="gray.400">Status</Th>
-              <Th color="gray.400">Zwift ID</Th>
-            </Tr>
-          </Thead>
-          <Tbody>
-            {payments.slice(0, 200).map((p) => (
-              <Tr key={p.id}>
-                <Td>{String(p.createdAt || p.paidAt || '').slice(0, 19)}</Td>
-                <Td>{p.fullName || p.discordId}</Td>
-                <Td>{p.amountDkk}</Td>
-                <Td>{p.status}</Td>
-                <Td>{p.zwiftId}</Td>
-              </Tr>
-            ))}
-          </Tbody>
-        </Table>
-      </Box>
+      <PaymentsTable />
     </AdminShell>
   )
 }
