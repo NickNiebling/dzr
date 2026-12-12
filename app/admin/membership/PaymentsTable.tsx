@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Box, Button, Heading, Text } from '@chakra-ui/react'
 import type { ColumnDef, FilterFn } from '@tanstack/react-table'
 import DataTable from '@/components/admin/DataTable'
+import ZwiftIdCell from './ZwiftIdCell'
 
 type Payment = {
   id: string
@@ -79,6 +80,7 @@ const columns: ColumnDef<Payment>[] = [
   },
   {
     id: 'zwiftId',
+    cell: ZwiftIdCell,
     header: 'Zwift ID',
     accessorFn: (payment) => String(payment.zwiftId ?? ''),
     sortingFn: 'alphanumeric',

@@ -3,6 +3,7 @@ import { Box, Button, Heading, Select, Text } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { payingMembers } from '@/app/lib/difReport'
 import DataTable from '@/components/admin/DataTable'
+import ZwiftIdCell from './ZwiftIdCell'
 
 type Member = ReturnType<typeof payingMembers>[number]
 
@@ -35,7 +36,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   const years = [...new Set(members.flatMap(member => member.years))].sort((a, b) => a - b)
   const columns: ColumnDef<Member>[] = [
     { header: 'Name', accessorFn: member => member.name || member.id },
-    { header: 'Zwift ID', accessorKey: 'zwiftId', sortingFn: 'alphanumeric' },
+    { header: 'Zwift ID', accessorKey: 'zwiftId', cell: ZwiftIdCell, sortingFn: 'alphanumeric' },
     ...years.map((year): ColumnDef<Member> => ({
       header: String(year),
       enableGlobalFilter: false,
