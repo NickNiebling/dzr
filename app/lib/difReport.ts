@@ -201,16 +201,15 @@ function succeeded(payment: FirestoreRecord) {
 }
 
 export function yearlyTotals(payments: FirestoreRecord[], memberships: FirestoreRecord[], now = new Date()) {
-  const totals = new Map<number, { count: number; payments: number; totalAmountDkk: number }>()
+  const totals: Record<number, { members: Set<string>; payments: number; totalAmountDkk: number }> = {}
   function row(year: number) {
-    if (!totals.has(year)) totals.set(year, { count: 0, payments: 0, totalAmountDkk: 0 })
-    return totals.get(year)!
+    return totals[year] ??= { members: new Set<string>(), payments: 0, totalAmountDkk: 0 }
   }
 
   const lastYear = now.getUTCFullYear() + (now.getUTCMonth() >= 6 ? 1 : 0)
   for (let year = 2025; year <= lastYear; year++) row(year)
-  for (const member of payingMembers(payments, memberships)) {
-    for (const year of member.years) row(year).count++
+  for (const { id, year } of paidMemberships(payments, memberships)) {
+    row(year).members.add(id)
   }
 
   for (const payment of payments) {
@@ -223,11 +222,10 @@ export function yearlyTotals(payments: FirestoreRecord[], memberships: Firestore
     total.totalAmountDkk += amount
   }
 
-  return [...totals].sort(([a], [b]) => b - a).map(([year, total]) => ({
-    year,
-    ...total,
-    avgPaymentDkk: total.payments ? total.totalAmountDkk / total.payments : null,
-  }))
+  return Object.keys(totals).map(Number).sort((a, b) => b - a).map(year => {
+    const { members, payments, totalAmountDkk } = totals[year]
+    return { year, count: members.size, payments, totalAmountDkk, avgPaymentDkk: payments ? totalAmountDkk / payments : null }
+  })
 }
 
 function* paidMemberships(payments: readonly FirestoreRecord[], memberships: readonly FirestoreRecord[]) {

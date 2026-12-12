@@ -6,7 +6,7 @@ import AdminShell from '@/components/admin/AdminShell'
 import DifMembershipReporting from './DifMembershipReporting'
 import PaymentsTable from './PaymentsTable'
 import MembersTable from './MembersTable'
-import { Box, Button, Checkbox, Heading, Input, Table, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
+import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
 type PeriodFlags = { current: boolean; next: boolean; both: boolean }
@@ -154,8 +154,8 @@ export default function MembershipAdminPage() {
       <DifMembershipReporting currentYear={year} onYear={setReportYear} />
 
       <Heading size="sm" mb={3}>Totals per year</Heading>
-      <Box overflowX="auto" mb={8}>
-        <Table size="sm" whiteSpace="nowrap">
+      <TableContainer mb={8}>
+        <Table size="sm">
           <Thead>
             <Tr>
               <Th color="gray.400">Year</Th>
@@ -177,8 +177,7 @@ export default function MembershipAdminPage() {
             ))}
           </Tbody>
         </Table>
-      </Box>
-
+      </TableContainer>
 
       <HStack wrap="wrap" align="start" spacing={4}>
         <PaymentsTable />
