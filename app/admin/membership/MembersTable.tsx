@@ -7,30 +7,29 @@ import DataTable from '@/components/admin/DataTable'
 type Member = ReturnType<typeof payingMembers>[number]
 
 export default function MembersTable({ currentYear, reportYear }: { currentYear: number; reportYear: number }) {
-  const [members, setMembers] = useState<Member[]>()
-  const [status, setStatus] = useState('idle')
+  const [members, setMembers] = useState<Member[] | 'idle' | 'loading' | 'error'>('idle')
   const [filter, setFilter] = useState('all')
 
   async function load() {
-    setStatus('loading')
+    setMembers('loading')
     try {
       const response = await fetch('/api/admin/members?type=paying')
       const body = await response.json()
       if (!response.ok || !Array.isArray(body.members)) throw new Error()
       setMembers(body.members)
     } catch {
-      setStatus('error')
+      setMembers('error')
     }
   }
 
-  const rows = useMemo(() => members?.filter(member =>
+  const rows = useMemo(() => Array.isArray(members) && members.filter(member =>
     filter === 'all' || (filter === 'dif' ? member.difYears.includes(reportYear)
       : member.years.includes(filter === 'active' ? currentYear : Number(filter)))
   ), [members, filter, currentYear, reportYear])
 
-  if (!members || !rows) return <>
-    <Button onClick={load} isLoading={status === 'loading'} loadingText="Loading members">Load members</Button>
-    {status === 'error' && <Text role="alert" color="red.300">Could not load members</Text>}
+  if (!Array.isArray(members) || !rows) return <>
+    <Button onClick={load} isLoading={members === 'loading'} loadingText="Loading members">Load members</Button>
+    {members === 'error' && <Text role="alert" color="red.300">Could not load members</Text>}
   </>
 
   const years = [...new Set(members.flatMap(member => member.years))].sort((a, b) => a - b)
@@ -39,6 +38,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
     { header: 'Zwift ID', accessorKey: 'zwiftId', sortingFn: 'alphanumeric' },
     ...years.map((year): ColumnDef<Member> => ({
       header: String(year),
+      enableGlobalFilter: false,
       accessorFn: member => member.years.includes(year) ? 'Yes' : 'No',
       cell: ({ getValue }) => getValue() === 'Yes' ? '✓' : '',
     })),

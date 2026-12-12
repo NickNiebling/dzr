@@ -268,7 +268,7 @@ test('ZwiftRacing demographics distinguish empty matches from configuration and 
 
 test('paying members merge legacy and repeat payments and keep late coverage separate from DIF', () => {
   const members = payingMembers([
-    payment('legacy', '2025-10-01', { userId: '', coversYears: [], coveredThroughYear: 2025 }),
+    payment('legacy', '2025-10-01', { userId: '', fullName: 'Old name', coversYears: [], coveredThroughYear: 2025 }),
     payment('renewal', '2025-12-01', { userId: 'one', coversYears: [2025, 2026, 2030], fullName: 'Ada' }),
     payment('failed', '2025-01-01', { status: 'failed' }),
   ], [{ id: 'one', lastPaymentId: 'legacy' }])

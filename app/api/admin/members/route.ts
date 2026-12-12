@@ -10,32 +10,30 @@ export async function GET(req: Request) {
   if (auth.error) return auth.error
   const url = new URL(req.url)
   const type = url.searchParams.get('type') || 'all'
-  const usersSnap = await adminDb.collection(COLLECTIONS.users).limit(100000).get()
-  const userByDiscord: Record<string, any> = {}
-  usersSnap.docs.forEach((d) => {
-    const u = d.data() || {}
-    userByDiscord[String(u.discordId || d.id)] = { id: d.id, ...u }
-  })
+  const users = adminDb.collection(COLLECTIONS.users).select('discordId', 'zwiftId').limit(100000).get()
+    .then(({ docs }) => new Map(docs.map(doc => [
+      String(doc.get('discordId') || doc.id), String(doc.get('zwiftId') || '').trim(),
+    ])))
   if (type === 'paying') {
-    const [payments, memberships] = await Promise.all([
+    const [zwiftIds, payments, memberships] = await Promise.all([
+      users,
       adminDb.collection(COLLECTIONS.payments).select('userId', 'discordId', 'status', 'coversYears', 'coveredThroughYear', 'paidAt', 'createdAt', 'fullName', 'zwiftId').get(),
       adminDb.collection(COLLECTIONS.memberships).select('userId', 'lastPaymentId').get(),
     ])
     const members = payingMembers(
       payments.docs.map(doc => ({ ...doc.data(), id: doc.id })),
       memberships.docs.map(doc => ({ ...doc.data(), id: doc.id })),
-    ).map(member => ({ ...member, zwiftId: userByDiscord[member.id]?.zwiftId || member.zwiftId }))
+    ).map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
     return NextResponse.json({ members, total: members.length })
   }
-  const members = await listGuildMembers(5000)
+  const [zwiftIds, members] = await Promise.all([users, listGuildMembers(5000)])
   const companion = new Set((await adminDb.collection(COLLECTIONS.companionClubMembers).listDocuments()).map((d) => d.id))
   const zp = new Set((await adminDb.collection(COLLECTIONS.zwiftpowerClubMembers).listDocuments()).map((d) => d.id))
 
   const out = members.map((m: any) => {
     const discordID = String(m.user?.id || '')
-    const user = userByDiscord[discordID] || {}
     const role_ids = (m.roles || []).map(String)
-    const zwiftId = String(user.zwiftId || '').trim()
+    const zwiftId = zwiftIds.get(discordID) || ''
     const isBot = Boolean(m.user?.bot)
     return {
       discordID,

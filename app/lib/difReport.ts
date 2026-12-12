@@ -214,19 +214,26 @@ function* paidMemberships(payments: readonly FirestoreRecord[], memberships: rea
     const id = memberId(payment.userId) || memberId(payment.discordId) || membershipByPayment.get(payment.id)
     const rawPaidAt = payment.paidAt || payment.createdAt
     // DIF has historically excluded raw numeric timestamps.
-    const paid = typeof rawPaidAt === 'number' ? null : paymentDate(rawPaidAt)
+    const timestamp = paymentDate(rawPaidAt)
+    const paid = typeof rawPaidAt === 'number' ? null : timestamp
     if (!id) continue
     for (const year of paymentYears(payment)) {
-      yield { id, payment, year, paid, eligible: !!paid && paid.getTime() < Date.UTC(year, 9, 1) }
+      yield { id, payment, year, paid, timestamp, eligible: !!paid && paid.getTime() < Date.UTC(year, 9, 1) }
     }
   }
 }
 
 export function payingMembers(payments: FirestoreRecord[], memberships: FirestoreRecord[]) {
   const members = new Map<string, { id: string; name: string; zwiftId: string; years: number[]; difYears: number[] }>()
-  for (const { id, payment, year, eligible } of paidMemberships(payments, memberships)) {
+  const nameDates = new Map<string, number>()
+  for (const { id, payment, year, timestamp, eligible } of paidMemberships(payments, memberships)) {
     const member = members.get(id) ?? { id, name: '', zwiftId: '', years: [], difYears: [] }
-    member.name ||= String(payment.fullName || '').trim()
+    const name = String(payment.fullName || '').trim()
+    const date = timestamp?.getTime() ?? -Infinity
+    if (name && (!member.name || date > (nameDates.get(id) ?? -Infinity))) {
+      member.name = name
+      nameDates.set(id, date)
+    }
     member.zwiftId ||= String(payment.zwiftId || '').trim()
     if (!member.years.includes(year)) member.years.push(year)
     if (eligible && !member.difYears.includes(year)) member.difYears.push(year)
