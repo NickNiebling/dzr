@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { zwiftIdIssue } from './zwiftId.ts'
 import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
-import { yearlyTotals, buildDifReport, getDifEligibility, payingMembers, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
+import { memberAge, yearlyTotals, buildDifReport, getDifEligibility, payingMembers, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -168,12 +168,25 @@ test('historical reports adjust the latest usable age band and prefer a verified
   assert.equal('proportional' in report, false)
 })
 
+test('dated U23 and 23+ observations establish a DIF group without an exact year', () => {
+  const first = mergeMemberDemographics(undefined, { ...observe('U23', '2023-12-31', '2023-12-31'), gender: 'female' })
+  const member = mergeMemberDemographics(first, observe('23+', '2025-12-31', '2025-12-31'))
+  assert.equal(member.birthYear, null)
+  assert.deepEqual(possibleBirthYears(member.ageHistory), { earliest: 2001, latest: 2002 })
+
+  const report = buildDifReport([member], 2025)
+  assert.equal(report.rows.find(row => row.ageGroup === '19–24')?.female, 1)
+  assert.equal(report.quality.classified, 1)
+  assert.equal(report.quality.estimated, 0)
+})
+
 test('an open age band can estimate from a compatible earlier bounded observation', () => {
   const first = mergeMemberDemographics(undefined, { ...observe('60+', '2025-01-01'), gender: 'male' })
   const latest = mergeMemberDemographics(first, observe('65+', '2025-12-31'))
   const incompatible = mergeMemberDemographics(first, observe('75+', '2025-12-31'))
   const compatibleReport = buildDifReport([latest], 2025)
 
+  assert.equal(memberAge(latest).birthYear, 1958)
   assert.equal(compatibleReport.quality.estimated, 1)
   assert.equal(compatibleReport.rows.find(row => row.ageGroup === '60–69')?.male, 1)
   assert.equal(buildDifReport([incompatible], 2019).quality.unresolved, 1)
@@ -183,11 +196,26 @@ function observe(age: string, observedAt: string, sourceAsOf: string | null = nu
   return { zwiftId: '123', age, observedAt, sourceAsOf }
 }
 
-test('dated transitions narrow the birth year and conflicting dates invalidate it', () => {
+test('midpoints use the latest effective year even after a stale refresh', () => {
+  const first = mergeMemberDemographics(undefined, observe('Vet', '2025-12-31'))
+  const stale = mergeMemberDemographics(first, observe('Mas', '2026-01-05', '2023-12-31'))
+  const age = memberAge(stale)
+  assert.equal(age.birthYear, 1980)
+  assert.equal(age.ageGroup, '40–49')
+  assert.equal(age.estimated, true)
+  assert.equal(stale.birthYear, null)
+  assert.equal(memberAge().birthYear, null)
+})
+
+test('dated transitions establish a year only when the evidence agrees', () => {
   const first = mergeMemberDemographics(undefined, observe('Vet', '2025-05-11', '2025-05-10'))
   assert.deepEqual(possibleBirthYears(first.ageHistory), { earliest: 1975, latest: 1985 })
   const next = mergeMemberDemographics(first, observe('50+', '2025-08-11', '2025-08-10'))
   assert.equal(next.birthYear, 1975)
+
+  const later = mergeMemberDemographics(next, observe('30+', '2026-01-01', '2026-01-01'))
+  assert.equal(memberAge(later).birthYear, 1975)
+  assert.equal(memberAge(later).estimated, false)
 
   const exact = mergeMemberDemographics(undefined, observe('40–40', '2024-01-02', '2024-01-01'))
   const conflict = mergeMemberDemographics(exact, observe('39–39', '2024-02-02', '2024-02-01'))
@@ -247,11 +275,12 @@ test('ZwiftRacing demographics distinguish empty matches from configuration and 
   process.env.ZR_AUTH_KEY = 'test-key'
   assert.deepEqual(await fetchRiderDemographics([123]), { riders: new Map(), requested: 1, error: null })
 
-  fetch.mock.mockImplementationOnce(async () => Response.json([{ riderId: 123, age: '30+', gender: 'F' }]))
+  fetch.mock.mockImplementationOnce(async () => Response.json([{ riderId: 123, age: '30+', ageAsOf: '2025-01-01', gender: 'F' }]))
   const { riders, error } = await fetchRiderDemographics([123, 456])
   assert.equal(error, null)
   assert.equal(riders.size, 1)
   assert.equal(riders.get(123)?.age, '30+')
+  assert.equal(riders.get(123)?.sourceAsOf, '2025-01-01')
   assert.equal(riders.get(123)?.gender, 'F')
 
   const unexpectedResponse = 'ZwiftRacing returned an unexpected rider response.'

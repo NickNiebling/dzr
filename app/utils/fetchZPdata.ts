@@ -157,7 +157,7 @@ export async function fetchRiderdata(id: string): Promise<RiderData | null> {
     }
 }
 
-type RiderDemographics = Pick<ClubRiderData, 'age' | 'gender'> & { observedAt: string };
+type RiderDemographics = Pick<ClubRiderData, 'age' | 'gender'> & { observedAt: string; sourceAsOf?: string };
 
 export async function fetchRiderDemographics(ids: readonly number[]) {
   const result = { riders: new Map<number, RiderDemographics>(), requested: 0, error: null as string | null };
@@ -195,6 +195,8 @@ export async function fetchRiderDemographics(ids: readonly number[]) {
         result.riders.set(rider.riderId, {
           age: typeof rider.age === 'string' ? rider.age : undefined,
           gender: typeof rider.gender === 'string' ? rider.gender : undefined,
+          // Only an age-specific date can establish when a cached band applied.
+          sourceAsOf: typeof rider.ageAsOf === 'string' ? rider.ageAsOf : undefined,
           observedAt,
         });
       }

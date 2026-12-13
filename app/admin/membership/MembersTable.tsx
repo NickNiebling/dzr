@@ -1,15 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Box, Button, Heading, Select, Text } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
-import type { payingMembers } from '@/app/lib/difReport'
+import type { MemberRow } from '@/app/api/admin/members/route'
 import DataTable from '@/components/admin/DataTable'
 import ZwiftIdCell from '@/components/admin/ZwiftIdCell'
 import { issueColumn, useZwiftIssues } from './ZwiftIssues'
 
-type Member = ReturnType<typeof payingMembers>[number]
-
 export default function MembersTable({ currentYear, reportYear }: { currentYear: number; reportYear: number }) {
-  const [members, setMembers] = useState<Member[] | 'idle' | 'loading' | 'error'>('idle')
+  const [members, setMembers] = useState<MemberRow[] | 'idle' | 'loading' | 'error'>('idle')
   const [filter, setFilter] = useState('all')
 
   async function load() {
@@ -37,11 +35,27 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   </>
 
   const years = [...new Set(members.flatMap(member => member.years))].sort((a, b) => a - b)
-  const columns: ColumnDef<Member>[] = [
+  const columns: ColumnDef<MemberRow>[] = [
     { header: 'Name', accessorFn: member => member.name || member.id },
     { header: 'Zwift ID', accessorKey: 'zwiftId', cell: ZwiftIdCell, sortingFn: 'alphanumeric' },
     issueColumn,
-    ...years.map((year): ColumnDef<Member> => ({
+    {
+      header: 'Birth year',
+      accessorKey: 'birthYear',
+      sortingFn: 'basic',
+      cell: ({ row }) => {
+        const { birthYear, estimated } = row.original
+        return birthYear === null ? '—' : `${birthYear}${estimated ? ' (est)' : ''}`
+      },
+    },
+    {
+      header: 'Gender',
+      accessorKey: 'gender',
+      filterFn: (row, _, value) => Boolean(row.original.gender?.startsWith(value.trim().toLowerCase())),
+      cell: ({ getValue }) => getValue<string>() ?? '—',
+    },
+    { header: 'Age group', accessorKey: 'ageGroup', sortingFn: 'alphanumeric', cell: ({ getValue }) => getValue<string>() ?? '—' },
+    ...years.map((year): ColumnDef<MemberRow> => ({
       header: String(year),
       enableGlobalFilter: false,
       accessorFn: member => member.years.includes(year) ? 'Yes' : 'No',
@@ -59,7 +73,10 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
       </Select>
       {selector}
       <DataTable label="Members" columns={columns} data={rows} total={members.length} getRowId={member => member.id}
-        filterLabels={Object.fromEntries(years.map(year => [year, `${year} (yes/no)`]))} />
+        filterLabels={{
+          birthYear: 'Birth year', gender: 'Gender', ageGroup: 'Age group',
+          ...Object.fromEntries(years.map(year => [year, `${year} (yes/no)`])),
+        }} />
     </Box>
   )
 }

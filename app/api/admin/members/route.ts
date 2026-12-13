@@ -1,10 +1,25 @@
+import { matchingAccount, readDemographics } from '@/app/api/admin/_lib/memberDemographics'
+import { parseZwiftId } from '@/app/lib/zwiftId'
 import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
-import { payingMembers } from '@/app/lib/difReport'
+import { memberAge, payingMembers } from '@/app/lib/difReport'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS, COMMUNITY_MEMBER_ROLE_ID } from '@/app/lib/sharedConstants'
 import { listGuildMembers } from '@/app/api/admin/_lib/discord'
+
+async function memberRows(paying: ReturnType<typeof payingMembers>, zwiftIds: Map<string, string>) {
+  const members = paying.map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
+  const ids = members.filter(member => parseZwiftId(member.zwiftId)).map(member => member.id)
+  const stored = await readDemographics(ids)
+  return members.map(member => {
+    const account = matchingAccount(stored.get(member.id), parseZwiftId(member.zwiftId))
+    const { birthYear, estimated, ageGroup } = memberAge(account)
+    return { ...member, birthYear, estimated, ageGroup, gender: account?.gender ?? null }
+  })
+}
+
+export type MemberRow = Awaited<ReturnType<typeof memberRows>>[number]
 
 export async function GET(req: Request) {
   const auth = await requireAdmin(req)
@@ -19,8 +34,7 @@ export async function GET(req: Request) {
     const [zwiftIds, { payments, memberships }] = await Promise.all([
       users, membershipHistory('fullName', 'zwiftId'),
     ])
-    const members = payingMembers(payments, memberships)
-      .map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
+    const members = await memberRows(payingMembers(payments, memberships), zwiftIds)
     return NextResponse.json({ members, total: members.length })
   }
   const [zwiftIds, members] = await Promise.all([users, listGuildMembers(5000)])
