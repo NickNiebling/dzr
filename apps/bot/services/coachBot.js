@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, ActivityType, Partials } = require("discord.js");
+const { Client, Events, GatewayIntentBits, ActivityType, Partials } = require("discord.js");
 const config = require("../config/config");
 
 let coachClient = null;
@@ -72,7 +72,7 @@ function startCoachBot() {
     }
   });
 
-  coachClient.once("ready", () => {
+  coachClient.once(Events.ClientReady, () => {
     console.log(`✅ DZR Coach logged in as ${coachClient.user.tag}`);
     coachClient.user.setPresence({
       activities: [{ name: "your training", type: ActivityType.Listening }],
