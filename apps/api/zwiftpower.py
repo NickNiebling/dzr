@@ -102,6 +102,10 @@ class ZwiftPower:
         Performs the Zwift SSO login flow to authenticate on ZwiftPower.
         Updates self.session with the necessary cookies.
         """
+        # 0) ZwiftPower only accepts the SSO callback for a session it already
+        #    issued. Without this cookie the login silently ends as a guest.
+        self.session.get("https://zwiftpower.com/", allow_redirects=False)
+
         # 1) Hit ZwiftPower external login URL
         zwiftpower_login_url = (
             "https://zwiftpower.com/ucp.php?mode=login"
@@ -147,6 +151,9 @@ class ZwiftPower:
             raise RuntimeError(
                 f"ZwiftPower final login redirect failed (status={resp4.status_code})"
             )
+        # phpBB uses user id 1 for guests. A failed SSO still answers 200.
+        if self.session.cookies.get("phpbb3_lswlk_u", domain=".zwiftpower.com") in (None, "", "1"):
+            raise RuntimeError("ZwiftPower login did not sign in (still a guest)")
 
     def get_team_riders(self, club_id: int) -> dict:
         """
