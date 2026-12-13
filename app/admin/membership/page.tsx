@@ -8,6 +8,7 @@ import PaymentsTable from './PaymentsTable'
 import type { DifReport } from '@/app/lib/difReportRefresh'
 import { MissingRiderIds } from './ZwiftIssues'
 import MembersTable from './MembersTable'
+import ClubRoleCoverage from './ClubRoleCoverage'
 import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
@@ -152,6 +153,8 @@ export default function MembershipAdminPage() {
           <Button as="a" href="/api/admin/membership/payments.csv" variant="outline">Download CSV</Button>
         </HStack>
       </Box>
+
+      <ClubRoleCoverage />
 
       <DifMembershipReporting currentYear={year} report={report} onReport={setReport} />
 
