@@ -356,10 +356,14 @@ export function buildDifReport(
 
   for (const account of accounts) {
     const gender = account?.gender && genders.includes(account.gender) ? account.gender : null
-    const { birthYear, range } = memberAge(account)
-    const certainGroup = unambiguousGroup(year, range)
-    const group = birthYear === null ? certainGroup : ageGroupIndex(year - birthYear)
-    if (range && group >= 0 && certainGroup !== group && gender) estimated += 1
+    const { birthYear, estimated: isEstimate, range } = memberAge(account)
+    // Dated observations can establish a DIF group even when several birth years remain.
+    let group = range ? unambiguousGroup(year, possibleBirthYears(account?.ageHistory ?? [])) : -1
+    if (group < 0) group = unambiguousGroup(year, range)
+    if (group < 0 && birthYear !== null) {
+      group = ageGroupIndex(year - birthYear)
+      if (isEstimate && group >= 0 && gender) estimated += 1
+    }
     if (group >= 0) ageCounts[group] += 1
     if (gender) genderCounts[gender] += 1
     if (group < 0 || !gender) {

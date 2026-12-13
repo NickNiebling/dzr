@@ -168,6 +168,18 @@ test('historical reports adjust the latest usable age band and prefer a verified
   assert.equal('proportional' in report, false)
 })
 
+test('dated U23 and 23+ observations establish a DIF group without an exact year', () => {
+  const first = mergeMemberDemographics(undefined, { ...observe('U23', '2023-12-31', '2023-12-31'), gender: 'female' })
+  const member = mergeMemberDemographics(first, observe('23+', '2025-12-31', '2025-12-31'))
+  assert.equal(member.birthYear, null)
+  assert.deepEqual(possibleBirthYears(member.ageHistory), { earliest: 2001, latest: 2002 })
+
+  const report = buildDifReport([member], 2025)
+  assert.equal(report.rows.find(row => row.ageGroup === '19–24')?.female, 1)
+  assert.equal(report.quality.classified, 1)
+  assert.equal(report.quality.estimated, 0)
+})
+
 test('an open age band can estimate from a compatible earlier bounded observation', () => {
   const first = mergeMemberDemographics(undefined, { ...observe('60+', '2025-01-01'), gender: 'male' })
   const latest = mergeMemberDemographics(first, observe('65+', '2025-12-31'))
