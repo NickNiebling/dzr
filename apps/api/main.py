@@ -13,7 +13,7 @@ import requests
 from datetime import datetime, timedelta, date, timezone
 from collections import Counter
 # Initialize before application imports so startup failures are captured too.
-from observability import init_sentry, monitor_responses, send_it_alert
+from observability import capture_handled_exception, init_sentry, monitor_responses, send_it_alert
 load_dotenv()
 init_sentry()
 
@@ -972,7 +972,7 @@ def zwiftpower_fix_due_results():
     except ZwiftAuthError:
         raise
     except Exception as exc:
-        print(f"ZwiftPower due update failed: {exc}")
+        capture_handled_exception(exc, 502)
         return jsonify({"error": str(exc)}), 502
 
 
@@ -4982,7 +4982,7 @@ def refresh_zwiftpower_club_roster():
         return jsonify(payload)
 
     except Exception as e:
-        print(f"Error refreshing ZwiftPower club roster: {str(e)}")
+        capture_handled_exception(e, 500)
         return jsonify({"status": "error", "message": str(e)}), 500
 
 

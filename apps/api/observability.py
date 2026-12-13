@@ -75,6 +75,13 @@ def critical_error(msg: str, *args, alert_message: str | None = None, **kwargs) 
             _critical_alert_after[msg] = time.monotonic() + _CRITICAL_ALERT_INTERVAL
 
 
+def capture_handled_exception(exc: Exception, status_code: int) -> None:
+    with sentry_sdk.new_scope() as scope:
+        scope.set_tag("http.status_code", status_code)
+        sentry_sdk.capture_exception(exc)
+    g.sentry_exception_captured = True
+
+
 def monitor_responses(app):
     # FlaskIntegration already captures exceptions; avoid a second generic event.
     @got_request_exception.connect_via(app)

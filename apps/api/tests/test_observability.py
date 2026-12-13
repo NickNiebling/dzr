@@ -141,7 +141,7 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual(warnings, ["Could not deliver a notification to #it-alerts (Timeout)"])
         self.assertEqual([event["level"] for event in self.events], ["error"] * 3)
 
-    def test_zwift_auth_cooldown_reports_once_per_account_across_routes(self):
+    def load_api(self):
         with (
             patch("firebase_admin.initialize_app"),
             patch("firebase_admin.firestore.client"),
@@ -149,6 +149,39 @@ class ObservabilityTest(unittest.TestCase):
             patch("observability.init_sentry"),
         ):
             import main
+        return main
+
+    def test_zwiftpower_failures_capture_one_exception_per_request(self):
+        main = self.load_api()
+        client = main.app.test_client()
+        headers = {"Authorization": "Bearer test-content-key"}
+        zp = main.ZwiftPower("test", "test")
+        zp.session.get = Mock(side_effect=[
+            Mock(status_code=404), Mock(status_code=200), Mock(status_code=403),
+        ])
+        with (
+            patch.object(main, "CONTENT_API_KEY", "test-content-key"),
+            patch.object(main, "ZWIFTPOWER_CLUB_ID", "123"),
+            patch.object(main, "get_authenticated_session", side_effect=ValueError("roster failure")),
+            patch.object(main, "_fix_due_fifty_results", lambda: zp._load_result_edit(42)),
+        ):
+            for path, status, kind, message in [
+                ("club/roster/refresh", 500, "ValueError", "roster failure"),
+                ("results/fix-due", 502, "RuntimeError", "ZwiftPower results JSON returned HTTP 404"),
+                ("results/fix-due", 502, "RuntimeError", "ZwiftPower results edit form returned HTTP 403"),
+            ]:
+                with self.subTest(message=message):
+                    response = client.post("/api/zwiftpower/" + path, headers=headers)
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(len(self.events), 1)
+                    event = self.events.pop()
+                    self.assertEqual(str(event["tags"]["http.status_code"]), str(status))
+                    error = event["exception"]["values"][-1]
+                    self.assertEqual((error["type"], error["value"]), (kind, message))
+                    self.assertTrue(error["stacktrace"]["frames"])
+
+    def test_zwift_auth_cooldown_reports_once_per_account_across_routes(self):
+        main = self.load_api()
         from zwift import AUTH_RETRY_INITIAL, ZwiftAPI
 
         default_client = ZwiftAPI("default-test", "test-password")
