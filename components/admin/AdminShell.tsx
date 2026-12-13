@@ -25,7 +25,7 @@ const NAV = [
 export default function AdminShell({ title, children }: { title: string; children: React.ReactNode }) {
   const pathname = usePathname()
   return (
-    <Box minH="100vh" bg="black" color="white" pt={{ base: 24, md: 28 }} pb={16}>
+    <Box data-admin minH="100vh" bg="black" color="white" pt={{ base: 24, md: 28 }} pb={16}>
       <Global
         styles={`
           select option {
