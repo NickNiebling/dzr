@@ -116,6 +116,10 @@ export default function DifMembershipReporting({ currentYear, report, onReport }
           Total eligible members {report.quality.eligible} · Unambiguously classified {report.quality.classified}
           {' · '}{diagnosticLabels.estimated} {report.quality.estimated} · {diagnosticLabels.unresolved} {report.quality.unresolved}
         </Text>
+        <Text fontSize="sm" color="gray.400">
+          Only members who paid for {year} before 1 October {year} count toward DIF reporting,
+          so this total can be lower than the {year} members in Totals per year.
+        </Text>
         {!!report.proportional?.total.total && (
           <Text fontSize="sm">In 41+<Text as="span" color="yellow.200">6</Text>=47, 41 uses member data
             (including individual age estimates), and 6 is allocated proportionally.</Text>
