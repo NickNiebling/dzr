@@ -23,7 +23,7 @@ from zwift import ZwiftAPI, ZwiftAuthError, ZwiftError
 import pytz
 from bisect import bisect_right
 from typing import Optional
-from zwiftpower import ZwiftPower, prime_points
+from zwiftpower import ResultsAccessDenied, ZwiftPower, prime_points
 import ladder
 import ladder_session
 from zwiftcommentator import ZwiftCommentator
@@ -972,7 +972,10 @@ def zwiftpower_fix_due_results():
     except ZwiftAuthError:
         raise
     except Exception as exc:
-        capture_handled_exception(exc, 502)
+        if isinstance(exc, ResultsAccessDenied):
+            capture_handled_exception(exc, 502, contexts={"zwiftpower": exc.diagnostics})
+        else:
+            capture_handled_exception(exc, 502)
         return jsonify({"error": str(exc)}), 502
 
 

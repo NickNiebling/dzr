@@ -2,6 +2,7 @@ import logging
 import os
 import sys
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -163,7 +164,7 @@ class ObservabilityTest(unittest.TestCase):
             patch.object(main, "CONTENT_API_KEY", "test-content-key"),
             patch.object(main, "ZWIFTPOWER_CLUB_ID", "123"),
             patch.object(main, "get_authenticated_session", side_effect=ValueError("roster failure")),
-            patch.object(main, "_fix_due_fifty_results", lambda: zp._load_result_edit(42)),
+            patch.object(main, "_fix_due_fifty_results", partial(zp._load_result_edit, 42)),
         ):
             for path, status, kind, message in [
                 ("club/roster/refresh", 500, "ValueError", "roster failure"),
@@ -179,6 +180,53 @@ class ObservabilityTest(unittest.TestCase):
                     error = event["exception"]["values"][-1]
                     self.assertEqual((error["type"], error["value"]), (kind, message))
                     self.assertTrue(error["stacktrace"]["frames"])
+
+    def test_results_403_reports_safe_diagnostics_without_retry_or_pending(self):
+        main = self.load_api()
+        zp = main.ZwiftPower("test", "test")
+        zp.login_completed_at = 100
+        refused = Mock(
+            status_code=403, url="https://example.invalid/login?token=private-url",
+            history=[Mock()], headers={"Content-Type": "text/html; charset=utf-8",
+                                      "Set-Cookie": "private-cookie", "cf-mitigated": "challenge"},
+            content=b"<input type='password'>private-body",
+        )
+        zp.session.get = Mock(return_value=refused)
+        with (
+            patch.object(main, "CONTENT_API_KEY", "test-content-key"),
+            patch.object(main, "_fix_due_fifty_results", partial(zp._load_result_edit, 42)),
+            patch("zwiftpower.time.monotonic", return_value=220),
+        ):
+            response = main.app.test_client().post(
+                "/api/zwiftpower/results/fix-due", headers={"Authorization": "Bearer test-content-key"},
+            )
+        zp.session.get.assert_called_once()
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json, {"error": "ZwiftPower results JSON returned HTTP 403"})
+        self.assertEqual(len(self.events), 1)
+        context = self.events[0]["contexts"]["zwiftpower"]
+        self.assertEqual(context["event_id"], 42)
+        self.assertEqual(context["session_age_seconds"], 120)
+        self.assertEqual(context["redirect_count"], 1)
+        self.assertFalse(context["same_host"])
+        self.assertEqual(context["media_type"], "text/html")
+        self.assertTrue(context["cloudflare_challenge"])
+        self.assertTrue(context["password_field"])
+        self.assertNotIn("private-", str(self.events))
+
+    def test_results_403_distinguishes_storage_error_codes(self):
+        from zwiftpower import ResultsAccessDenied
+
+        for code, field in [("NoSuchKey", "no_such_key"), ("AccessDenied", "access_denied")]:
+            with self.subTest(code=code):
+                response = Mock(
+                    url="https://zwiftpower.com/cache3/results/42_zwift.json",
+                    headers={"Content-Type": "application/xml"}, history=[],
+                    content=f"<Error><Code>{code}</Code></Error>".encode(),
+                )
+                context = ResultsAccessDenied(42, response).diagnostics
+                self.assertTrue(context[field])
+                self.assertNotEqual(context["no_such_key"], context["access_denied"])
 
     def test_zwift_auth_cooldown_reports_once_per_account_across_routes(self):
         main = self.load_api()

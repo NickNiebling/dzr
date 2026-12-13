@@ -3,7 +3,7 @@ import re
 import time
 import unicodedata
 from collections import defaultdict
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -74,6 +74,29 @@ def event_search_rows(rows: list, query: str, start_after: int = None, start_bef
     events.sort(key=lambda e: e["startUtc"])
     return events[:limit]
 
+
+class ResultsAccessDenied(RuntimeError):
+    """Keep only allowlisted signals from the response, never the request or body."""
+
+    def __init__(self, event_id: int, response: requests.Response):
+        super().__init__("ZwiftPower results JSON returned HTTP 403")
+        media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        sample = response.content[:32768].lower()
+        self.diagnostics = {
+            "event_id": event_id,
+            "upstream_status": 403,
+            "redirect_count": len(response.history),
+            "same_host": urlsplit(response.url).hostname == "zwiftpower.com",
+            "media_type": media_type if media_type in {
+                "text/html", "application/json", "application/xml", "text/xml", "text/plain",
+            } else "other",
+            "cloudflare_challenge": response.headers.get("cf-mitigated") == "challenge",
+            "password_field": bool(re.search(rb"""type\s*=\s*['"]password['"]""", sample)),
+            "no_such_key": b"<code>nosuchkey</code>" in sample,
+            "access_denied": b"<code>accessdenied</code>" in sample,
+        }
+
+
 class ZwiftPower:
     """
     A class to log into ZwiftPower, maintain an authenticated session,
@@ -87,6 +110,7 @@ class ZwiftPower:
         """
         self.username = username
         self.password = password
+        self.login_completed_at = None
         self.session = requests.Session()
         # Spoof a common browser user agent
         self.session.headers.update({
@@ -147,6 +171,8 @@ class ZwiftPower:
             raise RuntimeError(
                 f"ZwiftPower final login redirect failed (status={resp4.status_code})"
             )
+
+        self.login_completed_at = time.monotonic()
 
     def get_team_riders(self, club_id: int) -> dict:
         """
@@ -845,6 +871,11 @@ class ZwiftPower:
 
     def _load_result_edit(self, event_id: int) -> dict:
         results = self.session.get(f"https://zwiftpower.com/cache3/results/{event_id}_zwift.json")
+        if results.status_code == 403:
+            error = ResultsAccessDenied(event_id, results)
+            if self.login_completed_at is not None:
+                error.diagnostics["session_age_seconds"] = int(time.monotonic() - self.login_completed_at)
+            raise error
         if results.status_code >= 400:
             raise RuntimeError(f"ZwiftPower results JSON returned HTTP {results.status_code}")
         edit = self.session.get(
