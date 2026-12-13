@@ -845,12 +845,14 @@ class ZwiftPower:
 
     def _load_result_edit(self, event_id: int) -> dict:
         results = self.session.get(f"https://zwiftpower.com/cache3/results/{event_id}_zwift.json")
+        if results.status_code >= 400:
+            raise RuntimeError(f"ZwiftPower results JSON returned HTTP {results.status_code}")
         edit = self.session.get(
             f"https://zwiftpower.com/zz.php?do=edit_results&zwift_event_id={event_id}",
             allow_redirects=True,
         )
-        if results.status_code >= 400 or edit.status_code >= 400:
-            raise RuntimeError("ZwiftPower results are unavailable")
+        if edit.status_code >= 400:
+            raise RuntimeError(f"ZwiftPower results edit form returned HTTP {edit.status_code}")
         soup = BeautifulSoup(edit.text, "html.parser")
         form = soup.find("form", id="postform")
         if not form or not form.get("action"):
