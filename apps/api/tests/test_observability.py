@@ -214,6 +214,34 @@ class ObservabilityTest(unittest.TestCase):
         self.assertTrue(context["password_field"])
         self.assertNotIn("private-", str(self.events))
 
+    def test_manual_category_failures_report_once_for_preview_and_apply(self):
+        main = self.load_api()
+        zp = main.ZwiftPower("test", "test")
+        zp.session = Mock()
+        zp.session.get.return_value = Mock(
+            status_code=403, url="https://zwiftpower.com/cache3/results/42_zwift.json",
+            headers={}, history=[], content=b"",
+        )
+        with (
+            patch.object(main, "CONTENT_API_KEY", "test-content-key"),
+            patch.object(main, "get_organizer_zwiftpower", return_value=zp),
+            patch.object(main, "_mark_fifty_results_fix") as mark,
+        ):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method):
+                    response = main.app.test_client().open(
+                        "/api/zwiftpower/events/42/categories", method=method,
+                        headers={"Authorization": "Bearer test-content-key"},
+                    )
+                    self.assertEqual(response.status_code, 502)
+                    self.assertEqual(response.json, {"error": "ZwiftPower results JSON returned HTTP 403"})
+                    self.assertEqual(len(self.events), 1)
+                    event = self.events.pop()
+                    self.assertEqual(event["contexts"]["zwiftpower"]["event_id"], 42)
+                    self.assertEqual(event["exception"]["values"][-1]["type"], "ResultsAccessDenied")
+            zp.session.post.assert_not_called()
+            mark.assert_not_called()
+
     def test_results_403_distinguishes_storage_error_codes(self):
         from zwiftpower import ResultsAccessDenied
 
