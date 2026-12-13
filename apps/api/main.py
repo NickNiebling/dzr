@@ -23,7 +23,7 @@ from zwift import ZwiftAPI, ZwiftAuthError, ZwiftError
 import pytz
 from bisect import bisect_right
 from typing import Optional
-from zwiftpower import ZwiftPower, prime_points
+from zwiftpower import ResultsAccessDenied, ZwiftPower, prime_points
 import ladder
 import ladder_session
 from zwiftcommentator import ZwiftCommentator
@@ -902,6 +902,12 @@ def zwift_update_event_course(event_id: int):
         return _zwift_event_error(exc)
 
 
+def _zwiftpower_results_error(exc):
+    contexts = {"zwiftpower": exc.diagnostics} if isinstance(exc, ResultsAccessDenied) else None
+    capture_handled_exception(exc, 502, contexts=contexts)
+    return jsonify({"error": str(exc)}), 502
+
+
 @app.route('/api/zwiftpower/events/<int:event_id>/categories', methods=['GET', 'POST'])
 def zwiftpower_wkg_categories(event_id: int):
     """Preview or apply WKG result categories for one event. Auth: Bearer CONTENT_API_KEY."""
@@ -918,8 +924,7 @@ def zwiftpower_wkg_categories(event_id: int):
             result = zp.wkg_category_preview(event_id)
         return jsonify({"eventId": event_id, **result})
     except Exception as exc:
-        print(f"ZwiftPower category update failed: {exc}")
-        return jsonify({"error": str(exc)}), 502
+        return _zwiftpower_results_error(exc)
 
 
 @app.route('/api/zwiftpower/segments', methods=['GET'])
@@ -972,8 +977,7 @@ def zwiftpower_fix_due_results():
     except ZwiftAuthError:
         raise
     except Exception as exc:
-        capture_handled_exception(exc, 502)
-        return jsonify({"error": str(exc)}), 502
+        return _zwiftpower_results_error(exc)
 
 
 @app.route('/api/zwift/routes', methods=['GET'])
