@@ -1,4 +1,4 @@
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
 const { db, setBotState, getBotState } = require("./firebase");
 
 // Legacy constants for default/legacy boards
@@ -392,12 +392,12 @@ async function handleSignupButton(interaction) {
 
     const board = await getBoardByDocId(boardId);
     if (!board) {
-      return interaction.reply({ content: "❌ Board not found or expired.", ephemeral: true });
+      return interaction.reply({ content: "❌ Board not found or expired.", flags: MessageFlags.Ephemeral });
     }
 
     const config = await getSignupConfig(board.configId);
     if (!config) {
-      return interaction.reply({ content: "❌ Configuration for this board is missing.", ephemeral: true });
+      return interaction.reply({ content: "❌ Configuration for this board is missing.", flags: MessageFlags.Ephemeral });
     }
 
     // Check roles
@@ -409,7 +409,7 @@ async function handleSignupButton(interaction) {
       const roleName = role ? role.name : "a required role";
       return interaction.reply({
         content: `❌ You need the **${roleName}** role to sign up for this board.`,
-        ephemeral: true
+        flags: MessageFlags.Ephemeral
       });
     }
 
@@ -420,7 +420,7 @@ async function handleSignupButton(interaction) {
       const roleName = role ? role.name : "required role";
       return interaction.reply({
         content: `❌ You need the **${roleName}** role to select **${option.label}**.`,
-        ephemeral: true
+        flags: MessageFlags.Ephemeral
       });
     }
 
@@ -437,7 +437,7 @@ async function handleSignupButton(interaction) {
       board.signups[value] = currentList.filter(id => id !== userId);
       await saveBoard(board);
       await updateMessageEmbed(interaction.message, boardId);
-      return interaction.reply({ content: `✅ Removed from **${option ? option.label : value}**.`, ephemeral: true });
+      return interaction.reply({ content: `✅ Removed from **${option ? option.label : value}**.`, flags: MessageFlags.Ephemeral });
     } else {
       // Add
       // Check multiple choice constraint
@@ -453,13 +453,13 @@ async function handleSignupButton(interaction) {
 
       await saveBoard(board);
       await updateMessageEmbed(interaction.message, boardId);
-      return interaction.reply({ content: `✅ Signed up for **${option ? option.label : value}**!`, ephemeral: true });
+      return interaction.reply({ content: `✅ Signed up for **${option ? option.label : value}**!`, flags: MessageFlags.Ephemeral });
     }
 
   } catch (error) {
     console.error("Error handling signup button:", error);
     if (!interaction.replied) {
-      interaction.reply({ content: "⚠️ Error processing signup.", ephemeral: true });
+      interaction.reply({ content: "⚠️ Error processing signup.", flags: MessageFlags.Ephemeral });
     }
   }
 }

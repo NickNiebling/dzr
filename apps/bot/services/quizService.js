@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const axios = require("axios");
 const {
+  MessageFlags,
   AttachmentBuilder,
   EmbedBuilder,
   ActionRowBuilder,
@@ -345,7 +346,7 @@ async function handleQuizButton(interaction) {
   if (!quiz) {
     await interaction.reply({
       content: "This quiz is no longer active.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return true;
   }
@@ -353,14 +354,14 @@ async function handleQuizButton(interaction) {
   if (quiz.resolved) {
     await interaction.reply({
       content: `Already solved — it was **${quiz.correctRoute.name}**.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return true;
   }
 
   const answer = quiz.answers[index];
   if (!answer) {
-    await interaction.reply({ content: "Invalid answer.", ephemeral: true });
+    await interaction.reply({ content: "Invalid answer.", flags: MessageFlags.Ephemeral });
     return true;
   }
 
@@ -368,7 +369,7 @@ async function handleQuizButton(interaction) {
   if (quiz.guesses.has(userId)) {
     await interaction.reply({
       content: "You've already guessed on this quiz — one try each!",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return true;
   }
@@ -382,7 +383,7 @@ async function handleQuizButton(interaction) {
     console.error("Quiz score update failed:", err.message || err);
     await interaction.reply({
       content: "Couldn't save that guess. Tap the button again.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return true;
   }
@@ -396,7 +397,7 @@ async function handleQuizButton(interaction) {
   } else {
     await interaction.reply({
       content: `❌ Not **${answer.name}**.${scoreLine} Someone else might still get it!`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
