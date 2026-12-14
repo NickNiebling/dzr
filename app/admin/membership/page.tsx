@@ -1,6 +1,5 @@
 'use client'
 
-import { validDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { useCallback, useEffect, useState } from 'react'
 import type { yearlyTotals } from '@/app/lib/difReport'
 import AdminShell from '@/components/admin/AdminShell'
@@ -43,6 +42,12 @@ function periodsToOptions(flags: PeriodFlags, year: number, custom: PaymentOptio
   if (flags.both) options.push({ id: 'current-next', label: `${year}/${year + 1}`, coversYears: [year, year + 1] })
   return [...options, ...custom]
 }
+
+const amountFields = [
+  ['minAmountDkk', 'Min DKK'],
+  ['maxAmountDkk', 'Max DKK'],
+  ['defaultAmountDkk', 'Default DKK'],
+] as const
 
 export default function MembershipAdminPage() {
   const toast = useToast()
@@ -89,23 +94,23 @@ export default function MembershipAdminPage() {
       toast({ title: 'Settings not loaded', status: 'error' })
       return
     }
-    const defaultAmountDkk = Number(settings.defaultAmountDkk)
-    if (!validDefaultAmountDkk(defaultAmountDkk, Number(settings.minAmountDkk), Number(settings.maxAmountDkk))) {
-      toast({ title: 'Enter a whole DKK amount between Min and Max for the default', status: 'error' })
-      return
-    }
     setBusy(true)
     const res = await fetch('/api/admin/membership/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...settings,
-        defaultAmountDkk,
+        defaultAmountDkk: Number(settings.defaultAmountDkk),
         paymentOptions: periodsToOptions(periods, year, customOptions),
       }),
     })
     setBusy(false)
-    toast({ title: res.ok ? 'Settings saved' : 'Save failed', status: res.ok ? 'success' : 'error' })
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      toast({ title: body.error || 'Save failed', status: 'error' })
+      return
+    }
+    toast({ title: 'Settings saved', status: 'success' })
   }
 
   async function reconcile() {
@@ -125,27 +130,19 @@ export default function MembershipAdminPage() {
         <Heading size="sm" mb={3}>Settings</Heading>
         {loadError ? <Text mb={3} color="red.300">{loadError}. Save is disabled so payment periods are not wiped.</Text> : null}
         <HStack mb={3} align="end" wrap="wrap">
-          <Box>
-            <Text fontSize="sm">Min DKK</Text>
-            <Input type="number" isDisabled={!settings} value={settings?.minAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, minAmountDkk: e.target.value })} bg="gray.900" />
-          </Box>
-          <Box>
-            <Text fontSize="sm">Max DKK</Text>
-            <Input type="number" isDisabled={!settings} value={settings?.maxAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, maxAmountDkk: e.target.value })} bg="gray.900" />
-          </Box>
-          <Box>
-            <Text as="label" htmlFor="defaultAmountDkk" fontSize="sm">Default DKK</Text>
-            <Input
-              id="defaultAmountDkk"
-              type="number"
-              min={settings?.minAmountDkk}
-              max={settings?.maxAmountDkk}
-              isDisabled={!settings}
-              value={settings?.defaultAmountDkk ?? ''}
-              onChange={(e) => settings && setSettings({ ...settings, defaultAmountDkk: e.target.value })}
-              bg="gray.900"
-            />
-          </Box>
+          {amountFields.map(([key, label]) => (
+            <Box key={key}>
+              <Text as="label" htmlFor={key} fontSize="sm">{label}</Text>
+              <Input
+                id={key}
+                type="number"
+                isDisabled={!settings}
+                value={settings?.[key] ?? ''}
+                onChange={(e) => settings && setSettings({ ...settings, [key]: e.target.value })}
+                bg="gray.900"
+              />
+            </Box>
+          ))}
           <Box flex="1" minW="200px">
             <Text fontSize="sm">Club member Discord role ID</Text>
             <Input isDisabled={!settings} value={settings?.clubMemberRoleId ?? ''} onChange={(e) => settings && setSettings({ ...settings, clubMemberRoleId: e.target.value })} bg="gray.900" />

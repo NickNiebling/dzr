@@ -1,4 +1,4 @@
-import { resolveDefaultAmountDkk, validDefaultAmountDkk } from '@/app/lib/membershipAmount'
+import { resolveDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { normalizePaymentOptions } from '@/app/lib/membershipPaymentOptions'
@@ -30,7 +30,10 @@ export async function POST(req: Request) {
   }
 
   const { defaultAmountDkk } = data
-  if (defaultAmountDkk !== undefined && !validDefaultAmountDkk(defaultAmountDkk, minAmountDkk, maxAmountDkk)) {
+  if (
+    defaultAmountDkk !== undefined &&
+    (!Number.isInteger(defaultAmountDkk) || defaultAmountDkk < minAmountDkk || defaultAmountDkk > maxAmountDkk)
+  ) {
     return NextResponse.json({ error: 'Default must be whole DKK within the amount range' }, { status: 400 })
   }
 
