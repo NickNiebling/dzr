@@ -1,13 +1,9 @@
-export const FALLBACK_AMOUNT_DKK = 50
-
 export function resolveDefaultAmountDkk(settings: {
   minAmountDkk?: number
   maxAmountDkk?: number
   defaultAmountDkk?: number
 }) {
-  const min = Number(settings.minAmountDkk ?? 10)
-  const max = Number(settings.maxAmountDkk ?? 100)
-  const amount = settings.defaultAmountDkk
-  const initial = typeof amount === 'number' && Number.isInteger(amount) ? amount : FALLBACK_AMOUNT_DKK
-  return Math.min(max, Math.max(min, initial))
+  const { defaultAmountDkk: amount, minAmountDkk: min, maxAmountDkk: max } = settings
+  if (amount == null || !Number.isInteger(amount) || min == null || max == null) return null
+  return min > 0 && amount >= min && amount <= max ? amount : null
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { FALLBACK_AMOUNT_DKK } from '@/app/lib/membershipAmount'
+import MembershipAmount from '@/components/MembershipAmount'
 import React from 'react'
 import {
   Box,
@@ -16,11 +16,8 @@ import {
   Heading,
   HStack,
   Input,
-  Slider,
-  SliderFilledTrack,
-  SliderThumb,
+  Skeleton,
   Spinner,
-  SliderTrack,
   Stack,
   Text,
 } from '@chakra-ui/react'
@@ -30,7 +27,7 @@ import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
-type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number; paymentOptions: PaymentOption[] }
+type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions: PaymentOption[] }
 type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean; paymentSucceeded?: boolean } } | null }
 type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredThroughYear?: number | null; zwiftId?: string | null }
 
@@ -41,7 +38,8 @@ export default function JoinPaymentPage() {
   const [canPay, setCanPay] = React.useState(false)
   const [paymentDone, setPaymentDone] = React.useState(false)
   const [settings, setSettings] = React.useState<SettingsResponse | null>(null)
-  const [amount, setAmount] = React.useState(FALLBACK_AMOUNT_DKK)
+  const [chosenAmount, setAmount] = React.useState<number | null>(null)
+  const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = React.useState('')
   const [lastName, setLastName] = React.useState('')
   const [selectedOptionId, setSelectedOptionId] = React.useState('')
@@ -119,7 +117,7 @@ export default function JoinPaymentPage() {
 
     async function load() {
       const [sRes, sessionRes, statusRes] = await Promise.all([
-        fetch('/api/membership/settings', { cache: 'no-store' }),
+        fetch('/api/membership/settings', { cache: 'no-store' }).catch(() => null),
         fetch('/api/onboarding/session', { cache: 'no-store' }),
         fetch('/api/onboarding/status', { cache: 'no-store' }),
       ])
@@ -127,11 +125,9 @@ export default function JoinPaymentPage() {
       if (ignore) return
       setCanPay(Boolean(session?.session?.steps?.discordLinked))
       setPaymentDone(Boolean(session?.session?.steps?.paymentSucceeded))
-      let paidNow = false
       if (statusRes.ok) {
         const statusData = (await statusRes.json()) as OnboardingStatusResponse
         const paid = Boolean(statusData?.membershipAlreadyPaid)
-        paidNow = paid
         setAlreadyPaid(paid)
         setCoveredThroughYear(typeof statusData?.coveredThroughYear === 'number' ? statusData.coveredThroughYear : null)
         if (paid) {
@@ -145,18 +141,10 @@ export default function JoinPaymentPage() {
         }
       }
 
-      if (sRes.ok) {
-        const s = (await sRes.json()) as SettingsResponse
+      if (sRes?.ok) {
+        const data = await sRes.json().catch(() => null)
         if (ignore) return
-        setSettings(s)
-        setAmount(s.defaultAmountDkk)
-        if (!paidNow && (!Array.isArray(s.paymentOptions) || s.paymentOptions.length === 0)) {
-          setMessage('Betalingsperiode kunne ikke indlæses. Genindlæs siden, eller skriv til DZR hvis det fortsætter.')
-          setMessageColor('red.300')
-        }
-      } else if (!paidNow) {
-        setMessage('Kunne ikke hente betalingsperiode. Genindlæs siden.')
-        setMessageColor('red.300')
+        if (data?.paymentOptions?.length) setSettings(data)
       }
 
       const ref = new URLSearchParams(window.location.search).get('checkoutReference')
@@ -202,6 +190,7 @@ export default function JoinPaymentPage() {
   }, [push])
 
   async function startPayment() {
+    if (loading || amount == null) return
     try {
       setSaving(true)
       setMessage('')
@@ -240,6 +229,8 @@ export default function JoinPaymentPage() {
     }
   }
 
+  if (!canPay && loading) return <Container py={10}><Skeleton height="56px" role="status" aria-label="Henter betaling" /></Container>
+  if (!canPay && message) return <Container py={10}><Button onClick={() => window.location.reload()}>Kunne ikke hente betaling. Prøv igen</Button></Container>
   if (!canPay) {
     return (
       <Container maxW="4xl" py={10}>
@@ -317,19 +308,11 @@ export default function JoinPaymentPage() {
                 <FormLabel color="white">Efternavn</FormLabel>
                 <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
               </FormControl>
-              <FormControl>
-                <FormLabel color="white">Beløb ({amount} DKK)</FormLabel>
-                <Slider min={settings?.minAmountDkk ?? 10} max={settings?.maxAmountDkk ?? 100} value={amount} onChange={setAmount}>
-                  <SliderTrack>
-                    <SliderFilledTrack />
-                  </SliderTrack>
-                  <SliderThumb />
-                </Slider>
-              </FormControl>
+              <MembershipAmount loading={loading} settings={settings} amount={amount} onChange={setAmount} />
               <Button
                 onClick={startPayment}
                 isLoading={saving}
-                isDisabled={loading || !selectedOptionId}
+                isDisabled={loading || amount == null || !selectedOptionId}
                 variant="unstyled"
                 h="auto"
                 p={0}
