@@ -228,7 +228,21 @@ async function dmOnce(client, key, text) {
 }
 
 function jobErrorMessage(error) {
-  return error?.response?.data?.error || error?.message || "Request failed";
+  // The same text goes to Sentry and the editor. Never serialize the response or request.
+  const { status, data } = error?.response ?? {};
+  const detail = data?.error;
+  const code = [detail?.code, data?.code, error?.code].find(value =>
+    (typeof value === "string" || Number.isInteger(value)) && /^[\w.-]{1,64}$/.test(value)
+  );
+  const message = [detail?.message, detail, data?.message, error?.message].find(value =>
+    typeof value === "string" && value.trim() && !value.includes("[object Object]")
+  );
+  const prefix = [Number.isInteger(status) && `HTTP ${status}`, code].filter(Boolean).join(" ");
+  const text = (message || "Request failed")
+    .replace(/https?:\/\/\S+/gi, "[URL]")
+    .replace(/\b(?:bearer\s+|(?:authorization|token|password|secret|api[_-]?key)\s*[:=]\s*).*/gi, "[redacted]")
+    .replace(/\s+/g, " ").trim().slice(0, 500);
+  return prefix ? `${prefix}: ${text}` : text;
 }
 
 function routeDm(job) {

@@ -7,8 +7,8 @@ const { loadCommonJs } = require("./test-support/verification");
 const source = readFileSync(path.join(__dirname, "scheduler.js"), "utf8");
 const noop = async () => {};
 
-function loadScheduler(contentApi, maybePostScheduledQuiz = noop) {
-  return loadCommonJs(source, {
+function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurringError = noop, globals = {} } = {}) {
+  return loadCommonJs(source + "\nObject.assign(module.exports, { checkWeeklySeriesApply, jobErrorMessage });", {
     "discord.js": {},
     "./contentApi": {
       getDueScheduledMessages: async () => [],
@@ -27,11 +27,12 @@ function loadScheduler(contentApi, maybePostScheduledQuiz = noop) {
     "./ladder/ladderJobs": { maybeRunLadderJobs: noop },
     "./announcementIndex": { maybeSyncAnnouncements: noop },
     "./announcer": { maybeRunAnnouncer: noop },
-    "./recurringError": { reportRecurringError: noop },
+    "./recurringError": { reportRecurringError },
     "./memberSnapshot": { maybeSaveMemberSnapshot: noop },
   }, {
     console: { log() {}, error() {} },
     process: { env: {} },
+    ...globals,
   });
 }
 
@@ -87,4 +88,36 @@ test("the scheduler checks again after a failed run and after a successful run",
 
   assert.equal(getDueScheduledMessages.mock.callCount(), 3);
   assert.equal(quiz.mock.callCount(), 3);
+});
+
+test("weekly failures give Sentry and the editor the same bounded diagnostic", async () => {
+  const reports = [];
+  const messages = [];
+  const { checkWeeklySeriesApply } = loadScheduler({
+    applyDueWeeklySeries: async () => {
+      const error = new Error("Request failed");
+      error.response = { status: 409, data: {
+        error: { code: "route_locked", message: "Route locked", token: "private" },
+      } };
+      throw error;
+    },
+  }, noop, {
+    reportRecurringError: (...args) => reports.push(args),
+    globals: {
+      Date: class extends Date { getMinutes() { return 30; } },
+      process: { env: { ZWIFT_EVENT_EDITOR_DISCORD_ID: "editor" } },
+    },
+  });
+  await checkWeeklySeriesApply({ users: { fetch: async () => ({ send: text => messages.push(text) }) } });
+  assert.equal(reports[0][2], "HTTP 409 route_locked: Route locked");
+  assert.deepEqual(messages, ["Weekly series route update failed: HTTP 409 route_locked: Route locked"]);
+});
+
+test("job errors handle strings, missing details and sensitive message fields", () => {
+  const { jobErrorMessage } = loadScheduler({});
+  assert.equal(jobErrorMessage({ response: { data: { error: "Not available" } } }), "Not available");
+  assert.equal(jobErrorMessage({ response: { status: 502, data: { error: {} } } }), "HTTP 502: Request failed");
+  assert.equal(jobErrorMessage({ code: "ETIMEDOUT", message: "Timeout" }), "ETIMEDOUT: Timeout");
+  assert.equal(jobErrorMessage(new Error("Failed https://example.org/?key=x Bearer xyz")), "Failed [URL] [redacted]");
+  assert.equal(jobErrorMessage(new Error("x".repeat(900))).length, 500);
 });
