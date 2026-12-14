@@ -162,7 +162,7 @@ async function handleSelectMenus(interaction) {
     // would otherwise get a confirm card for that rider on their own account.
     const owner = riderSelectOwner(interaction.customId);
     if (owner && owner !== interaction.user.id) {
-      await interaction.reply({ content: "Den liste er til en anden. Søg selv med `/my_zwiftid searchterm:`.", ephemeral: true });
+      await interaction.reply({ content: "Den liste er til en anden. Søg selv med `/my_zwiftid searchterm:`.", flags: MessageFlags.Ephemeral });
       return;
     }
     try {
@@ -234,7 +234,7 @@ async function handleInteractions(interaction) {
     if (interaction.isButton() && interaction.customId.startsWith("kms_toggle_role_")) {
       const failureMessage = "❌ Kunne ikke opdatere din tilmelding. Tjek bot-rollerettigheder.";
       try {
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         const roleId = interaction.customId.replace("kms_toggle_role_", "");
         const member = await interaction.guild.members.fetch(interaction.user.id);
@@ -289,7 +289,7 @@ async function handleInteractions(interaction) {
         const roleId = parts[3];
 
         try {
-          await interaction.deferReply({ ephemeral: true });
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
           // Get panel configuration
           const panelConfig = await roleService.getPanelConfig(interaction.guild.id, panelId);
@@ -392,7 +392,7 @@ async function handleInteractions(interaction) {
         // Legacy format: role_toggle_roleId (for backward compatibility)
         const roleId = parts[2];
         try {
-          await interaction.deferReply({ ephemeral: true });
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
           const result = await roleService.toggleUserRole(
             interaction.guild,
@@ -422,7 +422,7 @@ async function handleInteractions(interaction) {
         const roleId = parts[3];
 
         try {
-          await interaction.deferReply({ ephemeral: true });
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
           if (interaction.customId.startsWith("cancel_leave_")) {
             await interaction.editReply("❌ Leave operation cancelled. You remain on the team.");
@@ -463,7 +463,7 @@ async function handleInteractions(interaction) {
         const roleId = parts[3];
 
         try {
-          await interaction.deferReply({ ephemeral: true });
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
           if (interaction.customId.startsWith("cancel_join_")) {
             await interaction.editReply("❌ Join operation cancelled.");

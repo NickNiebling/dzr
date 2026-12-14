@@ -13,7 +13,7 @@
  * approved while the channel is busy is queued and posted by the scheduler when a slot opens, or
  * right away with "Post nu alligevel".
  */
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits } = require("discord.js");
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, MessageFlags } = require("discord.js");
 const shared = require("../../constants.json");
 const { canPostNow, localParts, toMs, REASON_TEXT, DAY_MS } = require("./pacing");
 const { KIND_LABELS } = require("./signals");
@@ -363,7 +363,7 @@ const ALREADY = { published: "allerede postet", rejected: "allerede afvist", exp
 async function handleAnnouncerInteraction(interaction, deps = defaultDeps()) {
   const [, action, draftId] = interaction.customId.split(":");
   if (!canModerate(interaction)) {
-    await interaction.reply({ content: "Kun moderatorer kan godkende opslag.", ephemeral: true });
+    await interaction.reply({ content: "Kun moderatorer kan godkende opslag.", flags: MessageFlags.Ephemeral });
     return;
   }
   const by = interaction.user.username;
@@ -372,7 +372,7 @@ async function handleAnnouncerInteraction(interaction, deps = defaultDeps()) {
     const snap = await deps.db.collection(COLLECTION).doc(draftId).get();
     const draft = snap.exists ? snap.data() : null;
     if (!draft || !isOpen(draft, deps.now().getTime())) {
-      await interaction.reply({ content: `Forslaget er ${ALREADY[draft?.status] || "afgjort"}.`, ephemeral: true });
+      await interaction.reply({ content: `Forslaget er ${ALREADY[draft?.status] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const modal = new ModalBuilder().setCustomId(`${PREFIX}modal:${draftId}`).setTitle("Ret opslag").addComponents(
@@ -397,9 +397,9 @@ async function handleAnnouncerInteraction(interaction, deps = defaultDeps()) {
       const why = REASON_TEXT[result.reason] || result.reason;
       await interaction.editReply({ embeds: [embed.setFooter({ text: `⏳ Godkendt af ${by} – i kø (${why}). Postes automatisk når der er plads.` })], components: draftButtons(draftId, "queued") });
     } else if (result.state === "error") {
-      await interaction.followUp({ content: `⚠️ Kunne ikke poste: ${result.reason}`, ephemeral: true });
+      await interaction.followUp({ content: `⚠️ Kunne ikke poste: ${result.reason}`, flags: MessageFlags.Ephemeral });
     } else {
-      await interaction.followUp({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, ephemeral: true });
+      await interaction.followUp({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
     }
     return;
   }
@@ -407,7 +407,7 @@ async function handleAnnouncerInteraction(interaction, deps = defaultDeps()) {
   if (action === "reject") {
     const result = await closeDraft(draftId, "rejected", { by }, deps);
     if (!result.ok) {
-      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, ephemeral: true });
+      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const embed = EmbedBuilder.from(interaction.message.embeds[0]).setFooter({ text: `❌ Afvist af ${by}` });

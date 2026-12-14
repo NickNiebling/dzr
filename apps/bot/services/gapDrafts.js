@@ -12,7 +12,7 @@
  * The draft holds only the gap topic (the model's own summary, never a member's words) and what
  * the helper wrote, so nothing a member typed reaches the moderators channel.
  */
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits } = require("discord.js");
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, MessageFlags } = require("discord.js");
 const shared = require("../constants.json");
 const { COLLECTIONS: STATS_COLLECTIONS } = require("./assistantDmStats");
 
@@ -219,7 +219,7 @@ const ALREADY = { published: "allerede publiceret", rejected: "allerede afvist",
 async function handleGapDraftInteraction(interaction, deps = defaultDeps()) {
   const [, action, draftId] = interaction.customId.split(":");
   if (!canModerate(interaction)) {
-    await interaction.reply({ content: "Kun moderatorer kan godkende artikler.", ephemeral: true });
+    await interaction.reply({ content: "Kun moderatorer kan godkende artikler.", flags: MessageFlags.Ephemeral });
     return;
   }
   const by = interaction.user.username;
@@ -228,7 +228,7 @@ async function handleGapDraftInteraction(interaction, deps = defaultDeps()) {
     const snap = await deps.db.collection(DRAFTS).doc(draftId).get();
     const draft = snap.exists ? snap.data() : null;
     if (!draft || draft.state !== "pending") {
-      await interaction.reply({ content: `Forslaget er ${ALREADY[draft?.state] || "afgjort"}.`, ephemeral: true });
+      await interaction.reply({ content: `Forslaget er ${ALREADY[draft?.state] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const modal = new ModalBuilder().setCustomId(`${PREFIX}modal:${draftId}`).setTitle("Ret artikel").addComponents(
@@ -249,7 +249,7 @@ async function handleGapDraftInteraction(interaction, deps = defaultDeps()) {
       : {};
     const result = await publishDraft(draftId, { ...edited, by }, deps);
     if (!result.ok) {
-      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, ephemeral: true });
+      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const embed = decidedEmbed(interaction.message, `✅ Publiceret af ${by} som "${result.key}"`)
@@ -262,7 +262,7 @@ async function handleGapDraftInteraction(interaction, deps = defaultDeps()) {
   if (action === "reject") {
     const result = await rejectDraft(draftId, { by }, deps);
     if (!result.ok) {
-      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, ephemeral: true });
+      await interaction.reply({ content: `Forslaget er ${ALREADY[result.state] || "afgjort"}.`, flags: MessageFlags.Ephemeral });
       return;
     }
     await interaction.update({ embeds: [decidedEmbed(interaction.message, `❌ Lukket af ${by}`)], components: [] });

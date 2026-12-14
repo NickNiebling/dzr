@@ -1,3 +1,4 @@
+const { MessageFlags } = require("discord.js");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { draftGapArticle, publishDraft, rejectDraft, parseDraft, slugify, takeDraftSlot, handleGapDraftInteraction, MODERATORS_CHANNEL_ID } = require("./gapDrafts");
@@ -127,7 +128,7 @@ test("only moderators can press the buttons", async () => {
     reply: async (r) => replies.push(r),
   };
   await handleGapDraftInteraction(interaction, deps);
-  assert.equal(replies[0].ephemeral, true);
+  assert.equal(replies[0].flags, MessageFlags.Ephemeral);
   assert.match(replies[0].content, /moderatorer/);
 });
 

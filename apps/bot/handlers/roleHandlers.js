@@ -1,4 +1,4 @@
-const { ChannelType, EmbedBuilder } = require("discord.js");
+const { ChannelType, EmbedBuilder, MessageFlags } = require("discord.js");
 const roleService = require("../services/roleService");
 const approvalService = require("../services/approvalService");
 
@@ -954,7 +954,7 @@ async function handleMyTeam(interaction) {
     if (embeds.length > 10) {
       await interaction.followUp({ 
         content: `⚠️ You have more than 10 teams. Use \`/my_team team_role:@role\` to view specific teams.`,
-        ephemeral: true 
+        flags: MessageFlags.Ephemeral
       });
     }
 
