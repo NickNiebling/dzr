@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { flaskData } from '@/app/api/admin/_lib/flask'
@@ -17,13 +18,24 @@ function timestamp(value: unknown) {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
 }
 
-function unavailable() {
-  return reply({ error: 'Ladder session management is unavailable. Try again later.' }, 503)
-}
-
 async function ladderSession(update?: SessionUpdate) {
+  function unavailable(reason: string, upstreamStatus?: number) {
+    // The request, upstream response and fetch errors may contain credentials.
+    const operation = update ? 'save' : 'load'
+    Sentry.captureMessage(`Ladder session ${operation} failed: ${reason}`, {
+      level: 'error',
+      tags: {
+        feature: 'ladder-session',
+        operation,
+        ...(upstreamStatus !== undefined && { upstream_status: upstreamStatus }),
+      },
+    })
+    return reply({ error: 'Ladder session management is unavailable. Try again later.' }, 503)
+  }
+
   const key = process.env.LADDER_ADMIN_KEY
-  if (!key) return unavailable()
+  if (!key) return unavailable('missing LADDER_ADMIN_KEY')
+  if (!process.env.CONTENT_API_BASE_URL) return unavailable('missing CONTENT_API_BASE_URL')
 
   try {
     const { status, body } = await flaskData('/ladder/session', {
@@ -33,14 +45,15 @@ async function ladderSession(update?: SessionUpdate) {
     })
     const error = update && updateErrors[status]
     if (error) return reply({ error }, status)
-    if (status < 200 || status >= 300 || body?.updatedAt === undefined) return unavailable()
+    if (status < 200 || status >= 300) return unavailable(`API returned HTTP ${status}`, status)
+    if (body?.updatedAt === undefined) return unavailable('missing session metadata', status)
 
     const updatedAt = timestamp(body?.updatedAt)
     const expiresAt = timestamp(body?.expiresAt)
-    if (update && (!updatedAt || !expiresAt)) return unavailable()
+    if (update && (!updatedAt || !expiresAt)) return unavailable('invalid timestamps', status)
     return reply({ updatedAt, expiresAt, invalidatedAt: timestamp(body?.invalidatedAt) })
   } catch {
-    return unavailable()
+    return unavailable('API request failed')
   }
 }
 
