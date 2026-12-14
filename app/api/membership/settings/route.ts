@@ -1,3 +1,4 @@
+import { resolveDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { NextResponse } from 'next/server'
 import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -15,6 +16,7 @@ export async function GET() {
     const out = {
       minAmountDkk: Number(membership?.minAmountDkk ?? 10),
       maxAmountDkk: Number(membership?.maxAmountDkk ?? 100),
+      defaultAmountDkk: resolveDefaultAmountDkk(membership),
       clubMemberRoleId: typeof membership?.clubMemberRoleId === 'string' ? membership.clubMemberRoleId : '',
       paymentOptions: resolvePaymentOptions(membership?.paymentOptions),
     }

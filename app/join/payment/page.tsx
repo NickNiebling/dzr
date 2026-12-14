@@ -1,5 +1,6 @@
 'use client'
 
+import { FALLBACK_AMOUNT_DKK } from '@/app/lib/membershipAmount'
 import React from 'react'
 import {
   Box,
@@ -29,7 +30,7 @@ import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
-type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; paymentOptions: PaymentOption[] }
+type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number; paymentOptions: PaymentOption[] }
 type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean; paymentSucceeded?: boolean } } | null }
 type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredThroughYear?: number | null; zwiftId?: string | null }
 
@@ -40,7 +41,7 @@ export default function JoinPaymentPage() {
   const [canPay, setCanPay] = React.useState(false)
   const [paymentDone, setPaymentDone] = React.useState(false)
   const [settings, setSettings] = React.useState<SettingsResponse | null>(null)
-  const [amount, setAmount] = React.useState(50)
+  const [amount, setAmount] = React.useState(FALLBACK_AMOUNT_DKK)
   const [firstName, setFirstName] = React.useState('')
   const [lastName, setLastName] = React.useState('')
   const [selectedOptionId, setSelectedOptionId] = React.useState('')
@@ -148,8 +149,7 @@ export default function JoinPaymentPage() {
         const s = (await sRes.json()) as SettingsResponse
         if (ignore) return
         setSettings(s)
-        const initial = Math.min(Math.max(50, Number(s.minAmountDkk || 10)), Number(s.maxAmountDkk || 100))
-        setAmount(initial)
+        setAmount(s.defaultAmountDkk)
         if (!paidNow && (!Array.isArray(s.paymentOptions) || s.paymentOptions.length === 0)) {
           setMessage('Betalingsperiode kunne ikke indlæses. Genindlæs siden, eller skriv til DZR hvis det fortsætter.')
           setMessageColor('red.300')

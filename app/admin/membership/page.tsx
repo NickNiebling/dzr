@@ -1,5 +1,6 @@
 'use client'
 
+import { validDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { useCallback, useEffect, useState } from 'react'
 import type { yearlyTotals } from '@/app/lib/difReport'
 import AdminShell from '@/components/admin/AdminShell'
@@ -47,7 +48,7 @@ export default function MembershipAdminPage() {
   const toast = useToast()
   const [year] = useState(() => new Date().getUTCFullYear())
   const [report, setReport] = useState<DifReport>()
-  const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; clubMemberRoleId: string } | null>(null)
+  const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; defaultAmountDkk: string; clubMemberRoleId: string } | null>(null)
   const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
   const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
   const [totals, setTotals] = useState<ReturnType<typeof yearlyTotals>>([])
@@ -67,6 +68,7 @@ export default function MembershipAdminPage() {
     const paymentOptions: PaymentOption[] = s.paymentOptions
     setSettings({
       minAmountDkk: String(s.minAmountDkk ?? ''),
+      defaultAmountDkk: String(s.defaultAmountDkk ?? ''),
       maxAmountDkk: String(s.maxAmountDkk ?? ''),
       clubMemberRoleId: s.clubMemberRoleId || '',
     })
@@ -87,12 +89,18 @@ export default function MembershipAdminPage() {
       toast({ title: 'Settings not loaded', status: 'error' })
       return
     }
+    const defaultAmountDkk = Number(settings.defaultAmountDkk)
+    if (!validDefaultAmountDkk(defaultAmountDkk, Number(settings.minAmountDkk), Number(settings.maxAmountDkk))) {
+      toast({ title: 'Enter a whole DKK amount between Min and Max for the default', status: 'error' })
+      return
+    }
     setBusy(true)
     const res = await fetch('/api/admin/membership/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...settings,
+        defaultAmountDkk,
         paymentOptions: periodsToOptions(periods, year, customOptions),
       }),
     })
@@ -116,7 +124,7 @@ export default function MembershipAdminPage() {
       <Box borderWidth="1px" borderColor="gray.700" rounded="md" p={5} mb={6}>
         <Heading size="sm" mb={3}>Settings</Heading>
         {loadError ? <Text mb={3} color="red.300">{loadError}. Save is disabled so payment periods are not wiped.</Text> : null}
-        <HStack mb={3} align="end">
+        <HStack mb={3} align="end" wrap="wrap">
           <Box>
             <Text fontSize="sm">Min DKK</Text>
             <Input type="number" isDisabled={!settings} value={settings?.minAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, minAmountDkk: e.target.value })} bg="gray.900" />
@@ -125,7 +133,20 @@ export default function MembershipAdminPage() {
             <Text fontSize="sm">Max DKK</Text>
             <Input type="number" isDisabled={!settings} value={settings?.maxAmountDkk ?? ''} onChange={(e) => settings && setSettings({ ...settings, maxAmountDkk: e.target.value })} bg="gray.900" />
           </Box>
-          <Box flex="1">
+          <Box>
+            <Text as="label" htmlFor="defaultAmountDkk" fontSize="sm">Default DKK</Text>
+            <Input
+              id="defaultAmountDkk"
+              type="number"
+              min={settings?.minAmountDkk}
+              max={settings?.maxAmountDkk}
+              isDisabled={!settings}
+              value={settings?.defaultAmountDkk ?? ''}
+              onChange={(e) => settings && setSettings({ ...settings, defaultAmountDkk: e.target.value })}
+              bg="gray.900"
+            />
+          </Box>
+          <Box flex="1" minW="200px">
             <Text fontSize="sm">Club member Discord role ID</Text>
             <Input isDisabled={!settings} value={settings?.clubMemberRoleId ?? ''} onChange={(e) => settings && setSettings({ ...settings, clubMemberRoleId: e.target.value })} bg="gray.900" />
           </Box>

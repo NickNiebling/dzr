@@ -1,5 +1,6 @@
 'use client'
 
+import { FALLBACK_AMOUNT_DKK } from '@/app/lib/membershipAmount'
 import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -36,11 +37,11 @@ function MembershipContent() {
   const toast = useToast()
   const qp = useSearchParams()
 
-  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; paymentOptions?: Array<{ id: string; label?: string; coversYears?: number[] }> } | null>(null)
+  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number; paymentOptions?: Array<{ id: string; label?: string; coversYears?: number[] }> } | null>(null)
   const [summary, setSummary] = useState<{ currentStatus: string; coveredThroughYear: number | null; fullName: string | null; coveredYears?: number[] } | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string>('')
 
-  const [amount, setAmount] = useState<number>(50)
+  const [amount, setAmount] = useState<number>(FALLBACK_AMOUNT_DKK)
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
@@ -116,10 +117,7 @@ function MembershipContent() {
           if (s1.ok) {
             const a = await s1.json()
             setSettings(a)
-            const min = Number(a?.minAmountDkk ?? 10)
-            const max = Number(a?.maxAmountDkk ?? 100)
-            const initial = Math.min(Math.max(50, min), max || 999999)
-            setAmount(initial)
+            setAmount(a.defaultAmountDkk)
           }
           if (s2.ok) {
             const b = await s2.json()

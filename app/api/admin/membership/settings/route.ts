@@ -1,3 +1,4 @@
+import { resolveDefaultAmountDkk, validDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { normalizePaymentOptions } from '@/app/lib/membershipPaymentOptions'
@@ -12,6 +13,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     minAmountDkk: membership.minAmountDkk ?? null,
     maxAmountDkk: membership.maxAmountDkk ?? null,
+    defaultAmountDkk: resolveDefaultAmountDkk(membership),
     clubMemberRoleId: String(membership.clubMemberRoleId || ''),
     paymentOptions: normalizePaymentOptions(membership.paymentOptions),
   })
@@ -27,6 +29,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid amount range' }, { status: 400 })
   }
 
+  const { defaultAmountDkk } = data
+  if (defaultAmountDkk !== undefined && !validDefaultAmountDkk(defaultAmountDkk, minAmountDkk, maxAmountDkk)) {
+    return NextResponse.json({ error: 'Default must be whole DKK within the amount range' }, { status: 400 })
+  }
+
   const ref = adminDb.collection(COLLECTIONS.systemSettings).doc('global')
   const existingSnap = await ref.get()
   const existing = (existingSnap.exists ? existingSnap.data()?.membership : {}) || {}
@@ -38,6 +45,9 @@ export async function POST(req: Request) {
     'membership.maxAmountDkk': maxAmountDkk,
     'membership.clubMemberRoleId': clubMemberRoleId,
     'membership.updatedAt': new Date().toISOString(),
+  }
+  if (defaultAmountDkk !== undefined) {
+    patch['membership.defaultAmountDkk'] = defaultAmountDkk
   }
   // Missing paymentOptions means "leave them alone". The old admin form omitted
   // the field and the default [] wiped every period on save.
