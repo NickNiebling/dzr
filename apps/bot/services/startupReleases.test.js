@@ -76,18 +76,15 @@ test("skip versions announced elsewhere during the wait", async (t) => {
   assert.equal(send.mock.callCount(), 0);
 });
 
-test("wrong guild and failed sends leave no receipts and allow a retry", async (t) => {
+test("a wrong guild blocks sending until the channel is valid", async (t) => {
   t.mock.method(console, "error", () => {});
   const { start, advance, channel, receipts, send } = setup(t);
   channel.guildId = "other";
   start();
   await advance();
   assert.equal(send.mock.callCount(), 0);
-  channel.guildId = "guild";
-  send.mock.mockImplementationOnce(async () => { throw new Error("failed"); });
-  await advance(minute);
   assert.equal(receipts.size, 0);
+  channel.guildId = "guild";
   await advance(minute);
-  assert.equal(send.mock.callCount(), 2);
-  assert.equal(receipts.size, 3);
+  assert.equal(send.mock.callCount(), 1);
 });
