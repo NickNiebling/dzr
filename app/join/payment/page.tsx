@@ -34,6 +34,7 @@ type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredThroug
 export default function JoinPaymentPage() {
   const { push } = useRouter()
   const [loading, setLoading] = React.useState(true)
+  const [loadError, setLoadError] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [canPay, setCanPay] = React.useState(false)
   const [paymentDone, setPaymentDone] = React.useState(false)
@@ -116,11 +117,13 @@ export default function JoinPaymentPage() {
     }
 
     async function load() {
+      setLoadError(false)
       const [sRes, sessionRes, statusRes] = await Promise.all([
         fetch('/api/membership/settings', { cache: 'no-store' }).catch(() => null),
         fetch('/api/onboarding/session', { cache: 'no-store' }),
         fetch('/api/onboarding/status', { cache: 'no-store' }),
       ])
+      if (!sessionRes.ok) throw new Error('Failed to load onboarding session')
       const session = (await sessionRes.json()) as OnboardingSessionResponse
       if (ignore) return
       setCanPay(Boolean(session?.session?.steps?.discordLinked))
@@ -179,6 +182,7 @@ export default function JoinPaymentPage() {
     }
     load().catch(() => {
       if (ignore) return
+      setLoadError(true)
       setMessage('Kunne ikke hente betalingsperiode. Genindlæs siden.')
       setMessageColor('red.300')
       setLoading(false)
@@ -230,7 +234,7 @@ export default function JoinPaymentPage() {
   }
 
   if (!canPay && loading) return <Container py={10}><Skeleton height="56px" role="status" aria-label="Henter betaling" /></Container>
-  if (!canPay && message) return <Container py={10}><Button onClick={() => window.location.reload()}>Kunne ikke hente betaling. Prøv igen</Button></Container>
+  if (!canPay && loadError) return <Container py={10}><Button onClick={() => window.location.reload()}>Kunne ikke hente betaling. Prøv igen</Button></Container>
   if (!canPay) {
     return (
       <Container maxW="4xl" py={10}>
