@@ -13,21 +13,30 @@ async function readVersion(url, service, fetchImpl) {
   return null;
 }
 
-async function announceStartupReleases({ client, db, guildId, channelId, botVersion, websiteUrl, apiUrl, fetchImpl = fetch, isActive = () => true }) {
+async function announceStartupReleases({
+  client, db, guildId, channelId, botVersion, websiteUrl, apiUrl,
+  fetchImpl = fetch, isActive = () => true, completed = new Set(),
+}) {
   const channel = await client.channels.fetch(channelId);
   if (!channel?.isSendable() || channel.guildId !== guildId) throw new Error("Invalid release notification channel");
 
+  if (!isActive()) return;
   const releases = [
-    ["bot", "Discord-botten er online. Slash-kommandoerne er registreret hos Discord.", botVersion],
-    ["website", "Hjemmesiden er live i produktion.", readVersion(websiteUrl, "website", fetchImpl)],
-    ["api", "API’et er live i produktion.", readVersion(apiUrl, "api", fetchImpl)],
-  ];
-  const results = await Promise.allSettled(releases.map(async ([service, text, pendingVersion]) => {
-    const version = await pendingVersion;
+    ["bot", "Discord-botten er online. Slash-kommandoerne er registreret hos Discord.", () => botVersion],
+    ["website", "Hjemmesiden er live i produktion.", () => readVersion(websiteUrl, "website", fetchImpl)],
+    ["api", "API’et er live i produktion.", () => readVersion(apiUrl, "api", fetchImpl)],
+  ].filter(([service]) => !completed.has(service));
+  const results = await Promise.allSettled(releases.map(async ([service, text, getVersion]) => {
+    const version = await getVersion();
     if (!version || !isActive()) return;
     const key = `${channelId}_${service}_${version}`;
     const receipt = db.collection("production_release_notices").doc(key);
-    if ((await receipt.get()).data()?.messageId || !isActive()) return;
+    if ((await receipt.get()).data()?.messageId) {
+      // Only the bot knows its target version. A public endpoint may still serve the old deployment.
+      if (service === "bot") completed.add(service);
+      return;
+    }
+    if (!isActive()) return;
     // Overlapping starts use the same nonce so Discord can deduplicate recent sends.
     const message = await channel.send({
       content: `✅ ${text}\nVersion \`${version}\``,
@@ -36,6 +45,7 @@ async function announceStartupReleases({ client, db, guildId, channelId, botVers
       enforceNonce: true,
     });
     await receipt.set({ messageId: message.id });
+    completed.add(service);
   }));
   const failure = results.find((result) => result.status === "rejected");
   if (failure) throw failure.reason;
@@ -44,10 +54,21 @@ async function announceStartupReleases({ client, db, guildId, channelId, botVers
 function startReleaseChecks(getOptions) {
   let stopped = false;
   let timer;
+  const completed = new Set();
+  const deadline = setTimeout(stop, 15 * 60_000);
+
+  function stop() {
+    stopped = true;
+    clearTimeout(deadline);
+    clearTimeout(timer);
+  }
 
   async function check() {
     try {
-      await announceStartupReleases({ ...getOptions(), isActive: () => !stopped });
+      const options = getOptions();
+      await announceStartupReleases({ ...options, completed, isActive: () => !stopped });
+      if (completed.has("bot") && (!options.websiteUrl || completed.has("website"))
+          && (!options.apiUrl || completed.has("api"))) stop();
     } catch (error) {
       console.error("Could not announce production releases:", error.message);
     }
@@ -56,10 +77,7 @@ function startReleaseChecks(getOptions) {
   }
 
   void check();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-  };
+  return stop;
 }
 
 module.exports = { announceStartupReleases, startReleaseChecks };

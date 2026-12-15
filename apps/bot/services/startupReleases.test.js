@@ -103,7 +103,7 @@ test("later checks catch staggered releases and temporary failures without dupli
   stop();
   t.mock.timers.tick(60_000);
   await flush();
-  assert.equal(fetchImpl.mock.callCount(), 6);
+  assert.equal(fetchImpl.mock.callCount(), 4);
 });
 
 test("a pending version check cannot overlap another check or send after shutdown", async (t) => {
@@ -122,4 +122,22 @@ test("a pending version check cannot overlap another check or send after shutdow
   pending.resolve(Response.json({ service: "website", version: "new" }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(send.mock.callCount(), 0);
+});
+
+test("startup polling expires after 15 minutes even when an endpoint keeps serving an old version", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const receipts = new Map([["it_api_old", { messageId: "previous" }]]);
+  const fetchImpl = t.mock.fn(async (service) => Response.json({ service, version: "old" }));
+  const send = t.mock.fn(async () => ({ id: "sent" }));
+  startReleaseChecks(() => ({
+    ...fixtures(send, receipts), fetchImpl, botVersion: "commit", websiteUrl: "website", apiUrl: "api",
+  }));
+  for (let minute = 0; minute <= 16; minute++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(60_000);
+  }
+  assert.equal(send.mock.callCount(), 2);
+  const calls = fetchImpl.mock.calls.map((call) => call.arguments[0]);
+  assert.equal(calls.filter((url) => url === "website").length, 1);
+  assert.equal(calls.filter((url) => url === "api").length, 15);
 });
