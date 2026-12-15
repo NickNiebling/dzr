@@ -1,6 +1,6 @@
 'use client'
 
-import { FALLBACK_AMOUNT_DKK } from '@/app/lib/membershipAmount'
+import MembershipAmount from '@/components/MembershipAmount'
 import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -16,10 +16,6 @@ import {
   Stack,
   Text,
   useToast,
-  Slider,
-  SliderTrack,
-  SliderFilledTrack,
-  SliderThumb,
   SimpleGrid,
   Accordion,
   AccordionItem,
@@ -37,11 +33,13 @@ function MembershipContent() {
   const toast = useToast()
   const qp = useSearchParams()
 
-  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number; paymentOptions?: Array<{ id: string; label?: string; coversYears?: number[] }> } | null>(null)
+  const [loadingSettings, setLoadingSettings] = useState(true)
+  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions?: Array<{ id: string; label?: string; coversYears?: number[] }> } | null>(null)
   const [summary, setSummary] = useState<{ currentStatus: string; coveredThroughYear: number | null; fullName: string | null; coveredYears?: number[] } | null>(null)
   const [selectedOptionId, setSelectedOptionId] = useState<string>('')
 
-  const [amount, setAmount] = useState<number>(FALLBACK_AMOUNT_DKK)
+  const [chosenAmount, setAmount] = useState<number | null>(null)
+  const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
@@ -116,8 +114,7 @@ function MembershipContent() {
         if (!ignore) {
           if (s1.ok) {
             const a = await s1.json()
-            setSettings(a)
-            setAmount(a.defaultAmountDkk)
+            if (a?.paymentOptions?.length) setSettings(a)
           }
           if (s2.ok) {
             const b = await s2.json()
@@ -129,7 +126,11 @@ function MembershipContent() {
             }
           }
         }
-      } catch {}
+      } catch {
+        if (!ignore) setSettings(null)
+      } finally {
+        if (!ignore) setLoadingSettings(false)
+      }
     }
     if (session) load()
     return () => { ignore = true }
@@ -194,6 +195,7 @@ function MembershipContent() {
   }
 
   async function startCheckout() {
+    if (loadingSettings || amount == null) return
     try {
       setLoading(true)
       const fullName = `${firstName || ''} ${lastName || ''}`.trim()
@@ -339,28 +341,10 @@ function MembershipContent() {
               </FormControl>
             </SimpleGrid>
 
-            <FormControl>
-              <Box display="flex" alignItems="center" gap={3} flexWrap={{ base: 'wrap', md: 'nowrap' }}>
-                <Text color={'white'} fontWeight="bold" whiteSpace="nowrap">Vælg beløb (DKK)</Text>
-                <Box flex="1" maxW={{ base: '100%', md: '420px' }}>
-                  <Slider
-                    min={settings?.minAmountDkk ?? 10}
-                    max={settings?.maxAmountDkk ?? 100}
-                    value={amount}
-                    onChange={(v) => setAmount(v)}
-                  >
-                    <SliderTrack>
-                      <SliderFilledTrack />
-                    </SliderTrack>
-                    <SliderThumb />
-                  </Slider>
-                </Box>
-                <Text color={'white'} whiteSpace="nowrap">{amount} DKK</Text>
-              </Box>
-            </FormControl>
+            <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
 
             <HStack>
-              <Button onClick={startCheckout} isLoading={loading} colorScheme="red">Betal</Button>
+              <Button onClick={startCheckout} isDisabled={loadingSettings || amount == null} isLoading={loading} colorScheme="red">Betal</Button>
             </HStack>
           </Stack>
         </Box>

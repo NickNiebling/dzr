@@ -46,7 +46,7 @@ function periodsToOptions(flags: PeriodFlags, year: number, custom: PaymentOptio
 const amountFields = [
   ['minAmountDkk', 'Min DKK'],
   ['maxAmountDkk', 'Max DKK'],
-  ['defaultAmountDkk', 'Default DKK'],
+  ['defaultAmountDkk', 'Default DKK (required)'],
 ] as const
 
 export default function MembershipAdminPage() {
@@ -166,7 +166,7 @@ export default function MembershipAdminPage() {
           ) : null}
         </Stack>
         <HStack>
-          <Button onClick={save} isLoading={busy} isDisabled={!settings || !settings.minAmountDkk || !settings.maxAmountDkk} colorScheme="red">Save settings</Button>
+          <Button onClick={save} isLoading={busy} isDisabled={!settings || !settings.minAmountDkk || !settings.maxAmountDkk || !settings.defaultAmountDkk} colorScheme="red">Save settings</Button>
           <Button onClick={reconcile} isLoading={busy} variant="outline">Reconcile roles</Button>
           <Button as="a" href="/api/admin/membership/payments.csv" variant="outline">Download CSV</Button>
         </HStack>

@@ -29,11 +29,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid amount range' }, { status: 400 })
   }
 
-  const { defaultAmountDkk } = data
-  if (
-    defaultAmountDkk !== undefined &&
-    (!Number.isInteger(defaultAmountDkk) || defaultAmountDkk < minAmountDkk || defaultAmountDkk > maxAmountDkk)
-  ) {
+  const defaultAmountDkk = resolveDefaultAmountDkk(data)
+  if (defaultAmountDkk == null) {
     return NextResponse.json({ error: 'Default must be whole DKK within the amount range' }, { status: 400 })
   }
 
@@ -46,11 +43,9 @@ export async function POST(req: Request) {
   const patch: Record<string, unknown> = {
     'membership.minAmountDkk': minAmountDkk,
     'membership.maxAmountDkk': maxAmountDkk,
+    'membership.defaultAmountDkk': defaultAmountDkk,
     'membership.clubMemberRoleId': clubMemberRoleId,
     'membership.updatedAt': new Date().toISOString(),
-  }
-  if (defaultAmountDkk !== undefined) {
-    patch['membership.defaultAmountDkk'] = defaultAmountDkk
   }
   // Missing paymentOptions means "leave them alone". The old admin form omitted
   // the field and the default [] wiped every period on save.
