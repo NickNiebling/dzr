@@ -224,15 +224,15 @@ client.once(Events.ClientReady, () => {
   streaming.start();
   if (config.productionBotCommit && !shuttingDown) {
     const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
-    stopReleaseChecks = startReleaseChecks(() => ({
+    stopReleaseChecks = startReleaseChecks({
       client, db,
       guildId: config.discord.guildId,
       channelId: config.discord.itChannelId,
-      botVersion: slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
+      getBotVersion: () => slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
         && client.guilds.cache.get(config.discord.guildId)?.available && config.productionBotCommit),
       websiteUrl: `${shared.siteOrigin}/api/release`,
       apiUrl: apiBaseUrl && `${apiBaseUrl}/release`,
-    }));
+    });
   }
 });
 

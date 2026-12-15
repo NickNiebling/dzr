@@ -1,7 +1,6 @@
 const { createHash } = require("node:crypto");
 
 async function readVersion(url, service, fetchImpl) {
-  if (!url) return null;
   try {
     const response = await fetchImpl(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) return null;
@@ -42,30 +41,36 @@ async function sendSummary({ client, db, guildId, channelId }, releases, isStopp
   await batch.commit();
 }
 
-function startReleaseChecks(getOptions) {
+function startReleaseChecks(options) {
+  const { db, channelId, getBotVersion, apiUrl, websiteUrl, fetchImpl = fetch } = options;
+  const sources = { bot: getBotVersion };
+  if (apiUrl) sources.api = () => readVersion(apiUrl, "api", fetchImpl);
+  if (websiteUrl) sources.website = () => readVersion(websiteUrl, "website", fetchImpl);
+
+  const services = Object.keys(sources);
   const confirmed = new Map();
-  let stopped = false;
+  const checking = new Set();
   let expired = false;
+  let stopped = false;
   let sending = false;
-  let timer;
   const deadline = setTimeout(() => {
     expired = true;
-    clearTimeout(timer);
+    clearInterval(timer);
     void publish();
   }, 15 * 60_000);
 
   function stop() {
     stopped = true;
     clearTimeout(deadline);
-    clearTimeout(timer);
+    clearInterval(timer);
   }
 
   async function publish() {
     if (sending || stopped) return;
     sending = true;
     try {
-      const releases = Object.keys(descriptions).map((service) => confirmed.get(service)).filter(Boolean);
-      await sendSummary(getOptions(), releases, () => stopped);
+      const releases = services.map((service) => confirmed.get(service)).filter(Boolean);
+      await sendSummary(options, releases, () => stopped);
       stop();
     } catch (error) {
       console.error("Could not announce production releases:", error.message);
@@ -74,35 +79,34 @@ function startReleaseChecks(getOptions) {
     }
   }
 
-  async function check() {
-    const { db, channelId, botVersion, apiUrl, websiteUrl, fetchImpl = fetch } = getOptions();
-    const sources = [["bot", () => botVersion]];
-    if (apiUrl) sources.push(["api", () => readVersion(apiUrl, "api", fetchImpl)]);
-    if (websiteUrl) sources.push(["website", () => readVersion(websiteUrl, "website", fetchImpl)]);
-
-    await Promise.all(sources.map(async ([service, getVersion]) => {
-      if (confirmed.has(service)) return;
-      try {
-        const version = await getVersion();
-        if (!version || stopped || expired) return;
-        const key = `${channelId}_${service}_${version}`;
-        const receipt = db.collection("production_release_notices").doc(key);
-        const announced = (await receipt.get()).data()?.messageId;
-        if (stopped || expired) return;
-        // Only the bot knows its target version. Public endpoints may still serve an old release.
-        if (!announced) confirmed.set(service, { service, version, key, receipt });
-        else if (service === "bot") confirmed.set(service, null);
-      } catch (error) {
-        console.error(`Could not check ${service} release:`, error.message);
-      }
-    }));
-
-    if (stopped || expired) return;
-    if (sources.every(([service]) => confirmed.has(service))) await publish();
-    if (!stopped && !expired) timer = setTimeout(check, 60_000);
+  async function check(service) {
+    if (checking.has(service) || confirmed.has(service)) return;
+    checking.add(service);
+    try {
+      const version = await sources[service]();
+      if (!version || stopped || expired) return;
+      const key = `${channelId}_${service}_${version}`;
+      const receipt = db.collection("production_release_notices").doc(key);
+      const announced = (await receipt.get()).data()?.messageId;
+      if (stopped || expired) return;
+      // Only the bot knows its target version. Public endpoints may still serve an old release.
+      if (!announced) confirmed.set(service, { service, version, key, receipt });
+      else if (service === "bot") confirmed.set(service, null);
+      if (confirmed.size === services.length) void publish();
+    } catch (error) {
+      console.error(`Could not check ${service} release:`, error.message);
+    } finally {
+      checking.delete(service);
+    }
   }
 
-  void check();
+  function poll() {
+    if (confirmed.size === services.length) void publish();
+    else services.forEach(check);
+  }
+
+  const timer = setInterval(poll, 60_000);
+  poll();
   return stop;
 }
 
