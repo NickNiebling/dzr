@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { announceStartupReleases } = require("./startupReleases");
+const { announceStartupReleases, startReleaseChecks } = require("./startupReleases");
 
 function fixtures(send, receipts) {
   return {
@@ -74,5 +74,52 @@ test("rejects a channel belonging to another guild before sending", async (t) =>
     client: { channels: { fetch: async () => ({ isSendable: () => true, guildId: "other", send }) } },
     guildId: "guild", channelId: "it", botVersion: "v1",
   }), /Invalid release notification channel/);
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test("later checks catch staggered releases and temporary failures without duplicates", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const receipts = new Map([["it_website_old", { messageId: "previous" }]]);
+  const send = t.mock.fn(async ({ content }) => ({ id: content }));
+  let ready = false;
+  const fetchImpl = t.mock.fn(async (service) => {
+    if (!ready && service === "api") return new Response(null, { status: 503 });
+    return Response.json({ service, version: ready ? "new" : "old" });
+  });
+  const stop = startReleaseChecks(() => ({
+    ...fixtures(send, receipts), fetchImpl, botVersion: ready && "commit",
+    websiteUrl: "website", apiUrl: "api",
+  }));
+  await flush();
+  assert.equal(send.mock.callCount(), 0);
+  ready = true;
+  t.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(send.mock.callCount(), 3);
+  t.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(send.mock.callCount(), 3);
+  stop();
+  t.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(fetchImpl.mock.callCount(), 6);
+});
+
+test("a pending version check cannot overlap another check or send after shutdown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers();
+  const send = t.mock.fn();
+  const fetchImpl = t.mock.fn(() => pending.promise);
+  const stop = startReleaseChecks(() => ({
+    ...fixtures(send, new Map()), websiteUrl: "website", fetchImpl,
+  }));
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(120_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fetchImpl.mock.callCount(), 1);
+  stop();
+  pending.resolve(Response.json({ service: "website", version: "new" }));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(send.mock.callCount(), 0);
 });

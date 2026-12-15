@@ -3,7 +3,7 @@ const { Client, Events, GatewayIntentBits, REST, Routes, Partials } = require("d
 const config = require("./config/config");
 const commands = require("./commands/slashCommands");
 const { setupKeepAliveServer } = require("./services/server");
-const { announceStartupReleases } = require("./services/startupReleases");
+const { startReleaseChecks } = require("./services/startupReleases");
 const { handleInteractions } = require("./handlers/interactionHandler");
 const { handleGuildMemberAdd, handleGuildMemberUpdate } = require("./handlers/memberHandler");
 const { startScheduler } = require("./services/scheduler");
@@ -224,7 +224,7 @@ client.once(Events.ClientReady, () => {
   streaming.start();
   if (config.productionBotCommit && !shuttingDown) {
     const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
-    announceStartupReleases({
+    stopReleaseChecks = startReleaseChecks(() => ({
       client, db,
       guildId: config.discord.guildId,
       channelId: config.discord.itChannelId,
@@ -232,7 +232,7 @@ client.once(Events.ClientReady, () => {
         && client.guilds.cache.get(config.discord.guildId)?.available && config.productionBotCommit),
       websiteUrl: `${shared.siteOrigin}/api/release`,
       apiUrl: apiBaseUrl && `${apiBaseUrl}/release`,
-    }).catch((error) => console.error("Could not announce production releases:", error.message));
+    }));
   }
 });
 
@@ -242,10 +242,12 @@ client.once(Events.ClientReady, () => {
 const SHUTDOWN_STATS_MS = 2000;
 const SHUTDOWN_MAX_MS = 20000;
 let shuttingDown = false;
+let stopReleaseChecks;
 
 async function gracefulShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopReleaseChecks?.();
   streaming.stop();
   console.log('🔄 Graceful shutdown initiated...');
   forceSaveStats();
