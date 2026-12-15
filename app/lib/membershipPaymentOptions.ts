@@ -40,3 +40,17 @@ export function resolvePaymentOptions(input: unknown, now = new Date()): Payment
 export function usesPaymentOptionFallback(input: unknown): boolean {
   return normalizePaymentOptions(input).length === 0
 }
+
+export function selectRenewalOption(
+  options: PaymentOption[],
+  coveredYears: Set<number>,
+  preferredId: string,
+): string {
+  let best: PaymentOption | undefined
+  for (const option of options) {
+    if (option.coversYears.some(year => coveredYears.has(year))) continue
+    if (option.id === preferredId) return option.id
+    if (!best || option.coversYears.length > best.coversYears.length) best = option
+  }
+  return best?.id ?? ''
+}
