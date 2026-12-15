@@ -13,49 +13,46 @@ async function readVersion(url, service, fetchImpl) {
   return null;
 }
 
-async function announceStartupReleases({
-  client, db, guildId, channelId, botVersion, websiteUrl, apiUrl,
-  fetchImpl = fetch, isActive = () => true, completed = new Set(),
-}) {
+const descriptions = {
+  bot: "Discord-botten er online. Slash-kommandoerne er registreret hos Discord.",
+  api: "API’et er live i produktion.",
+  website: "Hjemmesiden er live i produktion.",
+};
+
+async function sendSummary({ client, db, guildId, channelId }, releases, isStopped) {
+  if (!releases.length) return;
   const channel = await client.channels.fetch(channelId);
   if (!channel?.isSendable() || channel.guildId !== guildId) throw new Error("Invalid release notification channel");
 
-  if (!isActive()) return;
-  const releases = [
-    ["bot", "Discord-botten er online. Slash-kommandoerne er registreret hos Discord.", () => botVersion],
-    ["website", "Hjemmesiden er live i produktion.", () => readVersion(websiteUrl, "website", fetchImpl)],
-    ["api", "API’et er live i produktion.", () => readVersion(apiUrl, "api", fetchImpl)],
-  ].filter(([service]) => !completed.has(service));
-  const results = await Promise.allSettled(releases.map(async ([service, text, getVersion]) => {
-    const version = await getVersion();
-    if (!version || !isActive()) return;
-    const key = `${channelId}_${service}_${version}`;
-    const receipt = db.collection("production_release_notices").doc(key);
-    if ((await receipt.get()).data()?.messageId) {
-      // Only the bot knows its target version. A public endpoint may still serve the old deployment.
-      if (service === "bot") completed.add(service);
-      return;
-    }
-    if (!isActive()) return;
-    // Overlapping starts use the same nonce so Discord can deduplicate recent sends.
-    const message = await channel.send({
-      content: `✅ ${text}\nVersion \`${version}\``,
-      allowedMentions: { parse: [] },
-      nonce: createHash("sha256").update(key).digest("hex").slice(0, 24),
-      enforceNonce: true,
-    });
-    await receipt.set({ messageId: message.id });
-    completed.add(service);
-  }));
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure) throw failure.reason;
+  // Another instance may have announced some of these versions during the wait.
+  const receipts = await Promise.all(releases.map(({ receipt }) => receipt.get()));
+  const pending = releases.filter((_, index) => !receipts[index].data()?.messageId);
+  if (!pending.length || isStopped()) return;
+
+  const key = pending.map(({ key }) => key).join("|");
+  const message = await channel.send({
+    content: pending.map(({ service, version }) =>
+      `✅ ${descriptions[service]}\nVersion \`${version}\``).join("\n"),
+    allowedMentions: { parse: [] },
+    nonce: createHash("sha256").update(key).digest("hex").slice(0, 24),
+    enforceNonce: true,
+  });
+  const batch = db.batch();
+  for (const { receipt } of pending) batch.set(receipt, { messageId: message.id });
+  await batch.commit();
 }
 
 function startReleaseChecks(getOptions) {
+  const confirmed = new Map();
   let stopped = false;
+  let expired = false;
+  let sending = false;
   let timer;
-  const completed = new Set();
-  const deadline = setTimeout(stop, 15 * 60_000);
+  const deadline = setTimeout(() => {
+    expired = true;
+    clearTimeout(timer);
+    void publish();
+  }, 15 * 60_000);
 
   function stop() {
     stopped = true;
@@ -63,21 +60,50 @@ function startReleaseChecks(getOptions) {
     clearTimeout(timer);
   }
 
-  async function check() {
+  async function publish() {
+    if (sending || stopped) return;
+    sending = true;
     try {
-      const options = getOptions();
-      await announceStartupReleases({ ...options, completed, isActive: () => !stopped });
-      if (completed.has("bot") && (!options.websiteUrl || completed.has("website"))
-          && (!options.apiUrl || completed.has("api"))) stop();
+      const releases = Object.keys(descriptions).map((service) => confirmed.get(service)).filter(Boolean);
+      await sendSummary(getOptions(), releases, () => stopped);
+      stop();
     } catch (error) {
       console.error("Could not announce production releases:", error.message);
+    } finally {
+      sending = false;
     }
-    // Even on failure, wait for all sends to settle before scheduling another pass.
-    if (!stopped) timer = setTimeout(check, 60_000);
+  }
+
+  async function check() {
+    const { db, channelId, botVersion, apiUrl, websiteUrl, fetchImpl = fetch } = getOptions();
+    const sources = [["bot", () => botVersion]];
+    if (apiUrl) sources.push(["api", () => readVersion(apiUrl, "api", fetchImpl)]);
+    if (websiteUrl) sources.push(["website", () => readVersion(websiteUrl, "website", fetchImpl)]);
+
+    await Promise.all(sources.map(async ([service, getVersion]) => {
+      if (confirmed.has(service)) return;
+      try {
+        const version = await getVersion();
+        if (!version || stopped || expired) return;
+        const key = `${channelId}_${service}_${version}`;
+        const receipt = db.collection("production_release_notices").doc(key);
+        const announced = (await receipt.get()).data()?.messageId;
+        if (stopped || expired) return;
+        // Only the bot knows its target version. Public endpoints may still serve an old release.
+        if (!announced) confirmed.set(service, { service, version, key, receipt });
+        else if (service === "bot") confirmed.set(service, null);
+      } catch (error) {
+        console.error(`Could not check ${service} release:`, error.message);
+      }
+    }));
+
+    if (stopped || expired) return;
+    if (sources.every(([service]) => confirmed.has(service))) await publish();
+    if (!stopped && !expired) timer = setTimeout(check, 60_000);
   }
 
   void check();
   return stop;
 }
 
-module.exports = { announceStartupReleases, startReleaseChecks };
+module.exports = { startReleaseChecks };

@@ -1,143 +1,131 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { announceStartupReleases, startReleaseChecks } = require("./startupReleases");
+const { startReleaseChecks } = require("./startupReleases");
 
-function fixtures(send, receipts) {
-  return {
-    client: { channels: { fetch: async () => ({ isSendable: () => true, guildId: "guild", send }) } },
-    db: { collection: () => ({ doc: (key) => ({
-      get: async () => ({ data: () => receipts.get(key) }),
-      set: async (value) => receipts.set(key, value),
-    }) }) },
-    channelId: "it", guildId: "guild",
-  };
-}
+const minute = 60_000;
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test("startup checks the two public versions once and waits for Discord before reporting the bot", async (t) => {
-  const registration = Promise.withResolvers();
-  const websiteSent = Promise.withResolvers();
+function setup(t, overrides = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const receipts = new Map();
-  const send = t.mock.fn(async ({ content }) => {
-    if (content.includes("Hjemmesiden")) websiteSent.resolve();
-    return { id: content };
-  });
-  const fetchImpl = t.mock.fn(async (url) => url === "https://website.test/release"
-    ? Response.json({ service: "website", version: "dpl_123" })
+  const send = t.mock.fn(async () => ({ id: "summary" }));
+  const channel = { isSendable: () => true, guildId: "guild", send };
+  const versions = { api: "revision", website: "deployment" };
+  const fetchImpl = t.mock.fn(async (service) => versions[service]
+    ? Response.json({ service, version: versions[service] })
     : new Response(null, { status: 503 }));
   const options = {
-    ...fixtures(send, receipts), botVersion: registration.promise, fetchImpl,
-    websiteUrl: "https://website.test/release", apiUrl: "https://api.test/release",
+    client: { channels: { fetch: async () => channel } },
+    db: {
+      collection: () => ({ doc: (key) => ({ key, get: async () => ({ data: () => receipts.get(key) }) }) }),
+      batch: () => {
+        const writes = new Map();
+        return {
+          set: ({ key }, value) => writes.set(key, value),
+          commit: async () => writes.forEach((value, key) => receipts.set(key, value)),
+        };
+      },
+    },
+    channelId: "it", guildId: "guild", botVersion: "commit",
+    websiteUrl: "website", apiUrl: "api", fetchImpl, ...overrides,
   };
+  const start = () => startReleaseChecks(() => options);
+  return { start, channel, versions, receipts, send, fetchImpl };
+}
 
-  const startup = announceStartupReleases(options);
-  await websiteSent.promise;
+test("one summary waits for registration and staggered deployments, then stops", async (t) => {
+  const registration = Promise.withResolvers();
+  const { start, versions, receipts, send, fetchImpl } = setup(t, { botVersion: registration.promise });
+  receipts.set("it_website_old", { messageId: "previous" });
+  versions.website = "old";
+  versions.api = null;
+  start();
+  await flush();
+  registration.resolve("commit");
+  await flush();
+  versions.api = "revision";
+  t.mock.timers.tick(minute);
+  await flush();
+  assert.equal(send.mock.callCount(), 0);
+  versions.website = "deployment";
+  t.mock.timers.tick(minute);
+  await flush();
   assert.equal(send.mock.callCount(), 1);
-  assert.equal(fetchImpl.mock.callCount(), 2);
-  registration.resolve("a".repeat(40));
-  await startup;
-  const [botMessage] = send.mock.calls[1].arguments;
-  assert.match(botMessage.content, /Slash-kommandoerne er registreret/);
-  assert.deepEqual(botMessage.allowedMentions, { parse: [] });
-  assert.equal(botMessage.enforceNonce, true);
-
-  await announceStartupReleases(options);
-  assert.equal(send.mock.callCount(), 2);
-  assert.equal(fetchImpl.mock.callCount(), 4);
+  const [message] = send.mock.calls[0].arguments;
+  assert.match(message.content, /Slash-kommandoerne.*commit.*API’et.*revision.*Hjemmesiden.*deployment/s);
+  assert.deepEqual(message.allowedMentions, { parse: [] });
+  assert.equal(message.enforceNonce, true);
+  for (const key of ["it_bot_commit", "it_api_revision", "it_website_deployment"]) {
+    assert.equal(receipts.get(key).messageId, "summary");
+  }
+  t.mock.timers.tick(20 * minute);
+  await flush();
+  assert.equal(fetchImpl.mock.callCount(), 5);
+  assert.equal(send.mock.callCount(), 1);
 });
 
-test("failed sends are retried while successful services keep their receipts", async (t) => {
-  let failApi = true;
-  const receipts = new Map();
-  const send = t.mock.fn(async ({ content }) => {
-    if (content.includes("API’et") && failApi) {
-      failApi = false;
-      throw new Error("send failed");
-    }
-    return { id: content };
-  });
-  const options = {
-    ...fixtures(send, receipts), botVersion: Promise.resolve(false),
-    websiteUrl: "website", apiUrl: "api",
-    fetchImpl: async (service) => Response.json({ service, version: "v1" }),
-  };
-
-  await assert.rejects(announceStartupReleases(options), /send failed/);
-  assert.deepEqual([...receipts.keys()], ["it_website_v1"]);
-  await announceStartupReleases(options);
-  assert.equal(send.mock.callCount(), 3);
-  assert.equal(receipts.size, 2);
-});
-
-test("rejects a channel belonging to another guild before sending", async (t) => {
-  const send = t.mock.fn();
-  await assert.rejects(announceStartupReleases({
-    client: { channels: { fetch: async () => ({ isSendable: () => true, guildId: "other", send }) } },
-    guildId: "guild", channelId: "it", botVersion: "v1",
-  }), /Invalid release notification channel/);
-  assert.equal(send.mock.callCount(), 0);
-});
-
-test("later checks catch staggered releases and temporary failures without duplicates", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
-  const receipts = new Map([["it_website_old", { messageId: "previous" }]]);
-  const send = t.mock.fn(async ({ content }) => ({ id: content }));
-  let ready = false;
-  const fetchImpl = t.mock.fn(async (service) => {
-    if (!ready && service === "api") return new Response(null, { status: 503 });
-    return Response.json({ service, version: ready ? "new" : "old" });
-  });
-  const stop = startReleaseChecks(() => ({
-    ...fixtures(send, receipts), fetchImpl, botVersion: ready && "commit",
-    websiteUrl: "website", apiUrl: "api",
-  }));
+test("at 15 minutes only confirmed new releases are included, even with registration pending", async (t) => {
+  const registration = Promise.withResolvers();
+  const { start, receipts, send } = setup(t, { botVersion: registration.promise });
+  receipts.set("it_api_revision", { messageId: "previous" });
+  start();
+  await flush();
+  t.mock.timers.tick(15 * minute - 1);
   await flush();
   assert.equal(send.mock.callCount(), 0);
-  ready = true;
-  t.mock.timers.tick(60_000);
+  t.mock.timers.tick(1);
   await flush();
-  assert.equal(send.mock.callCount(), 3);
-  t.mock.timers.tick(60_000);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(send.mock.calls[0].arguments[0].content, "✅ Hjemmesiden er live i produktion.\nVersion `deployment`");
+  registration.resolve("late");
   await flush();
-  assert.equal(send.mock.callCount(), 3);
-  stop();
-  t.mock.timers.tick(60_000);
-  await flush();
-  assert.equal(fetchImpl.mock.callCount(), 4);
+  assert.equal(send.mock.callCount(), 1);
 });
 
-test("a pending version check cannot overlap another check or send after shutdown", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("no summary when another instance already announced the only new version", async (t) => {
+  const { start, receipts, versions, send, fetchImpl } = setup(t);
+  receipts.set("it_bot_commit", { messageId: "previous" });
+  versions.api = null;
+  start();
+  await flush();
+  receipts.set("it_website_deployment", { messageId: "other" });
+  for (let i = 0; i < 17; i++) {
+    t.mock.timers.tick(minute);
+    await flush();
+  }
+  assert.equal(send.mock.callCount(), 0);
+  assert.equal(fetchImpl.mock.callCount(), 16);
+});
+
+test("shutdown cancels the partial summary and pending checks", async (t) => {
   const pending = Promise.withResolvers();
-  const send = t.mock.fn();
   const fetchImpl = t.mock.fn(() => pending.promise);
-  const stop = startReleaseChecks(() => ({
-    ...fixtures(send, new Map()), websiteUrl: "website", fetchImpl,
-  }));
-  await new Promise((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(120_000);
-  await new Promise((resolve) => setImmediate(resolve));
+  const { start, send } = setup(t, { fetchImpl, apiUrl: null });
+  const stop = start();
+  await flush();
+  t.mock.timers.tick(2 * minute);
   assert.equal(fetchImpl.mock.callCount(), 1);
   stop();
-  pending.resolve(Response.json({ service: "website", version: "new" }));
-  await new Promise((resolve) => setImmediate(resolve));
+  pending.resolve(Response.json({ service: "website", version: "late" }));
+  t.mock.timers.tick(15 * minute);
+  await flush();
   assert.equal(send.mock.callCount(), 0);
 });
 
-test("startup polling expires after 15 minutes even when an endpoint keeps serving an old version", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const receipts = new Map([["it_api_old", { messageId: "previous" }]]);
-  const fetchImpl = t.mock.fn(async (service) => Response.json({ service, version: "old" }));
-  const send = t.mock.fn(async () => ({ id: "sent" }));
-  startReleaseChecks(() => ({
-    ...fixtures(send, receipts), fetchImpl, botVersion: "commit", websiteUrl: "website", apiUrl: "api",
-  }));
-  for (let minute = 0; minute <= 16; minute++) {
-    await new Promise((resolve) => setImmediate(resolve));
-    t.mock.timers.tick(60_000);
-  }
+test("wrong guild and failed sends leave no receipts and allow a retry", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { start, channel, receipts, send } = setup(t);
+  channel.guildId = "other";
+  start();
+  await flush();
+  assert.equal(send.mock.callCount(), 0);
+  channel.guildId = "guild";
+  send.mock.mockImplementationOnce(async () => { throw new Error("failed"); });
+  t.mock.timers.tick(minute);
+  await flush();
+  assert.equal(receipts.size, 0);
+  t.mock.timers.tick(minute);
+  await flush();
   assert.equal(send.mock.callCount(), 2);
-  const calls = fetchImpl.mock.calls.map((call) => call.arguments[0]);
-  assert.equal(calls.filter((url) => url === "website").length, 1);
-  assert.equal(calls.filter((url) => url === "api").length, 15);
+  assert.equal(receipts.size, 3);
 });
