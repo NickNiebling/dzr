@@ -1,7 +1,7 @@
 import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 
 export const dynamic = 'force-dynamic'
@@ -36,14 +36,7 @@ export async function POST(req: Request) {
     console.log('Vipps Checkout callback:', { reference, sessionState, body })
 
     // Get the full session info from Vipps
-    let session: any = null
-    try {
-      session = await vippsGetCheckoutSession(reference)
-    } catch (err) {
-      // A 404 alone does not establish that the checkout expired.
-      const missing = err instanceof Error && 'status' in err && err.status === 404
-      reportRecurringError('vipps.session', missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
-    }
+    const session = await vippsGetCheckoutSession(reference).catch(checkoutLookupFailed)
 
     const paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
     const capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)

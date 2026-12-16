@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import {
@@ -86,72 +86,13 @@ export default function TeamManagementPage() {
   const [addIdLoading, setAddIdLoading] = useState<Record<string, boolean>>({});
   const [addSearchLoading, setAddSearchLoading] = useState<Record<string, boolean>>({});
 
-  // Removed legacy members-by-role fetch (now using stats endpoints)
-
-  // Load riders dataset and captain roles (reuse stats endpoints)
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        setDataLoading(true);
-        // Statistics are optional. Discord membership and role controls must remain usable.
-        const stats = fetch('/api/stats/riders?limit=10000')
-          .then(async res => res.ok ? (await res.json())?.items : null)
-          .catch(() => null);
-        const rolesRes = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
-        if (!rolesRes.ok) throw new Error('Team data unavailable');
-        const rolesJson = await rolesRes.json();
-        if (!cancelled) {
-          void stats.then(items => {
-            if (cancelled) return;
-            setStatsUnavailable(!Array.isArray(items));
-            setRiders(Array.isArray(items) ? items : []);
-          });
-          const roles: { roleId: string; roleName?: string; zwiftIds?: string[] }[] = rolesJson?.roles || [];
-          setCaptainRoles(
-            roles.map(r => ({ roleId: String(r.roleId), roleName: r.roleName || String(r.roleId), zwiftIds: Array.isArray(r.zwiftIds) ? r.zwiftIds.map(String) : [] }))
-          );
-          // Build teams from roles metadata
-          const teamRows: Team[] = (roles as any[])
-            .filter((r) => !!r?.isTeamRole)
-            .map((r: any) => ({
-              id: String(r.roleId),
-              name: String(r.teamName || r.roleName || r.roleId),
-              captainId: '',
-              captainName: r.captainDisplayName ? String(r.captainDisplayName) : '',
-              createdAt: '',
-              rideTime: r.rideTime ? String(r.rideTime) : '',
-              division: r.division ? String(r.division) : '',
-              raceSeries: r.raceSeries ? String(r.raceSeries) : undefined,
-              lookingForRiders: !!r.lookingForRiders,
-              teamRoleId: String(r.roleId),
-              // used for myTeams filtering
-              ...(r.teamCaptainId ? { captainDiscordId: String(r.teamCaptainId) } : {}),
-            }));
-          setTeams(teamRows);
-          const profilesArr: { zwiftId: string; displayName?: string; avatarUrl?: string; discordId?: string }[] = rolesJson?.profiles || [];
-          const map: Record<string, { displayName: string; avatarUrl?: string; discordId?: string }> = {};
-          profilesArr.forEach((p) => { if (p.zwiftId) map[String(p.zwiftId)] = { displayName: p.displayName || '', avatarUrl: p.avatarUrl, discordId: p.discordId }; });
-          setDiscordProfilesByZwift(map);
-          const mbr: Record<string, { discordId: string; displayName: string; avatarUrl?: string; zwiftId?: string }[]> = rolesJson?.membersByRole || {};
-          setMembersByRole(mbr);
-        }
-      } catch {
-        // The API reports server errors. Avoid a duplicate Sentry event on each page load.
-        if (!cancelled) setDataFailed(true);
-      }
-      finally { if (!cancelled) setDataLoading(false); }
-    };
-    load();
-    return () => { cancelled = true; };
-  }, []);
-
-  const refreshMembersData = async () => {
+  const loadMembers = useCallback(async (signal?: AbortSignal) => {
     try {
       setDataLoading(true);
-      const res = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
-      if (!res.ok) throw new Error('Team refresh failed');
+      const res = await fetch('/api/stats/captain-roles', { cache: 'no-store', signal });
+      if (!res.ok) throw new Error('Team data unavailable');
       const rolesJson = await res.json();
+      if (signal?.aborted) return;
       const roles: { roleId: string; roleName?: string; zwiftIds?: string[] }[] = rolesJson?.roles || [];
       setCaptainRoles(
         roles.map(r => ({ roleId: String(r.roleId), roleName: r.roleName || String(r.roleId), zwiftIds: Array.isArray(r.zwiftIds) ? r.zwiftIds.map(String) : [] }))
@@ -160,13 +101,56 @@ export default function TeamManagementPage() {
       const map: Record<string, { displayName: string; avatarUrl?: string; discordId?: string }> = {};
       profilesArr.forEach((p) => { if (p.zwiftId) map[String(p.zwiftId)] = { displayName: p.displayName || '', avatarUrl: p.avatarUrl, discordId: p.discordId }; });
       setDiscordProfilesByZwift(map);
-      const mbr: Record<string, { discordId: string; displayName: string; avatarUrl?: string; zwiftId?: string }[]> = rolesJson?.membersByRole || {};
-      setMembersByRole(mbr);
-    } catch {
-      alert('Could not refresh members. Reload the page before making further changes.');
+      setMembersByRole(rolesJson?.membersByRole || {});
+      return roles;
+    } finally {
+      if (!signal?.aborted) setDataLoading(false);
     }
-    finally { setDataLoading(false); }
-  };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Optional statistics must never block Discord role controls.
+    fetch('/api/stats/riders?limit=10000', { signal })
+      .then(async res => res.ok ? (await res.json())?.items : null)
+      .catch(() => null)
+      .then(items => {
+        if (signal.aborted) return;
+        if (Array.isArray(items)) setRiders(items);
+        else setStatsUnavailable(true);
+      });
+
+    loadMembers(signal).then(roles => {
+      if (!roles || signal.aborted) return;
+      // Build teams from roles metadata
+      const teamRows: Team[] = (roles as any[])
+        .filter((r) => !!r?.isTeamRole)
+        .map((r: any) => ({
+          id: String(r.roleId),
+          name: String(r.teamName || r.roleName || r.roleId),
+          captainId: '',
+          captainName: r.captainDisplayName ? String(r.captainDisplayName) : '',
+          createdAt: '',
+          rideTime: r.rideTime ? String(r.rideTime) : '',
+          division: r.division ? String(r.division) : '',
+          raceSeries: r.raceSeries ? String(r.raceSeries) : undefined,
+          lookingForRiders: !!r.lookingForRiders,
+          teamRoleId: String(r.roleId),
+          // used for myTeams filtering
+          ...(r.teamCaptainId ? { captainDiscordId: String(r.teamCaptainId) } : {}),
+        }));
+      setTeams(teamRows);
+    }).catch(() => {
+      // Navigation aborts are normal. The API reports server errors.
+      if (!signal.aborted) setDataFailed(true);
+    });
+    return () => controller.abort();
+  }, [loadMembers]);
+
+  const refreshMembersData = () => loadMembers().catch(() => {
+    alert('Could not refresh members. Reload the page before making further changes.');
+  });
 
   // Deletion and metadata edits are handled in backend admin UI
 

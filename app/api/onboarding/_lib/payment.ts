@@ -1,6 +1,6 @@
 import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { vippsCapturePayment, checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
 import { updateOnboardingSession } from '@/app/api/onboarding/_lib/session'
 
@@ -25,14 +25,7 @@ export async function processOnboardingPayment(reference: string, expectedSessio
     return { status: 'forbidden', reference: cleanReference }
   }
 
-  let session: any = null
-  try {
-    session = await vippsGetCheckoutSession(cleanReference)
-  } catch (err) {
-    // A 404 alone does not establish that the checkout expired.
-    const missing = err instanceof Error && 'status' in err && err.status === 404
-    reportRecurringError('vipps.session', missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
-  }
+  const session = await vippsGetCheckoutSession(cleanReference).catch(checkoutLookupFailed)
 
   const sessionState = String(session?.sessionState || '').trim()
   let paymentState = String(session?.paymentDetails?.state || '').toUpperCase()

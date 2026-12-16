@@ -270,6 +270,7 @@ async function runFollowUpSweep(now) {
     return { skipped: "list_failed" };
   }
 
+  const reportMarkerFailure = () => reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
   let sent = 0;
   for (const profile of due) {
     let markerId;
@@ -278,14 +279,10 @@ async function runFollowUpSweep(now) {
       if (markerId) await markCoachFollowUpSent(markerId);
       sent += 1;
     } catch {
-      if (markerId) reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
+      if (markerId) reportMarkerFailure();
       else reportRecurringError("coachFollowUp.prepare", "Coach follow-up preparation failed");
       // Preserve the existing best-effort marker retry without sending a second DM.
-      try {
-        await markCoachFollowUpSent(profile.discordId);
-      } catch {
-        reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
-      }
+      await markCoachFollowUpSent(profile.discordId).catch(reportMarkerFailure);
     }
   }
 

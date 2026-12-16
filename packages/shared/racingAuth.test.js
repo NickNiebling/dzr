@@ -15,11 +15,10 @@ test('DZR-1B waits for Firebase, unsubscribes on logout and subscribes again aft
   const effects = [];
   let onError;
   let index;
-  let signInFailed = false;
   // Run the real component effects with injected Firebase and no browser or network.
   const ZRL = loadCommonJs(outputText, {
     react: {
-      useContext: () => ({ ...auth, signInFailed }),
+      useContext: () => auth,
       useState: initial => [initial, () => {}],
       useEffect(run, deps) {
         const slot = index++;
@@ -44,22 +43,22 @@ test('DZR-1B waits for Firebase, unsubscribes on logout and subscribes again aft
     '@chakra-ui/react': {}, '@chakra-ui/icons': {}, 'next/link': {},
     './ZRLRider': {}, './ZRLRiderEditDelete': {},
   }, { fetch: async () => ({ ok: true, json: async () => ({ roles: [] }) }) }).default;
-  const render = () => { index = 0; ZRL(); };
-  render();
-  signInFailed = true;
-  render();
+  function render(user, signInFailed = false) {
+    Object.assign(auth, { currentUser: user, signInFailed });
+    index = 0;
+    ZRL();
+  }
+  render(null);
+  render(null, true);
   assert.deepEqual(events, []);
-  signInFailed = false;
-  auth.currentUser = { uid: 'first' };
-  render();
-  render();
+  render({ uid: 'first' });
+  render(auth.currentUser);
   assert.deepEqual(events, ['riders']);
   auth.currentUser = null;
   onError({ code: 'permission-denied' });
-  render();
+  render(null);
   assert.deepEqual(events, ['riders', 'unsubscribe']);
-  auth.currentUser = { uid: 'second' };
-  render();
+  render({ uid: 'second' });
   onError({ code: 'permission-denied' });
   assert.deepEqual(events, ['riders', 'unsubscribe', 'riders', 'riders.listen']);
   effects.forEach(effect => effect.cleanup?.());

@@ -1,3 +1,5 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
+
 /**
  * Vipps MobilePay Checkout API Client
  * 
@@ -212,6 +214,13 @@ export type VippsCheckoutSessionInfo = {
     phoneNumber?: string
   }
   [k: string]: any
+}
+
+// A 404 alone does not establish expiry. Keep the existing fallback for all callers.
+export function checkoutLookupFailed(err: unknown): null {
+  const missing = err instanceof Error && 'status' in err && err.status === 404
+  reportRecurringError('vipps.session', missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
+  return null
 }
 
 /**

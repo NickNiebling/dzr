@@ -133,10 +133,9 @@ function groupTeamsByDivision(teams: Team[], raceSeries: string): Record<string,
 // -----------------------------------------------------------
 const ZRL = () => {
   const { currentUser, signInFailed } = useContext(AuthContext);
-  const [ridersState, setRidersState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [teamsFailed, setTeamsFailed] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [interestedRiders, setInterestedRiders] = useState<Rider[]>([]);
+  const [interestedRiders, setInterestedRiders] = useState<Rider[] | 'loading' | 'failed'>('loading');
 
   // For editing riders
   const [isRiderEditMode, setIsRiderEditMode] = useState(false);
@@ -150,11 +149,8 @@ const ZRL = () => {
     const load = async () => {
       try {
         const res = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
-        if (!res.ok) {
-          // The API reports server errors. Avoid a second event on every page load.
-          if (!cancelled) setTeamsFailed(true);
-          return;
-        }
+        // The API already reports server errors.
+        if (!res.ok) throw new Error('Teams unavailable');
         const data = await res.json();
         const roles: any[] = Array.isArray(data?.roles) ? data.roles : [];
         // Derive Team[] from roles marked as team roles
@@ -188,26 +184,22 @@ const ZRL = () => {
   // -------------------------------------------------------
   useEffect(() => {
     // NextAuth can finish before Firebase. Waiting here avoids expected permission errors.
-    setInterestedRiders([]);
-    setRidersState('loading');
+    setInterestedRiders('loading');
     if (!currentUser) return;
     const ridersRef = collection(db, 'riders');
-    const unsubscribe = onSnapshot(ridersRef, (snapshot) => {
+    return onSnapshot(ridersRef, (snapshot) => {
       const ridersList = snapshot.docs.map((docSnap) => ({
         id: docSnap.id,
         ...docSnap.data(),
       })) as Rider[];
       setInterestedRiders(ridersList);
-      setRidersState('ready');
     }, (err) => {
-      setInterestedRiders([]);
-      setRidersState('failed');
+      setInterestedRiders('failed');
       // A sign-out can race with the subscription cleanup. No Sentry event in that case.
       if (auth.currentUser?.uid === currentUser.uid) {
         reportRecurringError('riders.listen', `Riders subscription failed (${err.code})`);
       }
     });
-    return () => unsubscribe();
   }, [currentUser]);
 
   // -------------------------------------------------------
@@ -249,9 +241,6 @@ const ZRL = () => {
   // -------------------------------------------------------
   const filterTeamsBySeries = (series: string) =>
     teams.filter((team) => team.raceSeries === series);
-
-  const filterRidersBySeries = (series: string) =>
-    interestedRiders.filter((rider) => rider.raceSeries === series);
 
   // -------------------------------------------------------
   // RENDER TEAMS
@@ -333,9 +322,10 @@ const ZRL = () => {
   // -------------------------------------------------------
   // RENDER RIDERS
   // -------------------------------------------------------
-  const renderRiders = (filteredRiders: Rider[]) => {
-    if ((!currentUser && signInFailed) || ridersState === 'failed') return <Text color="orange.300">Rider list unavailable. Please reload the page.</Text>;
-    if (!currentUser || ridersState === 'loading') return <Text color="white">Loading riders…</Text>;
+  const renderRiders = (series: string) => {
+    if ((!currentUser && signInFailed) || interestedRiders === 'failed') return <Text color="orange.300">Rider list unavailable. Please reload the page.</Text>;
+    if (!currentUser || interestedRiders === 'loading') return <Text color="white">Loading riders…</Text>;
+    const filteredRiders = interestedRiders.filter(rider => rider.raceSeries === series);
     if (filteredRiders.length === 0) {
       return <Text textColor="white">No interested riders yet.</Text>;
     }
@@ -440,7 +430,7 @@ const ZRL = () => {
             <Heading size="xl" mb={4}>
               Riders Looking For Team (WTRL ZRL)
             </Heading>
-            {renderRiders(filterRidersBySeries('WTRL ZRL'))}
+            {renderRiders('WTRL ZRL')}
           </TabPanel>
 
           {/* WTRL TTT */}
@@ -455,7 +445,7 @@ const ZRL = () => {
             <Heading size="xl" mb={4}>
               Riders Looking For Team (WTRL TTT)
             </Heading>
-            {renderRiders(filterRidersBySeries('WTRL TTT'))}
+            {renderRiders('WTRL TTT')}
           </TabPanel>
 
           {/* DRS */}
@@ -470,7 +460,7 @@ const ZRL = () => {
             <Heading size="xl" mb={4}>
               Riders Looking For Team (DRS)
             </Heading>
-            {renderRiders(filterRidersBySeries('DRS'))}
+            {renderRiders('DRS')}
           </TabPanel>
 
           {/* Club Ladder */}
@@ -485,7 +475,7 @@ const ZRL = () => {
             <Heading size="xl" mb={4}>
               Riders Looking For Team (Club Ladder)
             </Heading>
-            {renderRiders(filterRidersBySeries('Club Ladder'))}
+            {renderRiders('Club Ladder')}
           </TabPanel>
         </TabPanels>
       </Tabs>

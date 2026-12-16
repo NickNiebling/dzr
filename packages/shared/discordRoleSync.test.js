@@ -228,11 +228,13 @@ function loadOnboardingModules(f) {
     'next/server': { NextResponse: { json: (body, { status }) => ({ body, status }) } },
   };
   const globals = { console: f.quietConsole };
+  const vipps = dependencies['@/app/api/membership/vippsClient'];
+  vipps.checkoutLookupFailed = loadCommonJs(compileWebsite('api/membership/vippsClient.ts'), dependencies, globals).checkoutLookupFailed;
   const payment = loadCommonJs(compileWebsite('api/onboarding/_lib/payment.ts'), dependencies, globals);
   const zwift = loadCommonJs(compileWebsite('api/onboarding/zwift-id/route.ts'), dependencies, globals);
   f.state.docs.set('payments/checkout_test', { onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100 });
   f.state.failures = [];
-  return { payment, zwift, sessionId, vipps: dependencies['@/app/api/membership/vippsClient'] };
+  return { payment, zwift, sessionId, vipps };
 }
 
 for (const failCollection of [null, 'users', 'verificationSettings']) {
