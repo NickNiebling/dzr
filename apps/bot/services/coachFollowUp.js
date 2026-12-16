@@ -156,11 +156,11 @@ async function sendFollowUpDm(discordId, text) {
 
 async function sendOneFollowUp(profile) {
   const discordId = String(profile.discordId || "").trim();
-  if (!discordId) return;
+  if (!discordId) return "skipped";
   const eligible = await intervals.hasClubMemberRole(discordId);
-  if (!eligible) return;
+  if (!eligible) return "skipped";
   const connected = await intervals.isConnected(discordId);
-  if (!connected) return;
+  if (!connected) return "skipped";
 
   let activities = [];
   try {
@@ -209,10 +209,11 @@ async function sendOneFollowUp(profile) {
   const text = await generateFollowUpText({ profile, activities, notesBlock, goalsBlock, calendarBlock, username });
   try {
     await sendFollowUpDm(discordId, text);
+    return "sent";
   } catch (err) {
     console.warn("coach follow-up DM failed:", discordId, err?.message || err);
+    return "failed";
   }
-  await markCoachFollowUpSent(discordId);
 }
 
 async function maybeSendCoachFollowUps(now = new Date()) {
@@ -272,8 +273,11 @@ async function runFollowUpSweep(now) {
   let sent = 0;
   for (const profile of due) {
     try {
-      await sendOneFollowUp(profile);
-      sent += 1;
+      const outcome = await sendOneFollowUp(profile);
+      if (outcome === "skipped") continue;
+      if (outcome === "sent") sent += 1;
+      // Preserve the cooldown for failed attempts. A marker retry must never resend the DM.
+      await markCoachFollowUpSent(String(profile.discordId).trim());
     } catch (err) {
       reportRecurringError(`coachFollowUp.send:${profile?.discordId}`, "coach follow-up failed:", profile?.discordId, err?.message || err);
       try {
@@ -284,8 +288,7 @@ async function runFollowUpSweep(now) {
     }
   }
 
-  // Every athlete in `due` is now marked as contacted, so the next tick's due list starts where
-  // this one stopped.
+  // considered includes every selected profile, even if eligibility changed before delivery.
   if (moreDue) {
     console.log(`🚴 Coach follow-ups: ${sent}/${due.length} on ${todayKey}, more due — continuing next tick`);
     return { sent, considered: due.length, moreDue: true };
