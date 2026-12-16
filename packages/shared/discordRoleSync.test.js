@@ -285,3 +285,39 @@ test('without a memberRoleId setting, the join login still adds the community me
   assert.equal(f.state.roles.has('community'), true);
   assert.equal(f.state.roles.has('verified'), false);
 });
+
+test('renewal callback requires valid credentials and a full capture verified by Vipps', async () => {
+  const f = createJoinFixture();
+  const reference = 'renewal-test';
+  const order = 'payments/checkout_' + reference;
+  f.state.docs.set(order, { userId: f.state.userId, amountDkk: 100, currency: 'DKK' });
+  let reads = 0;
+  let amount;
+  const { POST } = loadCommonJs(compileWebsite('api/membership/vipps-checkout/callback/route.ts'), {
+    'next/server': { NextResponse: Response },
+    '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
+    '@/app/utils/discordRoleSync': f.website,
+    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    '@/app/api/membership/vippsClient': { vippsGetCheckoutSession: async () => {
+      reads++;
+      if (amount === undefined) throw new Error('timeout');
+      return { reference, sessionState: 'PaymentSuccessful', paymentDetails: {
+        state: 'AUTHORIZED', aggregate: { capturedAmount: { value: amount, currency: 'DKK' } },
+      } };
+    } },
+  }, { process: { env: { VIPPS_CALLBACK_TOKEN: 'test-secret' } }, console: f.quietConsole });
+  const notify = (authorization = 'Bearer test-secret') => POST(new Request('https://example.org', {
+    method: 'POST', headers: { authorization }, body: JSON.stringify({ reference, sessionState: 'PaymentSuccessful' }),
+  }));
+  await notify('wrong');
+  assert.equal(reads, 0);
+  for (amount of [undefined, 0, 100]) {
+    await notify();
+    assert.notEqual(f.state.docs.get(order).status, 'succeeded');
+    assert.equal(f.state.docs.has('memberships/' + f.state.userId), false);
+  }
+  amount = 10000;
+  await notify();
+  assert.equal(f.state.docs.get(order).status, 'succeeded');
+  assert.equal(f.state.docs.get('memberships/' + f.state.userId).currentStatus, 'club');
+});

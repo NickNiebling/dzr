@@ -17,40 +17,42 @@ export async function POST(req: Request) {
   try {
     // Verify callback authorization token
     const authHeader = req.headers.get('authorization') || ''
-    const expectedToken = process.env.VIPPS_CALLBACK_TOKEN || 'dzr-callback-token'
-    if (authHeader !== expectedToken && authHeader !== `Bearer ${expectedToken}`) {
+    const expectedToken = process.env.VIPPS_CALLBACK_TOKEN
+    if (!expectedToken || expectedToken === 'dzr-callback-token' ||
+        (authHeader !== expectedToken && authHeader !== `Bearer ${expectedToken}`)) {
       console.warn('Vipps Checkout callback: Invalid authorization token')
-      // Don't return 401 to avoid Vipps retrying - just log and return 200
+      // Acknowledge without processing to avoid callback retries.
+      return NextResponse.json({ received: true }, { status: 200 })
     }
 
     const body = await req.json().catch(() => ({} as any))
     const reference = String(body?.reference || '').trim()
-    const sessionState = String(body?.sessionState || '').trim()
     
     if (!reference) {
       return NextResponse.json({ error: 'Missing reference' }, { status: 400 })
     }
 
-    // Log the callback for debugging
-    console.log('Vipps Checkout callback:', { reference, sessionState, body })
-
-    // Get the full session info from Vipps
-    let session: any = null
-    try {
-      session = await vippsGetCheckoutSession(reference)
-    } catch (err: any) {
-      console.error('Failed to get checkout session:', err)
-    }
-
-    const paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
-    const capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)
-    const isCaptured = paymentState === 'CAPTURED' || capturedAmount > 0
-    const isSuccessful = sessionState === 'PaymentSuccessful' || isCaptured
+    // The callback only identifies the order. Checkout success can still be a reservation.
+    const session = await vippsGetCheckoutSession(reference).catch(() => {
+      console.error('Failed to get checkout session')
+      return null
+    })
+    if (session?.reference !== reference) return NextResponse.json({ received: true })
+    const sessionState = session.sessionState ?? null
+    const paymentState = session.paymentDetails?.state
+    const totals = session.paymentDetails?.aggregate
+    const capturedAmount = totals?.capturedAmount?.value
 
     // Update payment record
     const docRef = adminDb.collection('payments').doc(`checkout_${reference}`)
     const localSnap = await docRef.get()
-    const local = localSnap.exists ? (localSnap.data() || {}) as any : {}
+    const local = localSnap.data()
+    if (!local || local.onboardingSessionId || local.currency !== 'DKK') return NextResponse.json({ received: true })
+    const expected = Math.round(local.amountDkk * 100)
+    const isSuccessful = Number.isSafeInteger(expected) && expected > 0 &&
+      paymentState !== 'TERMINATED' && sessionState !== 'PaymentTerminated' && sessionState !== 'SessionExpired' &&
+      capturedAmount === expected && totals?.capturedAmount?.currency === 'DKK' &&
+      !totals?.refundedAmount?.value && !totals?.cancelledAmount?.value
 
     await docRef.set({
       checkout: {
