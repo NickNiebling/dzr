@@ -2,17 +2,11 @@ import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
 import { getOnboardingSessionFromRequest } from '@/app/api/onboarding/_lib/session'
+import { callbackConfig } from '@/app/api/membership/checkoutCallback'
 import { vippsCreateCheckoutSession } from '@/app/api/membership/vippsClient'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
-
-function getBaseUrl(req: Request): string {
-  const envUrl = String(process.env.NEXTAUTH_URL || '').trim()
-  if (envUrl) return envUrl.replace(/\/+$/, '')
-  const url = new URL(req.url)
-  return `${url.protocol}//${url.host}`
-}
 
 export async function POST(req: Request) {
   try {
@@ -55,12 +49,14 @@ export async function POST(req: Request) {
       .slice(0, 64)
       .padEnd(8, '0')
 
-    const siteUrl = getBaseUrl(req)
+    // Never derive the destination for the callback secret from a request header.
+    const siteUrl = (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
     const returnUrl = `${siteUrl}/join/payment?checkoutReference=${encodeURIComponent(reference)}`
-    const isHttps = siteUrl.startsWith('https://')
-    const callbackUrl = process.env.VIPPS_ONBOARDING_CALLBACK_URL || (
-      isHttps ? `${siteUrl}/api/onboarding/payment/callback` : `https://webhook.site/${reference}`
-    )
+    const callbackUrl = process.env.VIPPS_ONBOARDING_CALLBACK_URL || `${siteUrl}/api/onboarding/payment/callback`
+    const callback = callbackConfig(callbackUrl)
+    if (!callback) {
+      return NextResponse.json({ error: 'Payment callback is not configured' }, { status: 503 })
+    }
 
     await adminDb.collection('payments').doc(`checkout_${reference}`).set({
       onboardingSessionId: onboarding.sessionId,
@@ -95,11 +91,7 @@ export async function POST(req: Request) {
         amount: { value: Math.round(amountDkk * 100), currency: 'DKK' },
         paymentDescription: `DZR Membership ${optionLabel}`,
       },
-      merchantInfo: {
-        returnUrl,
-        callbackUrl,
-        callbackAuthorizationToken: process.env.VIPPS_CALLBACK_TOKEN || 'dzr-callback-token',
-      },
+      merchantInfo: { returnUrl, ...callback },
       prefillCustomer: {
         firstName,
         lastName,

@@ -11,14 +11,14 @@ export async function GET(req: Request) {
     if (!onboarding) return NextResponse.json({ error: 'Missing onboarding session' }, { status: 401 })
 
     const reference = String(new URL(req.url).searchParams.get('reference') || '').trim()
-    if (!reference) return NextResponse.json({ error: 'Missing reference' }, { status: 400 })
+    if (!/^[a-zA-Z0-9-]{8,64}$/.test(reference)) return NextResponse.json({ error: 'Invalid reference' }, { status: 400 })
 
     const result = await processOnboardingPayment(reference, onboarding.sessionId)
     if (result.status === 'forbidden') return NextResponse.json({ error: 'Payment does not belong to onboarding session' }, { status: 403 })
     if (result.status === 'not_found') return NextResponse.json({ error: 'Payment reference not found' }, { status: 404 })
 
     return NextResponse.json(result, { status: 200 })
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message || 'Failed to confirm onboarding payment' }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: 'Failed to confirm onboarding payment' }, { status: 500 })
   }
 }

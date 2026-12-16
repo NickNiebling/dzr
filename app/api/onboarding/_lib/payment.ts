@@ -1,5 +1,5 @@
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { verifyCheckout } from '@/app/api/membership/verifyCheckout'
 import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
 import { updateOnboardingSession } from '@/app/api/onboarding/_lib/session'
 
@@ -15,116 +15,77 @@ export async function processOnboardingPayment(reference: string, expectedSessio
   if (!cleanReference) return { status: 'not_found', reference: cleanReference }
 
   const docRef = adminDb.collection('payments').doc(`checkout_${cleanReference}`)
-  const localSnap = await docRef.get()
-  if (!localSnap.exists) return { status: 'not_found', reference: cleanReference }
-  const local = (localSnap.data() || {}) as any
+  const local = (await docRef.get()).data()
+  if (!local) return { status: 'not_found', reference: cleanReference }
   const onboardingSessionId = String(local?.onboardingSessionId || '').trim()
   if (!onboardingSessionId) return { status: 'forbidden', reference: cleanReference }
   if (expectedSessionId && onboardingSessionId !== expectedSessionId) {
     return { status: 'forbidden', reference: cleanReference }
   }
 
-  let session: any = null
-  try {
-    session = await vippsGetCheckoutSession(cleanReference)
-  } catch {
-    // Keep processing from local record if Vipps fetch fails.
+  const userId = String(local.userId || local.discordId || '').trim()
+  const onboardingData = (await adminDb.collection('onboarding_sessions').doc(onboardingSessionId).get()).data()
+  if (!userId || !onboardingData || onboardingData.discordId !== userId) {
+    return { status: 'forbidden', reference: cleanReference }
   }
 
-  const sessionState = String(session?.sessionState || '').trim()
-  let paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
-  let capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)
-  const authorizedAmount = Number(session?.paymentDetails?.aggregate?.authorizedAmount?.value ?? 0)
-  const amountValue = Number(session?.paymentDetails?.amount?.value ?? 0)
-  const currency = String(session?.paymentDetails?.amount?.currency || local?.currency || 'DKK').toUpperCase()
+  const result = await verifyCheckout(cleanReference, local, true)
+  if (result.status !== 'succeeded') return { status: result.status, reference: cleanReference }
 
-  if (paymentState === 'AUTHORIZED' && capturedAmount === 0 && (authorizedAmount > 0 || amountValue > 0)) {
-    const captureAmount = authorizedAmount || amountValue
-    try {
-      await vippsCapturePayment(cleanReference, captureAmount, currency)
-      paymentState = 'CAPTURED'
-      capturedAmount = captureAmount
-    } catch {
-      // Leave as pending.
-    }
-  }
-
-  const isCaptured = paymentState === 'CAPTURED' || capturedAmount > 0
-  const isSuccessful = sessionState === 'PaymentSuccessful' || isCaptured
-  const isTerminalFail = sessionState === 'SessionExpired' || sessionState === 'PaymentTerminated' || paymentState === 'TERMINATED'
-
-  await docRef.set({
-    checkout: {
-      reference: cleanReference,
-      sessionState: sessionState || null,
-      paymentState: paymentState || null,
-      capturedAmount: capturedAmount || null,
-      lastOnboardingConfirmAt: new Date().toISOString(),
-      lastSessionInfo: session || null,
-    },
-    updatedAt: new Date().toISOString(),
-  }, { merge: true })
-
-  if (!isSuccessful) {
-    return { status: isTerminalFail ? 'failed' : 'pending', reference: cleanReference }
-  }
-
-  const userId = String(local?.userId || local?.discordId || '').trim()
+  const { session, capturedAmount } = result
   const billingDetails = session?.billingDetails || {}
   const fullName = String(local?.fullName || `${billingDetails.firstName || ''} ${billingDetails.lastName || ''}`.trim() || '').trim()
   const userEmail = String(local?.userEmail || billingDetails?.email || '').trim()
-  const amount = amountValue ? amountValue / 100 : Number(local?.amountDkk || 0)
   const coversYears: number[] = Array.isArray(local?.coversYears) ? local.coversYears : [new Date().getUTCFullYear()]
   const coveredThroughYear = typeof local?.coveredThroughYear === 'number' ? local.coveredThroughYear : Math.max(...coversYears)
-  const paidAt = new Date().toISOString()
+  const now = new Date().toISOString()
+  const paidAt = local.paidAt || now
 
   await docRef.set({
-    userId: userId || 'unknown',
+    userId,
     userEmail,
     fullName,
-    amountDkk: amount,
-    currency,
+    checkout: {
+      reference: cleanReference,
+      sessionState: session.sessionState ?? null,
+      paymentState: 'CAPTURED',
+      capturedAmount,
+      lastOnboardingConfirmAt: now,
+      lastSessionInfo: session,
+    },
     status: 'succeeded',
     paidAt,
     coveredThroughYear,
     coversYears,
-    updatedAt: paidAt,
+    updatedAt: now,
   }, { merge: true })
 
-  if (userId) {
-    await adminDb.collection('memberships').doc(userId).set({
-      userId,
-      fullName: fullName || null,
-      currentStatus: 'club',
-      coveredThroughYear,
-      lastPaymentId: `checkout_${cleanReference}`,
-      updatedAt: paidAt,
-    }, { merge: true })
+  await adminDb.collection('memberships').doc(userId).set({
+    userId,
+    fullName: fullName || null,
+    currentStatus: 'club',
+    coveredThroughYear,
+    lastPaymentId: `checkout_${cleanReference}`,
+    updatedAt: now,
+  }, { merge: true })
 
-    const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
-    await ensureDefaultCoachProfile(userId)
+  const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
+  await ensureDefaultCoachProfile(userId)
 
-    const roleSync = await syncClubMemberRole({
-      userId,
-      coveredThroughYear,
-      source: 'onboarding-payment',
-    })
-    const memberRoleSync = await syncMemberRoleOnLogin({
-      userId,
-      source: 'onboarding-payment',
-    })
-    await docRef.set({ roleSync, memberRoleSync }, { merge: true })
-  }
-
-  const onboardingSnap = await adminDb.collection('onboarding_sessions').doc(onboardingSessionId).get()
-  const onboardingData = (onboardingSnap.exists ? onboardingSnap.data() : {}) as any
+  const roleSync = await syncClubMemberRole({
+    userId,
+    coveredThroughYear,
+    source: 'onboarding-payment',
+  })
+  const memberRoleSync = await syncMemberRoleOnLogin({
+    userId,
+    source: 'onboarding-payment',
+  })
+  await docRef.set({ roleSync, memberRoleSync }, { merge: true })
 
   await updateOnboardingSession(onboardingSessionId, {
-    steps: {
-      discordLinked: Boolean(onboardingData?.steps?.discordLinked),
-      paymentSucceeded: true,
-      zwiftLinked: Boolean(onboardingData?.steps?.zwiftLinked),
-    },
+    // Merge only the payment step. A concurrent Discord or Zwift update may be newer.
+    steps: { paymentSucceeded: true },
     paymentSucceededAt: paidAt,
     paymentReference: cleanReference,
   })

@@ -212,7 +212,12 @@ function loadOnboardingModules(f) {
     steps: { discordLinked: true, paymentSucceeded: false, zwiftLinked: false },
   });
   const session = {
-    updateOnboardingSession: async (id, data) => f.db.collection('onboarding_sessions').doc(id).set(data, { merge: true }),
+    updateOnboardingSession: async (id, data) => {
+      const current = f.state.docs.get(`onboarding_sessions/${id}`);
+      return f.db.collection('onboarding_sessions').doc(id).set({
+        ...data, steps: { ...current.steps, ...data.steps },
+      }, { merge: true });
+    },
     getOnboardingSessionFromRequest: async () => ({ sessionId, session: f.state.docs.get(`onboarding_sessions/${sessionId}`) }),
   };
   const dependencies = {
@@ -221,15 +226,27 @@ function loadOnboardingModules(f) {
     '@/app/api/onboarding/_lib/session': session,
     '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
     '@/app/api/membership/vippsClient': {
-      vippsGetCheckoutSession: async () => ({ sessionState: 'PaymentSuccessful', paymentDetails: { state: 'CAPTURED', amount: { value: 10000, currency: 'DKK' } } }),
+      vippsGetCheckoutSession: async reference => ({
+        reference, sessionState: 'PaymentSuccessful',
+        paymentDetails: {
+          state: 'AUTHORIZED', amount: { value: 10000, currency: 'DKK' },
+          aggregate: { capturedAmount: { value: 10000, currency: 'DKK' } },
+        },
+      }),
       vippsCapturePayment: async () => { throw new Error('Already captured; must not capture again'); },
     },
     'next/server': { NextResponse: { json: (body, { status }) => ({ body, status }) } },
   };
   const globals = { console: f.quietConsole };
+  dependencies['@/app/api/membership/verifyCheckout'] = loadCommonJs(compileWebsite('api/membership/verifyCheckout.ts'), {
+    './vippsClient': dependencies['@/app/api/membership/vippsClient'],
+  }, globals);
   const payment = loadCommonJs(compileWebsite('api/onboarding/_lib/payment.ts'), dependencies, globals);
   const zwift = loadCommonJs(compileWebsite('api/onboarding/zwift-id/route.ts'), dependencies, globals);
-  f.state.docs.set('payments/checkout_test', { onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100 });
+  f.state.docs.set('payments/checkout_test', {
+    onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100, currency: 'DKK',
+    paymentProvider: 'vipps-checkout', checkout: { reference: 'test' },
+  });
   return { payment, zwift, sessionId };
 }
 
