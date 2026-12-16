@@ -1,5 +1,5 @@
 import { AuthContext } from '@/components/auth/AuthContext';
-import { reportRecurringError } from '@/apps/bot/services/recurringError';
+import { reportRecurringError } from '@/packages/shared/recurringError';
 import { useState, useEffect, useContext } from 'react';
 import {
   Box,

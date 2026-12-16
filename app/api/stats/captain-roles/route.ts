@@ -1,4 +1,4 @@
-import { reportRecurringError } from '@/apps/bot/services/recurringError'
+import { reportRecurringError } from '@/packages/shared/recurringError'
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';

@@ -220,7 +220,7 @@ function loadOnboardingModules(f) {
     '@/app/utils/discordRoleSync': f.website,
     '@/app/api/onboarding/_lib/session': session,
     '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
-    '@/apps/bot/services/recurringError': { reportRecurringError: (...args) => f.state.failures.push(args) },
+    '@/packages/shared/recurringError': { reportRecurringError: (...args) => f.state.failures.push(args) },
     '@/app/api/membership/vippsClient': {
       vippsGetCheckoutSession: async () => ({ sessionState: 'PaymentSuccessful', paymentDetails: { state: 'CAPTURED', amount: { value: 10000, currency: 'DKK' } } }),
       vippsCapturePayment: async () => { throw new Error('Already captured; must not capture again'); },
@@ -296,7 +296,7 @@ test('checkout 404, lookup and capture failures report without payment details',
   const confirm = () => payment.processOnboardingPayment('test', sessionId);
   vipps.vippsGetCheckoutSession = async () => { throw Object.assign(new Error('private'), { status: 404 }); };
   assert.equal((await confirm()).status, 'pending');
-  assert.deepEqual(f.state.failures, [['vipps.session', 'Vipps checkout lookup failed (404)']]);
+  assert.deepEqual(f.state.failures, [['vipps.session.notFound', 'Vipps checkout lookup failed (404)']]);
 
   vipps.vippsGetCheckoutSession = async () => { throw new Error('private'); };
   assert.equal((await confirm()).status, 'pending');
@@ -304,8 +304,8 @@ test('checkout 404, lookup and capture failures report without payment details',
   vipps.vippsCapturePayment = async () => { throw new Error('private'); };
   assert.equal((await confirm()).status, 'pending');
   assert.deepEqual(f.state.failures, [
-    ['vipps.session', 'Vipps checkout lookup failed (404)'],
-    ['vipps.session', 'Vipps checkout lookup failed'],
+    ['vipps.session.notFound', 'Vipps checkout lookup failed (404)'],
+    ['vipps.session.failed', 'Vipps checkout lookup failed'],
     ['vipps.capture', 'Vipps capture failed'],
   ]);
 });

@@ -31,7 +31,7 @@ test('DZR-1B waits for Firebase, unsubscribes on logout and subscribes again aft
     'react/jsx-runtime': require('react/jsx-runtime'),
     '@/components/auth/AuthContext': {},
     '@/app/utils/firebaseConfig': { auth },
-    '@/apps/bot/services/recurringError': { reportRecurringError: key => events.push(key) },
+    '@/packages/shared/recurringError': { reportRecurringError: key => events.push(key) },
     'firebase/firestore': {
       collection: (_, name) => name,
       onSnapshot(name, next, error) {

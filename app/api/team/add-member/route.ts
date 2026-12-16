@@ -1,4 +1,4 @@
-import { reportRecurringError } from '@/apps/bot/services/recurringError'
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';

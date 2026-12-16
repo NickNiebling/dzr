@@ -2,7 +2,7 @@
 
 'use client';
 
-import { reportRecurringError } from '@/apps/bot/services/recurringError';
+import { reportRecurringError } from '@/packages/shared/recurringError';
 import React, { createContext, useState, useEffect } from 'react';
 import {
   onAuthStateChanged,

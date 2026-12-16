@@ -1,4 +1,4 @@
-import { reportRecurringError } from '@/apps/bot/services/recurringError'
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { vippsCapturePayment, checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
