@@ -104,7 +104,7 @@ sequenceDiagram
         B->>W: Confirm using session and reference
         Note over W,V: Either trigger can enter the payment processor
         W->>V: Read checkout state and capture if authorized
-        alt Full DKK capture verified against local order
+        alt Success reported by fetched session or captured amount
             W->>F: Payment succeeded, membership coverage, default Coach profile
             W->>D: Attempt club and eligible login roles
             W->>F: Role-sync outcome and payment step
@@ -118,9 +118,7 @@ sequenceDiagram
 
 Sources: [create](../../app/api/onboarding/payment/create/route.ts), [confirm](../../app/api/onboarding/payment/confirm/route.ts), [callback](../../app/api/onboarding/payment/callback/route.ts), [processor](../../app/api/onboarding/_lib/payment.ts), [Vipps client](../../app/api/membership/vippsClient.ts). The callback acknowledges invalid authorization without processing. Confirmation verifies the local record belongs to the onboarding session. These writes and Discord calls are sequential side effects, not a distributed transaction or an exactly-once guarantee.
 
-[Renewals](../../app/api/membership/vipps-checkout/) and onboarding use the [same payment check](../../app/api/membership/verifyCheckout.ts). Only authenticated Vipps responses can establish full capture for the stored order amount and currency. The callback provides a reference only. Signed-in renewal confirmation checks ownership before contacting Vipps. Only that confirmation can initiate capture for renewals. Onboarding can also initiate capture on an authenticated callback. Retries reuse a capture key per reference and check Vipps again before granting membership.
-
-Before enabling payments set a random private `VIPPS_CALLBACK_TOKEN` and an HTTPS `NEXTAUTH_URL`. To override the default callback destinations set `VIPPS_CALLBACK_URL` for renewals and `VIPPS_ONBOARDING_CALLBACK_URL` for onboarding to trusted HTTPS endpoints. A missing secret, the retired default or an invalid callback URL blocks checkout creation. Existing checkouts using a retired secret require confirmation on the return page. See [security limitations](security.md#existing-boundaries-and-limitations).
+Existing members have a separate [membership checkout family](../../app/api/membership/vipps-checkout/). Its confirmation checks the signed-in user against the payment. Its callback differs materially: an invalid callback token is logged but processing continues, and incoming `sessionState` contributes to its success decision. Do not generalize the onboarding sequence's trust checks to that route. See [security limitations](security.md#existing-boundaries-and-limitations).
 
 `payments` holds payment records; `memberships` is a current coverage rollup. The [shared paid-member predicate](../../packages/shared/coach/membership.js) accepts `currentStatus: club` covering the current UTC year, or falls back to succeeded payment records with coverage. Coach uses this predicate even if the user already has a verified Discord role.
 

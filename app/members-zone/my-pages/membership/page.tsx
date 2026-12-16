@@ -91,11 +91,12 @@ function MembershipContent() {
           router.replace('/members-zone/my-pages?tab=1')
         } else {
           toast({ title: 'Betaling afventer', description: 'Hvis du lige har betalt, kan det tage et øjeblik. Prøv at genindlæse siden.', status: 'info' })
-          // Keep the reference so reloading can verify a delayed capture.
+          router.replace('/members-zone/my-pages?tab=1')
         }
       } catch (err: any) {
         if (ignore) return
         toast({ title: 'Fejl', description: err?.message || 'Bekræftelse mislykkedes', status: 'error' })
+        router.replace('/members-zone/my-pages?tab=1')
       }
     }
     confirmCheckout()

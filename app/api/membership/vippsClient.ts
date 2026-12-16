@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto'
-
 /**
  * Vipps MobilePay Checkout API Client
  * 
- * Checkout can use either direct capture or reservation followed by capture.
+ * Uses the Checkout API which automatically handles capture.
  * See: https://developer.vippsmobilepay.com/docs/APIs/checkout-api/
  */
 
@@ -178,6 +176,7 @@ export type VippsCheckoutSessionResponse = {
 /**
  * Create a Vipps Checkout session.
  * The user will be redirected to checkoutFrontendUrl to complete payment.
+ * Capture is handled automatically by Checkout API - no manual capture needed!
  */
 export async function vippsCreateCheckoutSession(body: VippsCheckoutSessionRequest): Promise<VippsCheckoutSessionResponse> {
   const env = getVippsEnv()
@@ -224,7 +223,6 @@ export async function vippsGetCheckoutSession(reference: string): Promise<VippsC
   const safe = encodeURIComponent(reference)
   return await vippsRequest<VippsCheckoutSessionInfo>(`/checkout/v3/session/${safe}`, {
     method: 'GET',
-    cache: 'no-store',
     headers: {
       'client_id': env.clientId,
       'client_secret': env.clientSecret,
@@ -249,8 +247,7 @@ export async function vippsCapturePayment(reference: string, amountValue: number
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      // Confirmation and callback can race. Each order allows one full capture.
-      'Idempotency-Key': createHash('sha256').update(`capture:${reference}`).digest('hex').slice(0, 40),
+      'Idempotency-Key': makeIdempotencyKey(),
       'client_id': env.clientId,
       'client_secret': env.clientSecret,
     },
