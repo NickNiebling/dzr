@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -37,7 +38,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Amount must be between ${minAmount} and ${maxAmount} DKK` }, { status: 400 })
     }
     if (usesPaymentOptionFallback(membership?.paymentOptions)) {
-      console.error('[membership] paymentOptions missing; renewal payment is using the current-year fallback')
+      reportRecurringError('membership.paymentOptions', '[membership] paymentOptions missing; renewal payment is using the current-year fallback')
     }
     const paymentOptions = resolvePaymentOptions(membership?.paymentOptions)
     const selected = paymentOptions.find(o => String(o?.id || '') === selectedOptionId)
@@ -127,6 +128,7 @@ export async function POST(req: Request) {
     const checkoutFrontendUrl = session?.checkoutFrontendUrl || ''
     const sessionToken = session?.token || ''
     if (!checkoutFrontendUrl || !sessionToken) {
+      reportRecurringError('vipps.response', 'Vipps checkout URL or token missing')
       return NextResponse.json({ error: 'Vipps Checkout did not return checkoutFrontendUrl or token' }, { status: 502 })
     }
     
@@ -146,7 +148,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ url: checkoutUrlWithToken, reference }, { status: 200 })
   } catch (err: any) {
-    console.error('Vipps Checkout error:', err)
+    reportRecurringError('renewal.create', 'Membership payment create failed')
     return NextResponse.json({ error: err?.message || 'Checkout failed' }, { status: 500 })
   }
 }

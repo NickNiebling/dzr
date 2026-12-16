@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Amount must be between ${minAmount} and ${maxAmount} DKK` }, { status: 400 })
     }
     if (usesPaymentOptionFallback(membership?.paymentOptions)) {
-      console.error('[membership] paymentOptions missing; onboarding payment is using the current-year fallback')
+      reportRecurringError('membership.paymentOptions', '[membership] paymentOptions missing; onboarding payment is using the current-year fallback')
     }
     const paymentOptions = resolvePaymentOptions(membership?.paymentOptions)
     const selected = paymentOptions.find((o) => String(o?.id || '') === selectedOptionId)
@@ -115,6 +116,7 @@ export async function POST(req: Request) {
     const checkoutFrontendUrl = String(session?.checkoutFrontendUrl || '').trim()
     const sessionToken = String(session?.token || '').trim()
     if (!checkoutFrontendUrl || !sessionToken) {
+      reportRecurringError('vipps.response', 'Vipps checkout URL or token missing')
       return NextResponse.json({ error: 'Vipps Checkout did not return checkout URL/token' }, { status: 502 })
     }
     const url = `${checkoutFrontendUrl}${checkoutFrontendUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(sessionToken)}`
@@ -132,6 +134,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ reference, url }, { status: 200 })
   } catch (err: any) {
+    reportRecurringError('onboarding.create', 'Onboarding payment create failed')
     return NextResponse.json({ error: err?.message || 'Failed to create onboarding payment session' }, { status: 500 })
   }
 }

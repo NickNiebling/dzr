@@ -3,12 +3,13 @@ const { Client, Events, GatewayIntentBits, REST, Routes, Partials } = require("d
 const config = require("./config/config");
 const commands = require("./commands/slashCommands");
 const { setupKeepAliveServer } = require("./services/server");
-const { announceStartupReleases } = require("./services/startupReleases");
+const { startReleaseChecks } = require("./services/startupReleases");
 const { handleInteractions } = require("./handlers/interactionHandler");
 const { handleGuildMemberAdd, handleGuildMemberUpdate } = require("./handlers/memberHandler");
 const { startScheduler } = require("./services/scheduler");
 const approvalService = require("./services/approvalService");
 const { recordClubDmFeedback } = require("./services/assistantDmStats");
+const { reportRecurringError } = require("./services/recurringError");
 const { handleReactionAdd: handleSignupReactionAdd, handleReactionRemove: handleSignupReactionRemove } = require("./services/signupService");
 const { 
   handleMessageCreate, 
@@ -104,7 +105,12 @@ client.on("messageReactionAdd", async (reaction, user) => {
     }
 
     // First, check for signup board reactions (A/B/C/D)
-    try { await handleSignupReactionAdd(reaction, user); } catch (e) { /* noop */ }
+    try {
+      await handleSignupReactionAdd(reaction, user);
+    } catch (err) {
+      // A reaction can disappear with its message. Skip Sentry for that normal race.
+      if (err?.code !== 10008) reportRecurringError("signup.add", "Signup reaction failed");
+    }
 
     // Check if it's an approval or rejection reaction
     if (reaction.emoji.name === "✅" || reaction.emoji.name === "❌") {
@@ -131,10 +137,8 @@ client.on("messageReactionAdd", async (reaction, user) => {
       }
     }
   } catch (error) {
-    console.error("Error handling approval reaction:", error, {
-      messageId: reaction.message?.id,
-      emoji: reaction.emoji?.name
-    });
+    // Discord 10008 means the message disappeared before we could fetch it.
+    if (error?.code !== 10008) reportRecurringError("signup.approval", "Approval reaction failed");
   }
 });
 
@@ -147,7 +151,7 @@ client.on("messageReactionRemove", async (reaction, user) => {
     }
     await handleSignupReactionRemove(reaction, user);
   } catch (error) {
-    console.error("Error handling signup reaction remove:", error);
+    if (error?.code !== 10008) reportRecurringError("signup.remove", "Signup reaction removal failed");
   }
 });
 
@@ -224,15 +228,15 @@ client.once(Events.ClientReady, () => {
   streaming.start();
   if (config.productionBotCommit && !shuttingDown) {
     const apiBaseUrl = config.contentApi.baseUrl?.replace(/\/+$/, "");
-    announceStartupReleases({
+    stopReleaseChecks = startReleaseChecks({
       client, db,
       guildId: config.discord.guildId,
       channelId: config.discord.itChannelId,
-      botVersion: slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
+      getBotVersion: () => slashCommandsRegistered.then((registered) => registered && !shuttingDown && client.isReady()
         && client.guilds.cache.get(config.discord.guildId)?.available && config.productionBotCommit),
       websiteUrl: `${shared.siteOrigin}/api/release`,
       apiUrl: apiBaseUrl && `${apiBaseUrl}/release`,
-    }).catch((error) => console.error("Could not announce production releases:", error.message));
+    });
   }
 });
 
@@ -242,10 +246,12 @@ client.once(Events.ClientReady, () => {
 const SHUTDOWN_STATS_MS = 2000;
 const SHUTDOWN_MAX_MS = 20000;
 let shuttingDown = false;
+let stopReleaseChecks;
 
 async function gracefulShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopReleaseChecks?.();
   streaming.stop();
   console.log('🔄 Graceful shutdown initiated...');
   forceSaveStats();

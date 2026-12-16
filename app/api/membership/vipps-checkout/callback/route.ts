@@ -1,6 +1,7 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 
 export const dynamic = 'force-dynamic'
@@ -35,12 +36,7 @@ export async function POST(req: Request) {
     console.log('Vipps Checkout callback:', { reference, sessionState, body })
 
     // Get the full session info from Vipps
-    let session: any = null
-    try {
-      session = await vippsGetCheckoutSession(reference)
-    } catch (err: any) {
-      console.error('Failed to get checkout session:', err)
-    }
+    const session = await vippsGetCheckoutSession(reference).catch(checkoutLookupFailed)
 
     const paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
     const capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)
@@ -118,7 +114,7 @@ export async function POST(req: Request) {
     // Vipps expects a 200 response
     return NextResponse.json({ received: true }, { status: 200 })
   } catch (err: any) {
-    console.error('Vipps Checkout callback error:', err)
+    reportRecurringError('renewal.callback', 'Membership payment callback failed')
     // Return 200 to prevent Vipps from retrying
     return NextResponse.json({ error: err?.message || 'Callback processing failed' }, { status: 200 })
   }

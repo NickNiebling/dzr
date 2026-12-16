@@ -25,6 +25,7 @@ import {
   List,
   ListItem,
 } from '@chakra-ui/react'
+import { selectRenewalOption, type PaymentOption } from '@/app/lib/membershipPaymentOptions'
 import LoadingSpinnerMemb from '@/components/LoadingSpinnerMemb'
 
 function MembershipContent() {
@@ -34,9 +35,13 @@ function MembershipContent() {
   const qp = useSearchParams()
 
   const [loadingSettings, setLoadingSettings] = useState(true)
-  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions?: Array<{ id: string; label?: string; coversYears?: number[] }> } | null>(null)
+  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions?: PaymentOption[] } | null>(null)
   const [summary, setSummary] = useState<{ currentStatus: string; coveredThroughYear: number | null; fullName: string | null; coveredYears?: number[] } | null>(null)
-  const [selectedOptionId, setSelectedOptionId] = useState<string>('')
+  const [preferredOptionId, setPreferredOptionId] = useState('')
+  const coveredYears = new Set(summary?.coveredYears)
+  const selectedOptionId = summary
+    ? selectRenewalOption(settings?.paymentOptions ?? [], coveredYears, preferredOptionId)
+    : ''
 
   const [chosenAmount, setAmount] = useState<number | null>(null)
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
@@ -207,7 +212,6 @@ function MembershipContent() {
       }
       // Prevent selecting options that include already covered years
       const option = (settings?.paymentOptions || []).find(o => String(o?.id || '') === selectedOptionId)
-      const coveredYears = new Set<number>((summary?.coveredYears || []) as number[])
       const overlaps = option?.coversYears?.some((y) => coveredYears.has(Number(y))) || false
       if (overlaps) {
         throw new Error('Du har allerede betalt for det valgte år')
@@ -306,7 +310,6 @@ function MembershipContent() {
               <FormLabel color={'white'}>Vælg år</FormLabel>
               <HStack wrap="wrap" spacing={3}>
                 {(settings?.paymentOptions || []).map((opt) => {
-                  const coveredYears = new Set<number>((summary?.coveredYears || []) as number[])
                   const overlaps = (opt.coversYears || []).some((y) => coveredYears.has(Number(y)))
                   const isSelected = selectedOptionId === opt.id
                   return (
@@ -320,9 +323,10 @@ function MembershipContent() {
                       _hover={overlaps ? {} : (isSelected ? { opacity: 0.9 } : { bg: 'whiteAlpha.200' })}
                       onClick={() => {
                         if (overlaps) return
-                        setSelectedOptionId((prev) => (prev === opt.id ? '' : opt.id))
+                        setPreferredOptionId(opt.id)
                       }}
-                      isDisabled={overlaps}
+                      isDisabled={overlaps || !summary}
+                      aria-pressed={isSelected}
                     >
                       {(opt.label || opt.id) + (overlaps ? ' (allerede betalt)' : '')}
                     </Button>

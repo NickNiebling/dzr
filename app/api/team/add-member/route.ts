@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
@@ -58,18 +59,22 @@ export async function POST(request: Request) {
     const guildId = process.env.DISCORD_GUILD_ID as string;
     const botToken = process.env.DISCORD_BOT_TOKEN as string;
     if (!guildId || !botToken) {
+      reportRecurringError('teams.config', 'Missing Discord team configuration')
       return NextResponse.json({ error: 'Missing Discord env (DISCORD_GUILD_ID or DISCORD_BOT_TOKEN)' }, { status: 500 });
     }
 
     const addUrl = `https://discord.com/api/v10/guilds/${guildId}/members/${encodeURIComponent(discordId)}/roles/${encodeURIComponent(roleId)}`;
     const resp = await fetch(addUrl, { method: 'PUT', headers: { Authorization: `Bot ${botToken}` } });
     if (!resp.ok) {
+      // Discord role hierarchy and rate limits can affect many captains at once.
+      reportRecurringError('teams.discord', `Discord role assignment failed (HTTP ${resp.status})`)
       const text = await resp.text();
       return NextResponse.json({ error: `Discord API error (${resp.status}): ${text}` }, { status: 502 });
     }
 
     return NextResponse.json({ ok: true });
   } catch (err: any) {
+    reportRecurringError('teams.add', 'Team member addition failed')
     return NextResponse.json({ error: err?.message || 'Failed to add member' }, { status: 500 });
   }
 }

@@ -211,7 +211,8 @@ async function sendOneFollowUp(profile) {
     await sendFollowUpDm(discordId, text);
     return "sent";
   } catch (err) {
-    console.warn("coach follow-up DM failed:", discordId, err?.message || err);
+    // Closed DMs are a normal user preference.
+    if (err?.code !== 50007) reportRecurringError("coachFollowUp.dm", "Coach follow-up Discord delivery failed");
     return "failed";
   }
 }
@@ -270,25 +271,25 @@ async function runFollowUpSweep(now) {
     return { skipped: "list_failed" };
   }
 
+  const reportMarkerFailure = () => reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
   let sent = 0;
   for (const profile of due) {
+    let markerId;
     try {
       const outcome = await sendOneFollowUp(profile);
       if (outcome === "skipped") continue;
       if (outcome === "sent") sent += 1;
-      // Preserve the cooldown for failed attempts. A marker retry must never resend the DM.
-      await markCoachFollowUpSent(String(profile.discordId).trim());
-    } catch (err) {
-      reportRecurringError(`coachFollowUp.send:${profile?.discordId}`, "coach follow-up failed:", profile?.discordId, err?.message || err);
-      try {
-        await markCoachFollowUpSent(profile.discordId);
-      } catch {
-        /* ignore */
-      }
+      // Preserve the cooldown for failed attempts independently of the delivery count.
+      markerId = String(profile.discordId).trim();
+      await markCoachFollowUpSent(markerId);
+    } catch {
+      if (markerId) reportMarkerFailure();
+      else reportRecurringError("coachFollowUp.prepare", "Coach follow-up preparation failed");
+      // Preserve the existing best-effort marker retry without sending a second DM.
+      await markCoachFollowUpSent(profile.discordId).catch(reportMarkerFailure);
     }
   }
 
-  // considered includes every selected profile, even if eligibility changed before delivery.
   if (moreDue) {
     console.log(`🚴 Coach follow-ups: ${sent}/${due.length} on ${todayKey}, more due — continuing next tick`);
     return { sent, considered: due.length, moreDue: true };

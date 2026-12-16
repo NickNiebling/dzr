@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -58,7 +59,9 @@ export async function GET(req: Request) {
           fullName: cached?.fullName ?? null,
           updatedAt: new Date().toISOString(),
         }, { merge: true })
-      } catch {}
+      } catch {
+        reportRecurringError('membership.write', 'Membership summary persistence failed')
+      }
     }
 
     return NextResponse.json({
@@ -70,6 +73,7 @@ export async function GET(req: Request) {
       coveredYears: Array.from(coveredYearsSet).sort()
     }, { status: 200 })
   } catch (err: any) {
+    reportRecurringError('membership.read', 'Membership summary lookup failed')
     return NextResponse.json({ error: err?.message || 'Failed to load summary' }, { status: 500 })
   }
 }
