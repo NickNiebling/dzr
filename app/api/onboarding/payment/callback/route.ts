@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server'
 import { processOnboardingPayment } from '@/app/api/onboarding/_lib/payment'
 
@@ -20,6 +21,7 @@ export async function POST(req: Request) {
     await processOnboardingPayment(reference)
     return NextResponse.json({ received: true }, { status: 200 })
   } catch {
+    reportRecurringError('onboarding.callback', 'Onboarding payment callback failed')
     return NextResponse.json({ received: true }, { status: 200 })
   }
 }

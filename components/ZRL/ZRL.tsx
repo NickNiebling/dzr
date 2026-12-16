@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { AuthContext } from '@/components/auth/AuthContext';
+import { reportRecurringError } from '@/apps/bot/services/recurringError';
+import { useState, useEffect, useContext } from 'react';
 import {
   Box,
   Container,
@@ -130,6 +132,9 @@ function groupTeamsByDivision(teams: Team[], raceSeries: string): Record<string,
 // MAIN COMPONENT
 // -----------------------------------------------------------
 const ZRL = () => {
+  const { currentUser, signInFailed } = useContext(AuthContext);
+  const [ridersState, setRidersState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [teamsFailed, setTeamsFailed] = useState(false);
   const [teams, setTeams] = useState<Team[]>([]);
   const [interestedRiders, setInterestedRiders] = useState<Rider[]>([]);
 
@@ -145,6 +150,11 @@ const ZRL = () => {
     const load = async () => {
       try {
         const res = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
+        if (!res.ok) {
+          // The API reports server errors. Avoid a second event on every page load.
+          if (!cancelled) setTeamsFailed(true);
+          return;
+        }
         const data = await res.json();
         const roles: any[] = Array.isArray(data?.roles) ? data.roles : [];
         // Derive Team[] from roles marked as team roles
@@ -163,7 +173,11 @@ const ZRL = () => {
             teamRoleId: String(r.roleId),
           }));
         if (!cancelled) setTeams(teamRows);
-      } catch {}
+      } catch (err) {
+        if (cancelled) return;
+        setTeamsFailed(true);
+        if (err instanceof SyntaxError) reportRecurringError('teams.response', 'Invalid captain roles JSON');
+      }
     };
     load();
     return () => { cancelled = true; };
@@ -173,6 +187,10 @@ const ZRL = () => {
   // LISTEN FOR RIDERS
   // -------------------------------------------------------
   useEffect(() => {
+    // NextAuth can finish before Firebase. Waiting here avoids expected permission errors.
+    setInterestedRiders([]);
+    setRidersState('loading');
+    if (!currentUser) return;
     const ridersRef = collection(db, 'riders');
     const unsubscribe = onSnapshot(ridersRef, (snapshot) => {
       const ridersList = snapshot.docs.map((docSnap) => ({
@@ -180,9 +198,17 @@ const ZRL = () => {
         ...docSnap.data(),
       })) as Rider[];
       setInterestedRiders(ridersList);
+      setRidersState('ready');
+    }, (err) => {
+      setInterestedRiders([]);
+      setRidersState('failed');
+      // A sign-out can race with the subscription cleanup. No Sentry event in that case.
+      if (auth.currentUser?.uid === currentUser.uid) {
+        reportRecurringError('riders.listen', `Riders subscription failed (${err.code})`);
+      }
     });
     return () => unsubscribe();
-  }, []);
+  }, [currentUser]);
 
   // -------------------------------------------------------
   // TEAM ACTIONS
@@ -240,6 +266,7 @@ const ZRL = () => {
     // We'll keep only the divisions in 'order' that actually exist in the grouping
     const divisionsToShow = order.filter((div) => divisionGroups[div]);
 
+    if (teamsFailed) return <Text color="orange.300">Could not load teams. Please reload the page.</Text>;
     // If no divisions to show, show "No teams found"
     if (divisionsToShow.length === 0) {
       return <Text textColor="white">No teams found in this series.</Text>;
@@ -307,6 +334,8 @@ const ZRL = () => {
   // RENDER RIDERS
   // -------------------------------------------------------
   const renderRiders = (filteredRiders: Rider[]) => {
+    if ((!currentUser && signInFailed) || ridersState === 'failed') return <Text color="orange.300">Rider list unavailable. Please reload the page.</Text>;
+    if (!currentUser || ridersState === 'loading') return <Text color="white">Loading riders…</Text>;
     if (filteredRiders.length === 0) {
       return <Text textColor="white">No interested riders yet.</Text>;
     }

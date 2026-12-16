@@ -79,6 +79,7 @@ export default function TeamManagementPage() {
   const [searchInputs, setSearchInputs] = useState<Record<string, string>>({}); // roleId -> search query
   const [searchResults, setSearchResults] = useState<Record<string, RiderRow[]>>({});
   const [searchLoading, setSearchLoading] = useState<Record<string, boolean>>({});
+  const [dataFailed, setDataFailed] = useState(false);
   const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [removeLoading, setRemoveLoading] = useState<Record<string, boolean>>({});
   const [addIdLoading, setAddIdLoading] = useState<Record<string, boolean>>({});
@@ -96,6 +97,7 @@ export default function TeamManagementPage() {
           fetch('/api/stats/riders?limit=10000'),
           fetch('/api/stats/captain-roles', { cache: 'no-store' }),
         ]);
+        if (!ridersRes.ok || !rolesRes.ok) throw new Error('Team data unavailable');
         const ridersJson = await ridersRes.json();
         const rolesJson = await rolesRes.json();
         if (!cancelled) {
@@ -129,7 +131,10 @@ export default function TeamManagementPage() {
           const mbr: Record<string, { discordId: string; displayName: string; avatarUrl?: string; zwiftId?: string }[]> = rolesJson?.membersByRole || {};
           setMembersByRole(mbr);
         }
-      } catch {}
+      } catch {
+        // The API reports server errors. Avoid a duplicate Sentry event on each page load.
+        if (!cancelled) setDataFailed(true);
+      }
       finally { if (!cancelled) setDataLoading(false); }
     };
     load();
@@ -140,7 +145,7 @@ export default function TeamManagementPage() {
     try {
       setDataLoading(true);
       const res = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('Team refresh failed');
       const rolesJson = await res.json();
       const roles: { roleId: string; roleName?: string; zwiftIds?: string[] }[] = rolesJson?.roles || [];
       setCaptainRoles(
@@ -152,12 +157,15 @@ export default function TeamManagementPage() {
       setDiscordProfilesByZwift(map);
       const mbr: Record<string, { discordId: string; displayName: string; avatarUrl?: string; zwiftId?: string }[]> = rolesJson?.membersByRole || {};
       setMembersByRole(mbr);
-    } catch {}
+    } catch {
+      alert('Could not refresh members. Reload the page before making further changes.');
+    }
     finally { setDataLoading(false); }
   };
 
   // Deletion and metadata edits are handled in backend admin UI
 
+  if (dataFailed) return <Text color="orange.300">Could not load team data. Please reload the page.</Text>;
   if (status === 'loading') {
     return <LoadingSpinnerMemb/>;
   }
@@ -494,10 +502,14 @@ export default function TeamManagementPage() {
                                 try {
                                   setSearchLoading((prev) => ({ ...prev, [roleId]: true }));
                                   const res = await fetch(`/api/stats/riders?search=${encodeURIComponent(query)}&limit=20`);
+                                  if (!res.ok) throw new Error('Search failed');
                                   const data = await res.json();
                                   const items: RiderRow[] = Array.isArray(data?.items) ? data.items : [];
                                   setSearchResults((prev) => ({ ...prev, [roleId]: items }));
-                                } catch {}
+                                } catch {
+                                  setSearchResults((prev) => ({ ...prev, [roleId]: [] }));
+                                  alert('Rider search failed. Please try again.');
+                                }
                                 setSearchLoading((prev) => ({ ...prev, [roleId]: false }));
                               }}
                             >
@@ -555,7 +567,9 @@ export default function TeamManagementPage() {
                                                 }
                                                 alert('Member added to team role.');
                                                 await refreshMembersData();
-                                              } catch {}
+                                              } catch {
+                                                alert('Could not confirm the change. Reload the member list before retrying.');
+                                              }
                                               finally {
                                                 const key = `add_search:${roleId}:${r.riderId}`;
                                                 setAddSearchLoading((p) => ({ ...p, [key]: false }));

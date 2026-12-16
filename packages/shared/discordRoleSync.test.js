@@ -220,6 +220,7 @@ function loadOnboardingModules(f) {
     '@/app/utils/discordRoleSync': f.website,
     '@/app/api/onboarding/_lib/session': session,
     '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    '@/apps/bot/services/recurringError': { reportRecurringError: (...args) => f.state.failures.push(args) },
     '@/app/api/membership/vippsClient': {
       vippsGetCheckoutSession: async () => ({ sessionState: 'PaymentSuccessful', paymentDetails: { state: 'CAPTURED', amount: { value: 10000, currency: 'DKK' } } }),
       vippsCapturePayment: async () => { throw new Error('Already captured; must not capture again'); },
@@ -230,7 +231,8 @@ function loadOnboardingModules(f) {
   const payment = loadCommonJs(compileWebsite('api/onboarding/_lib/payment.ts'), dependencies, globals);
   const zwift = loadCommonJs(compileWebsite('api/onboarding/zwift-id/route.ts'), dependencies, globals);
   f.state.docs.set('payments/checkout_test', { onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100 });
-  return { payment, zwift, sessionId };
+  f.state.failures = [];
+  return { payment, zwift, sessionId, vipps: dependencies['@/app/api/membership/vippsClient'] };
 }
 
 for (const failCollection of [null, 'users', 'verificationSettings']) {
@@ -284,4 +286,23 @@ test('without a memberRoleId setting, the join login still adds the community me
   await f.website.syncAccessRoles(f.state.userId, 'onboarding-discord-login');
   assert.equal(f.state.roles.has('community'), true);
   assert.equal(f.state.roles.has('verified'), false);
+});
+
+test('expired checkout stays quiet, unexpected lookup and capture failures report without payment details', async () => {
+  const f = createJoinFixture();
+  const { payment, sessionId, vipps } = loadOnboardingModules(f);
+  const confirm = () => payment.processOnboardingPayment('test', sessionId);
+  vipps.vippsGetCheckoutSession = async () => { throw Object.assign(new Error('private'), { status: 404 }); };
+  assert.equal((await confirm()).status, 'pending');
+  assert.deepEqual(f.state.failures, []);
+
+  vipps.vippsGetCheckoutSession = async () => { throw new Error('private'); };
+  assert.equal((await confirm()).status, 'pending');
+  vipps.vippsGetCheckoutSession = async () => ({ paymentDetails: { state: 'AUTHORIZED', amount: { value: 100 } } });
+  vipps.vippsCapturePayment = async () => { throw new Error('private'); };
+  assert.equal((await confirm()).status, 'pending');
+  assert.deepEqual(f.state.failures, [
+    ['vipps.session', 'Vipps checkout lookup failed'],
+    ['vipps.capture', 'Vipps capture failed'],
+  ]);
 });

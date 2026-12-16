@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
@@ -16,7 +17,10 @@ async function fetchAllGuildMembers(guildId: string, botToken: string) {
       headers: { Authorization: `Bot ${botToken}` },
       cache: 'no-store',
     });
-    if (!resp.ok) break;
+    if (!resp.ok) {
+      reportRecurringError('teams.members', `Discord member listing failed (HTTP ${resp.status})`)
+      break;
+    }
     const page = (await resp.json()) as any[];
     members.push(...page);
     if (page.length < 1000) break;
@@ -31,6 +35,7 @@ export async function GET() {
     const guildId = process.env.DISCORD_GUILD_ID as string;
     const botToken = process.env.DISCORD_BOT_TOKEN as string;
     if (!guildId || !botToken) {
+      reportRecurringError('teams.config', 'Missing Discord team configuration')
       return NextResponse.json({ error: 'Missing Discord env (DISCORD_GUILD_ID or DISCORD_BOT_TOKEN)' }, { status: 500 });
     }
 
@@ -145,6 +150,7 @@ export async function GET() {
 
     return NextResponse.json({ roles: out, profiles, membersByRole });
   } catch (err: any) {
+    reportRecurringError('teams.roles', 'Captain roles lookup failed')
     return NextResponse.json({ error: err?.message || 'Failed to load captain roles' }, { status: 500 });
   }
 }

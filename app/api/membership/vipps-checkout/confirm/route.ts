@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -34,7 +35,8 @@ export async function GET(req: Request) {
       session = await vippsGetCheckoutSession(reference)
     } catch (err: any) {
       // Session might not exist or be expired
-      console.error('Failed to get checkout session:', err)
+      // Missing or expired sessions are expected. Skip Sentry for a 404.
+      if (err?.status !== 404) reportRecurringError('vipps.session', 'Vipps checkout lookup failed')
     }
 
     const sessionState = String(session?.sessionState || '').trim()
@@ -53,8 +55,8 @@ export async function GET(req: Request) {
         paymentState = 'CAPTURED'
         capturedAmount = captureAmount
         console.log(`Auto-capture successful for ${reference}`)
-      } catch (err: any) {
-        console.error(`Auto-capture failed for ${reference}:`, err?.message || err)
+      } catch {
+        reportRecurringError('vipps.capture', 'Vipps capture failed')
         // Continue - user can retry or capture manually
       }
     }
@@ -162,7 +164,7 @@ export async function GET(req: Request) {
       status: 'succeeded' 
     }, { status: 200 })
   } catch (err: any) {
-    console.error('Vipps Checkout confirm error:', err)
+    reportRecurringError('renewal.confirm', 'Membership payment confirm failed')
     return NextResponse.json({ error: err?.message || 'Confirm failed' }, { status: 500 })
   }
 }

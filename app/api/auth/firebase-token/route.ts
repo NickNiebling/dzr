@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { admin, adminDb } from '@/app/utils/firebaseAdminConfig';
@@ -6,6 +7,7 @@ export async function GET(req: Request) {
 	try {
 		const token = await getToken({ req: req as any, secret: process.env.NEXTAUTH_SECRET });
 		if (!token || !(token as any).discordId) {
+			// Session expiry during navigation is expected. Skip Sentry.
 			return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 		}
 		const discordId = (token as any).discordId as string;
@@ -64,12 +66,13 @@ export async function GET(req: Request) {
 					{ merge: true }
 				);
 		} catch (_) {
-			// non-fatal
+			reportRecurringError('firebase.link', 'Firebase claims or profile sync failed')
 		}
 
 		const customToken = await authAdmin.createCustomToken(targetUid, { discordId, email });
 		return NextResponse.json({ customToken });
 	} catch (err: any) {
+		reportRecurringError('firebase.token', 'Firebase custom token creation failed')
 		return NextResponse.json({ error: err?.message || 'Failed to create token' }, { status: 500 });
 	}
 }

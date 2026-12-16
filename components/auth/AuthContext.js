@@ -2,6 +2,7 @@
 
 'use client';
 
+import { reportRecurringError } from '@/apps/bot/services/recurringError';
 import React, { createContext, useState, useEffect } from 'react';
 import {
   onAuthStateChanged,
@@ -14,6 +15,7 @@ export const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
+  const [signInFailed, setSignInFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const { data: session } = useSession();
 
@@ -31,20 +33,35 @@ export const AuthProvider = ({ children }) => {
       try {
         if (auth.currentUser) return;
         if (session?.user) {
+          setSignInFailed(false);
           const resp = await fetch('/api/auth/firebase-token');
-          if (!resp.ok) return;
+          // Session expiry is normal. The token route reports server failures once.
+          if (!resp.ok) {
+            setSignInFailed(true);
+            return;
+          }
           const { customToken } = await resp.json();
           if (customToken) {
             await signInWithCustomToken(auth, customToken);
+          } else {
+            setSignInFailed(true);
+            reportRecurringError('firebase.missingToken', 'Firebase token missing from successful response');
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        setSignInFailed(true);
+        // Navigation and offline clients can interrupt login. Skip these transient failures.
+        if (err?.name === 'AbortError' || err?.code === 'auth/network-request-failed' ||
+            (err instanceof TypeError && !navigator.onLine)) return;
+        const code = /^auth\/[a-z-]+$/.test(err?.code) ? err.code : 'unknown';
+        reportRecurringError('firebase.signIn', `Firebase session sign-in failed (${code})`);
+      }
     }
     bridgeSessionToFirebase();
   }, [session]);
 
   return (
-    <AuthContext.Provider value={{ currentUser, loading }}>
+    <AuthContext.Provider value={{ currentUser, loading, signInFailed }}>
       {children}
     </AuthContext.Provider>
   );

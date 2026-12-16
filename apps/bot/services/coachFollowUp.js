@@ -275,17 +275,19 @@ async function runFollowUpSweep(now) {
       await sendOneFollowUp(profile);
       sent += 1;
     } catch (err) {
-      reportRecurringError(`coachFollowUp.send:${profile?.discordId}`, "coach follow-up failed:", profile?.discordId, err?.message || err);
+      let markFailed = false;
       try {
         await markCoachFollowUpSent(profile.discordId);
       } catch {
-        /* ignore */
+        markFailed = true;
       }
+      // A single outage can affect every profile in this batch.
+      reportRecurringError("coachFollowUp.send", markFailed
+        ? "Coach follow-up and contact marker failed"
+        : "Coach follow-up failed");
     }
   }
 
-  // Every athlete in `due` is now marked as contacted, so the next tick's due list starts where
-  // this one stopped.
   if (moreDue) {
     console.log(`🚴 Coach follow-ups: ${sent}/${due.length} on ${todayKey}, more due — continuing next tick`);
     return { sent, considered: due.length, moreDue: true };

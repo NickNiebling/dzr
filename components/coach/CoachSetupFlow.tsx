@@ -75,6 +75,7 @@ function prefaceSeen() {
   try {
     return sessionStorage.getItem(PREFACE_KEY) === '1'
   } catch {
+    // Storage can be disabled. Showing the preface again is expected, so skip Sentry.
     return false
   }
 }

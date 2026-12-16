@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
@@ -27,7 +28,11 @@ export async function processOnboardingPayment(reference: string, expectedSessio
   let session: any = null
   try {
     session = await vippsGetCheckoutSession(cleanReference)
-  } catch {
+  } catch (err) {
+    // A checkout may have expired. A missing session alone needs no Sentry event.
+    if (!(err instanceof Error && 'status' in err && err.status === 404)) {
+      reportRecurringError('vipps.session', 'Vipps checkout lookup failed')
+    }
     // Keep processing from local record if Vipps fetch fails.
   }
 
@@ -45,7 +50,7 @@ export async function processOnboardingPayment(reference: string, expectedSessio
       paymentState = 'CAPTURED'
       capturedAmount = captureAmount
     } catch {
-      // Leave as pending.
+      reportRecurringError('vipps.capture', 'Vipps capture failed')
     }
   }
 

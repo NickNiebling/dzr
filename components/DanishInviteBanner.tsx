@@ -28,12 +28,18 @@ export default function DanishInviteBanner() {
         setVisible(false);
         return;
       }
-    } catch { }
+    } catch {
+      // Browsers may block storage. Use the language default without reporting to Sentry.
+    }
     setVisible(shouldShowForDanish());
   }, []);
 
   const handleDismiss = () => {
-    try { window.localStorage.setItem(DISMISS_KEY, "1"); } catch { }
+    try {
+      window.localStorage.setItem(DISMISS_KEY, "1");
+    } catch {
+      // Dismissal still works for this page when storage is disabled. Skip Sentry.
+    }
     setVisible(false);
   };
 

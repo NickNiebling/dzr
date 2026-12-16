@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
@@ -39,7 +40,8 @@ export async function POST(req: Request) {
     try {
       session = await vippsGetCheckoutSession(reference)
     } catch (err: any) {
-      console.error('Failed to get checkout session:', err)
+      // Missing or expired sessions are expected. Skip Sentry for a 404.
+      if (err?.status !== 404) reportRecurringError('vipps.session', 'Vipps checkout lookup failed')
     }
 
     const paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
@@ -118,7 +120,7 @@ export async function POST(req: Request) {
     // Vipps expects a 200 response
     return NextResponse.json({ received: true }, { status: 200 })
   } catch (err: any) {
-    console.error('Vipps Checkout callback error:', err)
+    reportRecurringError('renewal.callback', 'Membership payment callback failed')
     // Return 200 to prevent Vipps from retrying
     return NextResponse.json({ error: err?.message || 'Callback processing failed' }, { status: 200 })
   }

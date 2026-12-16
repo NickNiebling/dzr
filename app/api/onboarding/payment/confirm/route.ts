@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/apps/bot/services/recurringError'
 import { NextResponse } from 'next/server'
 import { getOnboardingSessionFromRequest } from '@/app/api/onboarding/_lib/session'
 import { processOnboardingPayment } from '@/app/api/onboarding/_lib/payment'
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json(result, { status: 200 })
   } catch (err: any) {
+    reportRecurringError('onboarding.confirm', 'Onboarding payment confirm failed')
     return NextResponse.json({ error: err?.message || 'Failed to confirm onboarding payment' }, { status: 500 })
   }
 }
