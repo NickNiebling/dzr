@@ -290,7 +290,9 @@ export default function StatsPage() {
               resolve()
               return
             }
-          } catch {}
+          } catch {
+            // Clipboard permissions vary by browser. Try sharing without a Sentry event.
+          }
           try {
             const file = new File([blob], filename, { type })
             const navAny: any = navigator as any
@@ -300,7 +302,9 @@ export default function StatsPage() {
               resolve()
               return
             }
-          } catch {}
+          } catch {
+            // Users can cancel sharing. Fall back to the download without a Sentry event.
+          }
           const a = document.createElement('a')
           a.href = URL.createObjectURL(blob)
           a.download = filename
@@ -312,7 +316,7 @@ export default function StatsPage() {
         }, 'image/png')
       })
     } catch {
-      // noop
+      console.error('Club stats chart export failed')
     }
   }
 

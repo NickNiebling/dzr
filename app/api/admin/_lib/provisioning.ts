@@ -137,9 +137,7 @@ export async function provisionDiscordRole(opts: {
       await lockChannel(voice.id, true)
     }
   } catch (err) {
-    if (voiceChannelId) await deleteGuildChannel(voiceChannelId).catch(() => {})
-    if (textChannelId) await deleteGuildChannel(textChannelId).catch(() => {})
-    await deleteGuildRole(role.id).catch(() => {})
+    await rollbackProvisioned({ voiceChannelId, textChannelId, roleId: role.id })
     throw err
   }
 
@@ -157,9 +155,12 @@ export async function rollbackProvisioned(created: {
   textChannelId?: string | null
   voiceChannelId?: string | null
 }) {
-  if (created.voiceChannelId) await deleteGuildChannel(created.voiceChannelId).catch(() => {})
-  if (created.textChannelId) await deleteGuildChannel(created.textChannelId).catch(() => {})
-  if (created.roleId) await deleteGuildRole(created.roleId).catch(() => {})
+  const failed: string[] = []
+  if (created.voiceChannelId) await deleteGuildChannel(created.voiceChannelId).catch(() => failed.push('voice'))
+  if (created.textChannelId) await deleteGuildChannel(created.textChannelId).catch(() => failed.push('text'))
+  if (created.roleId) await deleteGuildRole(created.roleId).catch(() => failed.push('role'))
+  // Attempt every deletion and send one Sentry event for the whole rollback.
+  if (failed.length) console.error('Discord provisioning rollback failed', failed.join(', '))
 }
 
 function isProtectedChannel(channelId: string | null | undefined, panel: any) {

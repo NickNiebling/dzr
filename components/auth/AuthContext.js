@@ -2,6 +2,7 @@
 
 'use client';
 
+import { reportRecurringError } from '@/packages/shared/recurringError';
 import React, { createContext, useState, useEffect } from 'react';
 import {
   onAuthStateChanged,
@@ -14,6 +15,7 @@ export const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
+  const [signInFailed, setSignInFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const { data: session } = useSession();
 
@@ -31,20 +33,35 @@ export const AuthProvider = ({ children }) => {
       try {
         if (auth.currentUser) return;
         if (session?.user) {
+          setSignInFailed(false);
           const resp = await fetch('/api/auth/firebase-token');
-          if (!resp.ok) return;
+          // Session expiry is normal. The token route reports server failures once.
+          if (!resp.ok) {
+            setSignInFailed(true);
+            return;
+          }
           const { customToken } = await resp.json();
           if (customToken) {
             await signInWithCustomToken(auth, customToken);
+          } else {
+            setSignInFailed(true);
+            reportRecurringError('firebase.missingToken', 'Firebase token missing from successful response');
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        setSignInFailed(true);
+        // Every browser has its own reporting window. Only report SDK configuration
+        // failures here. Network interruptions and expired sessions are expected.
+        if (['auth/invalid-custom-token', 'auth/custom-token-mismatch', 'auth/invalid-api-key'].includes(err?.code)) {
+          reportRecurringError('firebase.signIn', `Firebase session sign-in failed (${err.code})`);
+        }
+      }
     }
     bridgeSessionToFirebase();
   }, [session]);
 
   return (
-    <AuthContext.Provider value={{ currentUser, loading }}>
+    <AuthContext.Provider value={{ currentUser, loading, signInFailed }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,3 +1,4 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
@@ -61,6 +62,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ total, items, date: docId });
   } catch (err: any) {
+    reportRecurringError('teams.riders', 'Rider lookup failed')
     return NextResponse.json({ error: err?.message || 'Failed to load riders' }, { status: 500 });
   }
 }

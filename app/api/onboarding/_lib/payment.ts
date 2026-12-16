@@ -1,5 +1,6 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { vippsCapturePayment, checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
 import { updateOnboardingSession } from '@/app/api/onboarding/_lib/session'
 
@@ -24,12 +25,7 @@ export async function processOnboardingPayment(reference: string, expectedSessio
     return { status: 'forbidden', reference: cleanReference }
   }
 
-  let session: any = null
-  try {
-    session = await vippsGetCheckoutSession(cleanReference)
-  } catch {
-    // Keep processing from local record if Vipps fetch fails.
-  }
+  const session = await vippsGetCheckoutSession(cleanReference).catch(checkoutLookupFailed)
 
   const sessionState = String(session?.sessionState || '').trim()
   let paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
@@ -45,7 +41,7 @@ export async function processOnboardingPayment(reference: string, expectedSessio
       paymentState = 'CAPTURED'
       capturedAmount = captureAmount
     } catch {
-      // Leave as pending.
+      reportRecurringError('vipps.capture', 'Vipps capture failed')
     }
   }
 

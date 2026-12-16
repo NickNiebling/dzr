@@ -210,9 +210,10 @@ async function sendOneFollowUp(profile) {
   try {
     await sendFollowUpDm(discordId, text);
   } catch (err) {
-    console.warn("coach follow-up DM failed:", discordId, err?.message || err);
+    // Closed DMs are a normal user preference.
+    if (err?.code !== 50007) reportRecurringError("coachFollowUp.dm", "Coach follow-up Discord delivery failed");
   }
-  await markCoachFollowUpSent(discordId);
+  return discordId;
 }
 
 async function maybeSendCoachFollowUps(now = new Date()) {
@@ -269,23 +270,22 @@ async function runFollowUpSweep(now) {
     return { skipped: "list_failed" };
   }
 
+  const reportMarkerFailure = () => reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
   let sent = 0;
   for (const profile of due) {
+    let markerId;
     try {
-      await sendOneFollowUp(profile);
+      markerId = await sendOneFollowUp(profile);
+      if (markerId) await markCoachFollowUpSent(markerId);
       sent += 1;
-    } catch (err) {
-      reportRecurringError(`coachFollowUp.send:${profile?.discordId}`, "coach follow-up failed:", profile?.discordId, err?.message || err);
-      try {
-        await markCoachFollowUpSent(profile.discordId);
-      } catch {
-        /* ignore */
-      }
+    } catch {
+      if (markerId) reportMarkerFailure();
+      else reportRecurringError("coachFollowUp.prepare", "Coach follow-up preparation failed");
+      // Preserve the existing best-effort marker retry without sending a second DM.
+      await markCoachFollowUpSent(profile.discordId).catch(reportMarkerFailure);
     }
   }
 
-  // Every athlete in `due` is now marked as contacted, so the next tick's due list starts where
-  // this one stopped.
   if (moreDue) {
     console.log(`🚴 Coach follow-ups: ${sent}/${due.length} on ${todayKey}, more due — continuing next tick`);
     return { sent, considered: due.length, moreDue: true };

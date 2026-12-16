@@ -1,3 +1,5 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
+
 /**
  * Vipps MobilePay Checkout API Client
  * 
@@ -70,7 +72,7 @@ async function getAccessToken(): Promise<string> {
 
   const data = await resp.json().catch(() => ({} as any))
   if (!resp.ok) {
-    console.error('Vipps access token request failed:', resp.status, data)
+    // Callers report once per operation. Never send provider payloads to Sentry.
     throw new Error(data?.error_description || data?.error || `Vipps access token failed (${resp.status})`)
   }
 
@@ -130,8 +132,8 @@ async function vippsRequest<T>(path: string, init: RequestInit & { headers?: Rec
       data?.error ||
       data?.error_description ||
       (raw ? raw.slice(0, 2000) : '')
-    console.error(`Vipps API error: ${resp.status}`, details || raw)
-    throw new Error(`Vipps API failed (${resp.status})${details ? `: ${details}` : ''}`)
+    // Let callers distinguish expired sessions without logging the response twice.
+    throw Object.assign(new Error(`Vipps API failed (${resp.status})${details ? `: ${details}` : ''}`), { status: resp.status })
   }
   return (data || {}) as T
 }
@@ -212,6 +214,14 @@ export type VippsCheckoutSessionInfo = {
     phoneNumber?: string
   }
   [k: string]: any
+}
+
+// A 404 alone does not establish expiry. Keep the existing fallback for all callers.
+export function checkoutLookupFailed(err: unknown): null {
+  const missing = err instanceof Error && 'status' in err && err.status === 404
+  const key = missing ? 'vipps.session.notFound' : 'vipps.session.failed'
+  reportRecurringError(key, missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
+  return null
 }
 
 /**

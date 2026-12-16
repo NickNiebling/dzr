@@ -102,6 +102,7 @@ export default function JoinPaymentPage() {
             await refreshOnboardingStatus()
             if (!ignore) push('/join/zwift-id')
           } else if (data?.status === 'pending') {
+            // Settlement is asynchronous. Pending polls are normal and need no Sentry event.
             pollConfirmation(ref, attemptsLeft - 1)
           } else if (data?.status === 'failed') {
             setIsPolling(false)
@@ -111,6 +112,7 @@ export default function JoinPaymentPage() {
             pollConfirmation(ref, attemptsLeft - 1)
           }
         } catch {
+          // Transient network failures are retried. Report payment failures on the server only.
           if (!ignore) pollConfirmation(ref, attemptsLeft - 1)
         }
       }, 3000)

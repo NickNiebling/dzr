@@ -613,7 +613,9 @@ class RoleService {
             const roleAccess = await this.canUserGetRole(guild, userId, roleConfig);
             if (!roleAccess.canGetRole) {
               const missingRolesList = roleAccess.missingRoles.join(", ");
-              throw new Error(`You need the following roles first: ${missingRolesList}`);
+              // Missing prerequisites are normal. Reply without a Sentry event.
+              // canUserGetRole already reports failures while checking Discord.
+              return { action: "denied", message: `You need the following roles first: ${missingRolesList}` };
             }
 
             // Check if role requires approval

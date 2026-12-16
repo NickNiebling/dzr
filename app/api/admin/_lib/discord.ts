@@ -397,12 +397,14 @@ export async function createGuildRole(opts: { name: string; color?: number }) {
 
 export async function deleteGuildRole(roleId: string) {
   const { ok, status, body } = await discordRequest(`/guilds/${guildId()}/roles/${roleId}`, { method: 'DELETE' })
+  // Already deleted is a successful cleanup. No Sentry event for a missing resource.
   if (ok || status === 404) return
   throw new Error(discordErrorMessage({ ok, status, body }, 'Failed to delete Discord role') || 'Failed to delete Discord role')
 }
 
 export async function deleteGuildChannel(channelId: string) {
   const { ok, status, body } = await discordRequest(`/channels/${channelId}`, { method: 'DELETE' })
+  // Already deleted is a successful cleanup. No Sentry event for a missing resource.
   if (ok || status === 404) return
   throw new Error(discordErrorMessage({ ok, status, body }, 'Failed to delete Discord channel') || 'Failed to delete Discord channel')
 }

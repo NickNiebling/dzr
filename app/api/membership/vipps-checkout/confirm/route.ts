@@ -1,7 +1,8 @@
+import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { vippsGetCheckoutSession, vippsCapturePayment } from '@/app/api/membership/vippsClient'
+import { checkoutLookupFailed, vippsGetCheckoutSession, vippsCapturePayment } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 
 export const dynamic = 'force-dynamic'
@@ -29,13 +30,7 @@ export async function GET(req: Request) {
     const local = localSnap.exists ? (localSnap.data() || {}) as any : {}
 
     // Get session info from Vipps
-    let session: any = null
-    try {
-      session = await vippsGetCheckoutSession(reference)
-    } catch (err: any) {
-      // Session might not exist or be expired
-      console.error('Failed to get checkout session:', err)
-    }
+    const session = await vippsGetCheckoutSession(reference).catch(checkoutLookupFailed)
 
     const sessionState = String(session?.sessionState || '').trim()
     let paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
@@ -53,8 +48,8 @@ export async function GET(req: Request) {
         paymentState = 'CAPTURED'
         capturedAmount = captureAmount
         console.log(`Auto-capture successful for ${reference}`)
-      } catch (err: any) {
-        console.error(`Auto-capture failed for ${reference}:`, err?.message || err)
+      } catch {
+        reportRecurringError('vipps.capture', 'Vipps capture failed')
         // Continue - user can retry or capture manually
       }
     }
@@ -162,7 +157,7 @@ export async function GET(req: Request) {
       status: 'succeeded' 
     }, { status: 200 })
   } catch (err: any) {
-    console.error('Vipps Checkout confirm error:', err)
+    reportRecurringError('renewal.confirm', 'Membership payment confirm failed')
     return NextResponse.json({ error: err?.message || 'Confirm failed' }, { status: 500 })
   }
 }
