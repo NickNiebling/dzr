@@ -33,10 +33,10 @@ export async function GET(req: Request) {
     let session: any = null
     try {
       session = await vippsGetCheckoutSession(reference)
-    } catch (err: any) {
-      // Session might not exist or be expired
-      // Missing or expired sessions are expected. Skip Sentry for a 404.
-      if (err?.status !== 404) reportRecurringError('vipps.session', 'Vipps checkout lookup failed')
+    } catch (err) {
+      // A 404 alone does not establish that the checkout expired.
+      const missing = err instanceof Error && 'status' in err && err.status === 404
+      reportRecurringError('vipps.session', missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
     }
 
     const sessionState = String(session?.sessionState || '').trim()

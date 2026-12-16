@@ -288,13 +288,13 @@ test('without a memberRoleId setting, the join login still adds the community me
   assert.equal(f.state.roles.has('verified'), false);
 });
 
-test('expired checkout stays quiet, unexpected lookup and capture failures report without payment details', async () => {
+test('checkout 404, lookup and capture failures report without payment details', async () => {
   const f = createJoinFixture();
   const { payment, sessionId, vipps } = loadOnboardingModules(f);
   const confirm = () => payment.processOnboardingPayment('test', sessionId);
   vipps.vippsGetCheckoutSession = async () => { throw Object.assign(new Error('private'), { status: 404 }); };
   assert.equal((await confirm()).status, 'pending');
-  assert.deepEqual(f.state.failures, []);
+  assert.deepEqual(f.state.failures, [['vipps.session', 'Vipps checkout lookup failed (404)']]);
 
   vipps.vippsGetCheckoutSession = async () => { throw new Error('private'); };
   assert.equal((await confirm()).status, 'pending');
@@ -302,6 +302,7 @@ test('expired checkout stays quiet, unexpected lookup and capture failures repor
   vipps.vippsCapturePayment = async () => { throw new Error('private'); };
   assert.equal((await confirm()).status, 'pending');
   assert.deepEqual(f.state.failures, [
+    ['vipps.session', 'Vipps checkout lookup failed (404)'],
     ['vipps.session', 'Vipps checkout lookup failed'],
     ['vipps.capture', 'Vipps capture failed'],
   ]);

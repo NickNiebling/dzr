@@ -79,6 +79,7 @@ export default function TeamManagementPage() {
   const [searchInputs, setSearchInputs] = useState<Record<string, string>>({}); // roleId -> search query
   const [searchResults, setSearchResults] = useState<Record<string, RiderRow[]>>({});
   const [searchLoading, setSearchLoading] = useState<Record<string, boolean>>({});
+  const [statsUnavailable, setStatsUnavailable] = useState(false);
   const [dataFailed, setDataFailed] = useState(false);
   const [dataLoading, setDataLoading] = useState<boolean>(false);
   const [removeLoading, setRemoveLoading] = useState<Record<string, boolean>>({});
@@ -93,15 +94,19 @@ export default function TeamManagementPage() {
     const load = async () => {
       try {
         setDataLoading(true);
-        const [ridersRes, rolesRes] = await Promise.all([
-          fetch('/api/stats/riders?limit=10000'),
-          fetch('/api/stats/captain-roles', { cache: 'no-store' }),
-        ]);
-        if (!ridersRes.ok || !rolesRes.ok) throw new Error('Team data unavailable');
-        const ridersJson = await ridersRes.json();
+        // Statistics are optional. Discord membership and role controls must remain usable.
+        const stats = fetch('/api/stats/riders?limit=10000')
+          .then(async res => res.ok ? (await res.json())?.items : null)
+          .catch(() => null);
+        const rolesRes = await fetch('/api/stats/captain-roles', { cache: 'no-store' });
+        if (!rolesRes.ok) throw new Error('Team data unavailable');
         const rolesJson = await rolesRes.json();
         if (!cancelled) {
-          setRiders(Array.isArray(ridersJson?.items) ? ridersJson.items : []);
+          void stats.then(items => {
+            if (cancelled) return;
+            setStatsUnavailable(!Array.isArray(items));
+            setRiders(Array.isArray(items) ? items : []);
+          });
           const roles: { roleId: string; roleName?: string; zwiftIds?: string[] }[] = rolesJson?.roles || [];
           setCaptainRoles(
             roles.map(r => ({ roleId: String(r.roleId), roleName: r.roleName || String(r.roleId), zwiftIds: Array.isArray(r.zwiftIds) ? r.zwiftIds.map(String) : [] }))
@@ -193,6 +198,7 @@ export default function TeamManagementPage() {
       <Divider my={6} />
 
       <Heading size="md" mb={2}>Team setup</Heading>
+      {statsUnavailable && <Text color="orange.300">Rider statistics unavailable. You can still manage team members.</Text>}
       {dataLoading && (<Text color='whiteAlpha.700' mb={2}>Loading…</Text>)}
       <Text color='whiteAlpha.900' mb={3}>
         Team creation and metadata edits are now managed in the Admin Role Management UI.

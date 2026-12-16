@@ -50,11 +50,11 @@ export const AuthProvider = ({ children }) => {
         }
       } catch (err) {
         setSignInFailed(true);
-        // Navigation and offline clients can interrupt login. Skip these transient failures.
-        if (err?.name === 'AbortError' || err?.code === 'auth/network-request-failed' ||
-            (err instanceof TypeError && !navigator.onLine)) return;
-        const code = /^auth\/[a-z-]+$/.test(err?.code) ? err.code : 'unknown';
-        reportRecurringError('firebase.signIn', `Firebase session sign-in failed (${code})`);
+        // Every browser has its own reporting window. Only report SDK configuration
+        // failures here. Network interruptions and expired sessions are expected.
+        if (['auth/invalid-custom-token', 'auth/custom-token-mismatch', 'auth/invalid-api-key'].includes(err?.code)) {
+          reportRecurringError('firebase.signIn', `Firebase session sign-in failed (${err.code})`);
+        }
       }
     }
     bridgeSessionToFirebase();

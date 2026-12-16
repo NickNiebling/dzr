@@ -210,9 +210,10 @@ async function sendOneFollowUp(profile) {
   try {
     await sendFollowUpDm(discordId, text);
   } catch (err) {
-    console.warn("coach follow-up DM failed:", discordId, err?.message || err);
+    // Closed DMs are a normal user preference.
+    if (err?.code !== 50007) reportRecurringError("coachFollowUp.dm", "Coach follow-up Discord delivery failed");
   }
-  await markCoachFollowUpSent(discordId);
+  return discordId;
 }
 
 async function maybeSendCoachFollowUps(now = new Date()) {
@@ -271,20 +272,20 @@ async function runFollowUpSweep(now) {
 
   let sent = 0;
   for (const profile of due) {
+    let markerId;
     try {
-      await sendOneFollowUp(profile);
+      markerId = await sendOneFollowUp(profile);
+      if (markerId) await markCoachFollowUpSent(markerId);
       sent += 1;
-    } catch (err) {
-      let markFailed = false;
+    } catch {
+      if (markerId) reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
+      else reportRecurringError("coachFollowUp.prepare", "Coach follow-up preparation failed");
+      // Preserve the existing best-effort marker retry without sending a second DM.
       try {
         await markCoachFollowUpSent(profile.discordId);
       } catch {
-        markFailed = true;
+        reportRecurringError("coachFollowUp.mark", "Coach follow-up contact marker failed");
       }
-      // A single outage can affect every profile in this batch.
-      reportRecurringError("coachFollowUp.send", markFailed
-        ? "Coach follow-up and contact marker failed"
-        : "Coach follow-up failed");
     }
   }
 

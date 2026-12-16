@@ -29,11 +29,9 @@ export async function processOnboardingPayment(reference: string, expectedSessio
   try {
     session = await vippsGetCheckoutSession(cleanReference)
   } catch (err) {
-    // A checkout may have expired. A missing session alone needs no Sentry event.
-    if (!(err instanceof Error && 'status' in err && err.status === 404)) {
-      reportRecurringError('vipps.session', 'Vipps checkout lookup failed')
-    }
-    // Keep processing from local record if Vipps fetch fails.
+    // A 404 alone does not establish that the checkout expired.
+    const missing = err instanceof Error && 'status' in err && err.status === 404
+    reportRecurringError('vipps.session', missing ? 'Vipps checkout lookup failed (404)' : 'Vipps checkout lookup failed')
   }
 
   const sessionState = String(session?.sessionState || '').trim()
