@@ -156,11 +156,11 @@ async function sendFollowUpDm(discordId, text) {
 
 async function sendOneFollowUp(profile) {
   const discordId = String(profile.discordId || "").trim();
-  if (!discordId) return;
+  if (!discordId) return "skipped";
   const eligible = await intervals.hasClubMemberRole(discordId);
-  if (!eligible) return;
+  if (!eligible) return "skipped";
   const connected = await intervals.isConnected(discordId);
-  if (!connected) return;
+  if (!connected) return "skipped";
 
   let activities = [];
   try {
@@ -209,11 +209,12 @@ async function sendOneFollowUp(profile) {
   const text = await generateFollowUpText({ profile, activities, notesBlock, goalsBlock, calendarBlock, username });
   try {
     await sendFollowUpDm(discordId, text);
+    return "sent";
   } catch (err) {
     // Closed DMs are a normal user preference.
     if (err?.code !== 50007) reportRecurringError("coachFollowUp.dm", "Coach follow-up Discord delivery failed");
+    return "failed";
   }
-  return discordId;
 }
 
 async function maybeSendCoachFollowUps(now = new Date()) {
@@ -275,9 +276,12 @@ async function runFollowUpSweep(now) {
   for (const profile of due) {
     let markerId;
     try {
-      markerId = await sendOneFollowUp(profile);
-      if (markerId) await markCoachFollowUpSent(markerId);
-      sent += 1;
+      const outcome = await sendOneFollowUp(profile);
+      if (outcome === "skipped") continue;
+      if (outcome === "sent") sent += 1;
+      // Preserve the cooldown for failed attempts independently of the delivery count.
+      markerId = String(profile.discordId).trim();
+      await markCoachFollowUpSent(markerId);
     } catch {
       if (markerId) reportMarkerFailure();
       else reportRecurringError("coachFollowUp.prepare", "Coach follow-up preparation failed");
