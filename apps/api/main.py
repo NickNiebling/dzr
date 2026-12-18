@@ -198,7 +198,10 @@ def _get_club_member_zwift_ids(force_refresh: bool = False) -> set[str]:
 
     return _remember_club_member_zwift_ids(club_member_zwift_ids, role_id, now)
 
-CONTENT_API_KEY = os.getenv("CONTENT_API_KEY", "your_content_api_key")
+# No default: an unset key rejects every request (verify_api_key requires a non-empty key).
+CONTENT_API_KEY = os.getenv("CONTENT_API_KEY", "").strip()
+if not CONTENT_API_KEY:
+    print("[ERROR] CONTENT_API_KEY is not set. All API-key routes will return 401.")
 ZWIFT_CLUB_ID = os.getenv("ZWIFT_CLUB_ID", "")  # Optional default for roster refresh
 ZWIFTPOWER_CLUB_ID = os.getenv("ZWIFTPOWER_CLUB_ID", "")  # ZwiftPower team/club id for roster refresh (required)
 

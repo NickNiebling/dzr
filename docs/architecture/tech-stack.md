@@ -71,7 +71,7 @@ The browser executes React components and client SDKs; it does not run Node.js, 
 
 Firestore and Storage are managed services, not processes running inside Vercel. Firebase client configuration is public; the Admin SDK and private credentials stay on servers. The diagram's Firebase boxes represent DZR's configured services/data and remain blue. Third-party APIs such as Discord are red in the [runtime overview](overview.md#runtime-collaboration-what-actually-calls-what).
 
-Member calendar and Coach settings use server APIs. The browser Firestore edge is specifically the existing shop/ZRL path, governed by Firestore rules. The server routes also integrate with the Flask API and external providers; those requests are expanded in the [runtime overview](overview.md) and feature guides instead of repeating them here.
+Member calendar and Coach settings use server APIs. The browser Firestore edge is specifically the existing ZRL path, governed by Firestore rules. The server routes also integrate with the Flask API and external providers; those requests are expanded in the [runtime overview](overview.md) and feature guides instead of repeating them here.
 
 Evidence: [root package](../../package.json), [root lockfile](../../package-lock.json), [.nvmrc](../../.nvmrc), [providers](../../app/providers.tsx), [AuthContext](../../components/auth/AuthContext.js), [Firebase client](../../app/utils/firebaseConfig.js), [Firebase Admin setup](../../app/utils/firebaseAdminConfig.js), [Next configuration](../../next.config.mjs).
 
@@ -153,7 +153,7 @@ Evidence: [bot package](../../apps/bot/package.json), [bot lockfile](../../apps/
 | ▲ Vercel | Root Next.js site, server components and HTTP routes | React UI and NextAuth/Firebase client libraries delivered to the browser |
 | ⧉ Render | Persistent Node.js bot process; club and optional Coach Discord clients | No additional DZR browser bundle; Discord clients and the website provide user interfaces |
 | ⏩ Google Cloud Run | Python Flask integration/job API, documented service `zwiftpower` | No separate DZR browser bundle; website and bot are API clients |
-| 🔥 Firebase / Google Cloud | Firestore, Firebase Auth and Storage | Firebase Web SDK for Auth and legacy shop/ZRL; newer data features use DZR server APIs |
+| 🔥 Firebase / Google Cloud | Firestore, Firebase Auth and Storage | Firebase Web SDK for Auth and legacy ZRL; newer data features use DZR server APIs |
 | 🐙 GitHub | Source and 🛠️ Actions validation workflows | Developer repository/PR interface; not a production DZR client runtime |
 
 The [operations guide](operations.md) separates checked-in deployment evidence from provider-dashboard settings that remain unverified. The root [README](../../README.md) keeps installation and configuration instructions; the [Mermaid skill](../../.agents/skills/mermaid-architecture/SKILL.md) keeps the icon legend.

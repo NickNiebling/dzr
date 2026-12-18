@@ -1,5 +1,6 @@
 import { postLatestSeriesDiscord } from '@/app/lib/seriesDiscord'
 import { seriesIdFromDiscord } from '@/app/lib/seriesSchedule'
+import { requireAdminOrCron } from '@/app/api/admin/_lib/auth'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -9,6 +10,8 @@ export const runtime = 'nodejs'
  * The weekly cron that calls this should be turned off. Apply on /admin/events posts the new race.
  */
 export async function POST(req: Request) {
+  const auth = await requireAdminOrCron(req)
+  if ('error' in auth && auth.error) return auth.error
   const seriesId = seriesIdFromDiscord(req.headers.get('raceseries'))
   if (!seriesId) return new Response('Invalid or missing race series', { status: 400 })
   const raceSeries = seriesId === 'after-party' ? 'DZR After Party' : 'The Zwifty Fifty'

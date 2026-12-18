@@ -11,7 +11,10 @@ export async function GET(req: Request) {
 			return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 		}
 		const discordId = (token as any).discordId as string;
-		const email = ((token as any).email as string | undefined) || undefined;
+		// Link by email only when Discord confirmed it. Otherwise anyone could claim another member's email.
+		const email = (token as any).emailVerified === true
+			? (((token as any).email as string | undefined) || undefined)
+			: undefined;
 		const authAdmin = admin.auth();
 		const db = adminDb;
 

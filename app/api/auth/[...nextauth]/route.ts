@@ -1,6 +1,7 @@
 import NextAuth from "next-auth";
 import DiscordProvider from "next-auth/providers/discord";
 import { ADMIN_ROLE_ID, COLLECTIONS, DISCORD_GUILD_ID_DEFAULT, VERIFIED_MEMBER_ROLE_ID } from "@/app/lib/sharedConstants";
+import { fetchMemberRolesViaBot } from "@/app/lib/discordMemberRoles";
 
 const DISCORD_GUILD_ID = (process.env.DISCORD_GUILD_ID || DISCORD_GUILD_ID_DEFAULT) as string;
 const REQUIRED_ROLE_ID = (process.env.DISCORD_REQUIRED_ROLE_ID || VERIFIED_MEMBER_ROLE_ID) as string;
@@ -21,21 +22,6 @@ async function fetchMemberRoles(accessToken: string): Promise<string[] | null> {
 	if (res.status === 404) return [];
 	if (!res.ok) {
 		console.error(`[auth] discord member lookup failed status=${res.status}`);
-		return null;
-	}
-	const data = await res.json();
-	return Array.isArray(data?.roles) ? data.roles : [];
-}
-
-async function fetchMemberRolesViaBot(discordId: string): Promise<string[] | null> {
-	const botToken = String(process.env.DISCORD_BOT_TOKEN || "").trim();
-	if (!botToken || !discordId) return null;
-	const res = await fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
-		headers: { Authorization: `Bot ${botToken}` },
-	});
-	if (res.status === 404) return [];
-	if (!res.ok) {
-		console.error(`[auth] bot member lookup failed status=${res.status}`);
 		return null;
 	}
 	const data = await res.json();
@@ -143,6 +129,8 @@ const handler = NextAuth({
 			}
 			if (profile && (profile as any).email) {
 				token.email = (profile as any).email as string;
+				// Discord lets accounts set an email without confirming it. Only a confirmed one may link accounts.
+				token.emailVerified = (profile as any).verified === true;
 			}
 			return token;
 		},

@@ -2,6 +2,8 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
 import { QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { secretMatches } from '@/app/lib/sharedSecret';
+import { postDiscordChannelMessage } from '@/app/lib/discordChannelMessage';
 
 type Rider = {
   id: string;
@@ -32,13 +34,15 @@ function isAuthenticated(request: Request): boolean {
   // Decode the Base64 username:password
   const base64Credentials = authHeader.split(' ')[1];
   const credentials = Buffer.from(base64Credentials, 'base64').toString('utf-8');
-  const [username, password] = credentials.split(':');
+  const sep = credentials.indexOf(':');
+  const username = sep >= 0 ? credentials.slice(0, sep) : credentials;
+  const password = sep >= 0 ? credentials.slice(sep + 1) : '';
 
   // Validate against environment variables
-  return (
-    username === process.env.API_USERNAME &&
-    password === process.env.API_PASSWORD
-  );
+  // Both checks always run, in constant time. Unset env vars never match.
+  const userOk = secretMatches(username, process.env.API_USERNAME);
+  const passOk = secretMatches(password, process.env.API_PASSWORD);
+  return userOk && passOk;
 }
 
 export async function POST(request: Request) {
@@ -159,29 +163,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: 'No updates to send.' });
     }
 
-    const response = await fetch(
-      `https://www.dzrracingseries.com/api/discord-bot/sendMessage`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ channelId, messageContent, userIds: Array.from(mentionUserIds) }),
-      }
-    );
+    const sent = await postDiscordChannelMessage({
+      channelId,
+      content: messageContent,
+      userIds: Array.from(mentionUserIds),
+    });
 
-    if (response.ok) {
+    if (sent.ok) {
       return NextResponse.json({
         success: true,
         message: 'Updates sent to Discord successfully!',
       });
-    } else {
-      const errorData = await response.json();
-      return NextResponse.json(
-        { success: false, error: errorData },
-        { status: response.status }
-      );
     }
+    return NextResponse.json({ success: false, error: sent.error }, { status: sent.status });
   } catch (error: any) {
     console.error('Error fetching updates or sending message:', error);
     return NextResponse.json(

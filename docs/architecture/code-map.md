@@ -34,7 +34,7 @@ flowchart TB
     lib -->|Import| shared["📦 packages/shared logic"]
     routes -->|Invoke| adapters["📦 Firebase, Discord and<br/>Flask adapters"]
     lib -->|Invoke| adapters
-    ui -->|Legacy shop and ZRL<br/>calls| client["🔥 Firebase client SDK"]
+    ui -->|Legacy ZRL<br/>calls| client["🔥 Firebase client SDK"]
     classDef default fill:#eff6ff,stroke:#1d4ed8,color:#1f2328
     classDef external fill:#fff1f2,stroke:#b91c1c,color:#1f2328
     linkStyle default stroke:#1d4ed8

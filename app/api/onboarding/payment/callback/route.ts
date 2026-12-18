@@ -1,15 +1,14 @@
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { processOnboardingPayment } from '@/app/api/onboarding/_lib/payment'
+import { isVippsCallbackAuthorized } from '@/app/lib/sharedSecret'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 export async function POST(req: Request) {
   try {
-    const authHeader = req.headers.get('authorization') || ''
-    const expectedToken = process.env.VIPPS_CALLBACK_TOKEN || 'dzr-callback-token'
-    if (authHeader !== expectedToken && authHeader !== `Bearer ${expectedToken}`) {
+    if (!isVippsCallbackAuthorized(req.headers.get('authorization'))) {
       // Always return 200 to avoid Vipps retry storms.
       return NextResponse.json({ received: true }, { status: 200 })
     }

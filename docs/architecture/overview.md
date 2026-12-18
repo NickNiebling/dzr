@@ -142,7 +142,7 @@ flowchart TB
 
 The service bearer key is `CONTENT_API_KEY`. Arrows identify the recipient of each request. Gateway event delivery back to the bot is expanded in the [bot event diagram](bot-automation.md#discord-event-handling-which-subsystem-receives-an-event). The [technology stack](tech-stack.md) expands shared persistence and execution zones. All three runtimes read/write Firestore with Admin SDKs; Flask uses Application Default Credentials. See [data ownership](data.md) for their different write responsibilities.
 
-The website contains public pages, `/join`, `/members-zone`, `/admin` and `/api/**`. It calls Discord directly for several operations; a route named `/api/discord-bot/...` does not imply a call to the Render process. Its member calendar and Coach settings use server routes, while older shop and ZRL components access Firestore from the browser.
+The website contains public pages, `/join`, `/members-zone`, `/admin` and `/api/**`. It calls Discord directly for several operations; a route named `/api/discord-bot/...` does not imply a call to the Render process. Its member calendar and Coach settings use server routes, while older ZRL components access Firestore from the browser.
 
 The bot keeps Discord gateway connections open and owns a minute scheduler. Coach is an optional second Discord client, not a fourth deployed service. The Flask API brokers credentialed race integrations, content scheduling and roster jobs. Its former human admin pages return `410`; administration is on the website.
 

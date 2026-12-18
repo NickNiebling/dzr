@@ -5,6 +5,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { fetchClubdata, ClubData } from '@/app/utils/fetchZPdata';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
 
+const DZR_CLUB_ID = '11939';
+
 /**
  * GET /api/zr/[club]
  * Fetches the club data and stores it in Firestore under:
@@ -22,6 +24,11 @@ export async function GET(request: NextRequest, props: { params: Promise<{ club:
 
   if (!club) {
     return NextResponse.json({ error: 'Missing club ID' }, { status: 400 });
+  }
+
+  // The daily snapshot is the DZR club only. Any other ID would overwrite it with another club's data.
+  if (club !== DZR_CLUB_ID) {
+    return NextResponse.json({ error: 'Unknown club ID' }, { status: 404 });
   }
 
   // Fetch club data
@@ -49,7 +56,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ club:
     console.log(`Data stored in Firestore: club_stats/${dateId}`);
   } catch (err) {
     console.error('Error saving data to Firestore:', err);
-    return NextResponse.json({ error: 'Failed to save data', details: String(err) }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to save data' }, { status: 500 });
   }
 
   const res = NextResponse.json('Data saved', { status: 200 });

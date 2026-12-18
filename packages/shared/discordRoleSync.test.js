@@ -275,6 +275,7 @@ test('a paid member can still sign in before linking Zwift or obtaining Verified
     },
     '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
     '@/packages/shared/coach/membership': require('./coach/membership'),
+    '@/app/lib/discordMemberRoles': { fetchMemberRolesViaBot: async () => [...f.state.roles] },
   }, {
     process: { env: f.env }, console: f.quietConsole,
     fetch: async () => ({ ok: true, json: async () => ({ roles: [...f.state.roles] }) }),

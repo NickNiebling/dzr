@@ -1,4 +1,5 @@
 import { reportRecurringError } from '@/packages/shared/recurringError'
+import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
     const merchantInfo = {
       returnUrl,
       callbackUrl,
-      callbackAuthorizationToken: process.env.VIPPS_CALLBACK_TOKEN || 'dzr-callback-token',
+      callbackAuthorizationToken: vippsCallbackToken(),
     }
 
     const session = await vippsCreateCheckoutSession({

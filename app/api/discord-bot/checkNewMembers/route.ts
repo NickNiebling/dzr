@@ -1,8 +1,13 @@
 // app/api/discord-bot/checkNewMembers/route.ts
 import { NextResponse } from 'next/server';
 import axios from 'axios';
+import { requireAdminOrCron } from '@/app/api/admin/_lib/auth';
+import { postDiscordChannelMessage } from '@/app/lib/discordChannelMessage';
 
 export async function POST(request: Request) {
+  const auth = await requireAdminOrCron(request);
+  if ('error' in auth && auth.error) return auth.error;
+
   const botToken = process.env.DISCORD_BOT_TOKEN;
   const channelId = '1196470145493774446';
   const guildId = process.env.DISCORD_GUILD_ID;
@@ -47,15 +52,13 @@ export async function POST(request: Request) {
       const memberMentions = newMembers.map((member: any) => `<@${member.user.id}>`).join(', ');
       const messageContent = `A very warm welcome to our new members who joined last week 🎉🎉\n ${memberMentions}!`;
 
-      const response = await fetch(`https://www.dzrracingseries.com/api/discord-bot/sendMessage`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ channelId, messageContent }),
+      const sent = await postDiscordChannelMessage({
+        channelId,
+        content: messageContent,
       });
-  
-      const data = await response.json();
+      if (!sent.ok) {
+        return NextResponse.json({ success: false, error: sent.error }, { status: sent.status });
+      }
 
       return NextResponse.json({ success: true, message: 'Message sent!' });
     } else {

@@ -28,6 +28,8 @@ const KMS_ROLE_ID = '1413793742808416377';
 export async function GET(req: Request) {
   try {
     const token = await getToken({ req: req as any, secret: process.env.NEXTAUTH_SECRET });
+    // The signup list holds names and Zwift IDs, so members only.
+    if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const discordId = (token as any)?.discordId as string | undefined;
 
     // Determine signups from Discord role membership

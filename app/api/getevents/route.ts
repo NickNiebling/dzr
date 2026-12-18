@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
 import { loadUpcomingDzrEvents } from '@/app/lib/zwiftPublicEvents';
+import { requireAdminOrCron } from '@/app/api/admin/_lib/auth';
+import { postDiscordChannelMessage } from '@/app/lib/discordChannelMessage';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+  const auth = await requireAdminOrCron(request);
+  if ('error' in auth && auth.error) return auth.error;
+
   const { searchParams } = new URL(request.url);
   const eventName = searchParams.get("eventName");
   const channelId = searchParams.get("channelId");
@@ -24,13 +31,7 @@ export async function GET(request: Request) {
 
     const messageContent = `Link til næste ${matchedEvent.name}: ${matchedEvent.url}`;
 
-    const responseBot = await fetch(`https://www.dzrracingseries.com/api/discord-bot/sendMessage`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ channelId, messageContent }),
-    });
+    const responseBot = await postDiscordChannelMessage({ channelId, content: messageContent });
 
     if (!responseBot.ok) {
       return NextResponse.json({ error: 'Failed to send message to Discord' }, { status: 500 });

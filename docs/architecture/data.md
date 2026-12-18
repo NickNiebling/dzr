@@ -91,7 +91,7 @@ Coach notes and calendar entries are subcollections beneath Discord-ID parents. 
 | `ladder_bot` | Bot Ladder store | Teams, rider cache and posted IDs; local memory backed by serialized JSON documents |
 | `quiz_leaderboard` | Bot Zwift route quiz | One score per Discord user: correct +1, wrong −1; client access denied |
 | `streaming_bot` | Bot streaming store | Member/channel mappings, hashed keys, discovery schedules/deadlines, search budget, announcement receipts and IT alerts; client access denied; [lifecycle](streaming.md#durable-delivery-and-lifecycle) |
-| `orders`, `teams`, `riders` | Legacy browser shop and ZRL components | Firebase Auth plus Firestore rules, not NextAuth role claims alone |
+| `teams`, `riders` | Legacy browser ZRL components | Firebase Auth plus Firestore rules, not NextAuth role claims alone |
 | Firebase Storage series logos | Website `eventSeries` via Admin Storage SDK | Served by website logo route; separate from Firestore documents |
 
 Key adapters: [website Firebase Admin](../../app/utils/firebaseAdminConfig.js), [browser Firebase](../../app/utils/firebaseConfig.js), [bot Firebase](../../apps/bot/services/firebase.js), [Flask Firebase](../../apps/api/firebase.py). Storage logo writes are in [eventSeries](../../app/lib/eventSeries.ts). This map selects important collections; it is not an exhaustive data dictionary.
@@ -178,6 +178,6 @@ flowchart TB
 
 ## Client rules versus feature ownership
 
-[firestore.rules](../../firestore.rules) governs browser SDK access. Admin SDKs bypass those rules and rely on server route/tool checks. The client permits authenticated reads/writes for `orders`, `teams` and `riders`; `users` permits authenticated reads and writes only when `request.auth.uid == userId`. Because `users/{discordId}` may have a different Firebase UID, do not assume that browser writes to that document succeed.
+[firestore.rules](../../firestore.rules) governs browser SDK access. Admin SDKs bypass those rules and rely on server route/tool checks. The client permits authenticated reads/writes for `teams` and `riders`, and denies `orders` (left over from the removed shop); `users` permits authenticated reads and writes only when `request.auth.uid == userId`. Because `users/{discordId}` may have a different Firebase UID, do not assume that browser writes to that document succeed.
 
 Coach/membership/calendar/Ladder client access is explicitly denied; other unmatched collections are denied by default. Stored expiry fields, encryption and application-level ownership are separate mechanisms. Index definitions are in [firestore.indexes.json](../../firestore.indexes.json), with deployment pointers in [firebase.json](../../firebase.json); live rule, index and TTL configuration needs separate verification.

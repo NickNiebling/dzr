@@ -1,6 +1,7 @@
 import { reportRecurringError } from '@/packages/shared/recurringError'
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
+import { getToken } from 'next-auth/jwt';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
 
 type RoleDef = { roleId: string; roleName?: string; teamCaptainId?: string | boolean | null; raw?: any };
@@ -30,7 +31,10 @@ async function fetchAllGuildMembers(guildId: string, botToken: string) {
   return members;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  // Rosters and Zwift IDs are for signed-in members only.
+  const session = await getToken({ req: req as any, secret: process.env.NEXTAUTH_SECRET });
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const guildId = process.env.DISCORD_GUILD_ID as string;
     const botToken = process.env.DISCORD_BOT_TOKEN as string;

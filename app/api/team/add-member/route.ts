@@ -1,6 +1,7 @@
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { isAdminNow } from '@/app/lib/discordMemberRoles';
 import { adminDb } from '@/app/utils/firebaseAdminConfig';
 import { HOLDKAPTAJN_ROLE_ID } from '@/app/lib/sharedConstants';
 
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
 
     const requesterDiscordId = String((token as any)?.discordId || '');
     const roles = (token as any)?.roles as string[] | undefined;
-    const isAdmin = Boolean((token as any)?.isAdmin);
+    const isAdmin = await isAdminNow(token);
     if (!isAdmin && (!Array.isArray(roles) || !roles.includes(HOLDKAPTAJN_ROLE_ID))) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
