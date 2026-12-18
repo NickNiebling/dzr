@@ -1,6 +1,7 @@
 // Load before Discord, Express and other application modules.
 require("dotenv").config();
 const Sentry = require("@sentry/node");
+const { prepareSentryEvent } = require("./services/sentryEvent");
 const constants = require("./constants.json");
 const environment = process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV
   || (process.env.RENDER === "true" ? "production" : "development");
@@ -17,11 +18,7 @@ Sentry.init({
     genAI: { inputs: false, outputs: false }, queues: false,
   },
   maxBreadcrumbs: 0,
-  // Console arguments can contain raw OAuth/payment responses outside dataCollection.
-  beforeSend(event) {
-    if (event.logger === "console" && event.extra) delete event.extra.arguments;
-    return event;
-  },
+  beforeSend: prepareSentryEvent,
   integrations: [
     Sentry.captureConsoleIntegration({ levels: ["error"] }),
     // Preserve Node's fatal rejection behavior after Sentry flushes the error.
