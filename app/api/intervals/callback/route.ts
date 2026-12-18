@@ -58,7 +58,7 @@ export async function GET(req: Request) {
     })
     const tokenBody = await tokenRes.json().catch(() => null)
     if (!tokenRes.ok || !tokenBody?.access_token) {
-      console.error('intervals token exchange failed', tokenRes.status, tokenBody)
+      console.error(`Intervals token exchange failed (HTTP ${tokenRes.status})`)
       return errorRedirect(req, 'token_exchange_failed')
     }
 

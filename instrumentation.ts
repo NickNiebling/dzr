@@ -1,3 +1,4 @@
+import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
 
@@ -18,14 +19,9 @@ export function register() {
     },
     maxBreadcrumbs: 0,
     beforeSend(event) {
-      if (event.logger === 'console') {
-        // Node writes this experimental warning through console.error.
-        if (event.message && vmLoaderWarning.test(event.message)) return null
-
-        // Console arguments can contain raw OAuth/payment responses outside dataCollection.
-        if (event.extra) delete event.extra.arguments
-      }
-      return event
+      // Node writes this experimental warning through console.error.
+      if (event.logger === 'console' && event.message && vmLoaderWarning.test(event.message)) return null
+      return prepareSentryEvent(event)
     },
     integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
     initialScope: { tags: { service: 'website' } },

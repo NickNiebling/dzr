@@ -1,3 +1,4 @@
+import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
 
@@ -15,11 +16,7 @@ Sentry.init({
     genAI: { inputs: false, outputs: false }, queues: false,
   },
   maxBreadcrumbs: 0,
-  // Console arguments can contain raw OAuth/payment responses outside dataCollection.
-  beforeSend(event) {
-    if (event.logger === 'console' && event.extra) delete event.extra.arguments
-    return event
-  },
+  beforeSend: prepareSentryEvent,
   integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
   initialScope: { tags: { service: 'website-browser' } },
 })
