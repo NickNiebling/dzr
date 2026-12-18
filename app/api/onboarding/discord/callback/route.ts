@@ -84,7 +84,8 @@ export async function GET(req: Request) {
         body: JSON.stringify({ access_token: accessToken }),
       })
       if (!joinRes.ok && joinRes.status !== 204) {
-        console.error(`[onboarding] guild join failed: status=${joinRes.status}`)
+        const joinErr = await joinRes.text().catch(() => '')
+        console.error(`[onboarding] guild join failed: status=${joinRes.status} body=${joinErr}`)
       }
     } else {
       console.warn('[onboarding] guild join skipped: missing DISCORD_GUILD_ID or DISCORD_ONBOARDING_BOT_TOKEN')

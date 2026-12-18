@@ -22,7 +22,8 @@ test("real exceptions and chains retain their types and values", () => {
   }
 });
 
-test("console messages without a stack omit additional arguments", () => {
-  const event = { logger: "console", message: "Failed secret", extra: { arguments: ["Failed", "secret"] } };
-  assert.deepEqual(prepareSentryEvent(event), { logger: "console", message: "Failed", extra: {} });
+test("console messages without a stack keep the complete joined message", () => {
+  const message = "Lookup failed 503 Service unavailable";
+  const event = { logger: "console", message, extra: { arguments: ["Lookup failed", 503, "Service unavailable"] } };
+  assert.deepEqual(prepareSentryEvent(event), { logger: "console", message, extra: {} });
 });
