@@ -33,11 +33,24 @@ test("bot captures existing error logs and Express failures without network deli
   await new Promise(resolve => server.once("listening", resolve));
   try {
     console.error("test handled error", new Error("test logged failure"), { Authorization: "Bearer fake-console-token", access_token: "fake-console-token" });
+    const message = 'Unable to fetch data for ID=${zwiftId}. Status: 400';
+    console.error(message);
+    console.error("Coach session flush failed:", "Connection timed out");
+    Sentry.captureMessage("Ladder session lookup failed");
     console.warn("test warning should stay local");
     const response = await fetch(`http://127.0.0.1:${server.address().port}/failure?secret=private-query`, { headers: { Authorization: "Bearer private-token" } });
     assert.equal(response.status, 500);
     await Sentry.flush(2000);
-    assert.equal(events.length, 2);
+    assert.equal(events.length, 5);
+    for (const [title, type] of [[message, "ConsoleError"], ["Coach session flush failed: Connection timed out", "ConsoleError"], ["Ladder session lookup failed", "Message"]]) {
+      const event = events.find(item => item.message === title);
+      assert.ok(event, title);
+      const exception = event.exception?.values[0];
+      assert.equal(exception.type, type);
+      assert.equal(exception.value, title);
+      assert.equal(exception.mechanism.synthetic, false);
+      assert.ok(exception.stacktrace.frames.length);
+    }
     assert.ok(events.every(event => !event.extra?.arguments));
     assert.ok(!JSON.stringify(events.map(event => event.request)).includes("private-query"));
     assert.ok(!JSON.stringify(events.map(event => event.request)).includes("private-token"));
