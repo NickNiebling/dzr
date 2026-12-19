@@ -23,9 +23,15 @@ import {
 import { signIn } from 'next-auth/react';
 import { FaDiscord } from 'react-icons/fa';
 
-import { VERIFIED_MEMBER_ROLE_ID } from '@/app/lib/sharedConstants';
-
-const REQUIRED_ROLE_ID = VERIFIED_MEMBER_ROLE_ID;
+function loginErrorMessage(error: string) {
+  if (error === 'AccessDenied') {
+    return 'Discord godkendte dig, men den konto er ikke registreret som betalende medlem i år. Brug samme Discord-konto som på /join.';
+  }
+  if (error === 'OAuthCallback') {
+    return 'Dit Discord-login mislykkedes. Prøv igen herfra i samme browser. Tjek, at cookies er tilladt, hvis det sker igen.';
+  }
+  return 'Login mislykkedes. Prøv igen om lidt.';
+}
 
 function LoginContent() {
   const searchParams = useSearchParams();
@@ -67,12 +73,8 @@ function LoginContent() {
             Sign in with Discord
           </Button>
           {urlError ? (
-            <Text color="orange.200" width="xs" textAlign="left">
-              {showMissingRole
-                ? 'Discord godkendte dig, men den konto er ikke registreret som betalende medlem i år. Brug samme Discord-konto som på /join.'
-                : urlError === 'DiscordStateMissing'
-                  ? 'Vi kunne ikke bekræfte dit login. Tillad cookies, og start et nyt Discord-login i samme browser.'
-                  : `Login blev ikke færdigt (${urlError}). Prøv igen.`}
+            <Text role="alert" color="orange.200" width="xs" textAlign="left">
+              {loginErrorMessage(urlError)}
             </Text>
           ) : null}
           <Text color="white" width='xs' textAlign='left'>Not a member yet? Click the button below to join the DZR Discord server.</Text>
