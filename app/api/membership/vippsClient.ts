@@ -250,9 +250,21 @@ export async function vippsGetCheckoutSession(reference: string): Promise<VippsC
  * In "Direct Capture" mode, payments are captured automatically.
  */
 export async function vippsCapturePayment(reference: string, amountValue: number, currency: string = 'DKK'): Promise<any> {
+  console.log(`Capturing payment ${reference} for ${amountValue} ${currency}...`)
+  try {
+    return await capturePaymentOnce(reference, amountValue, currency)
+  } catch (err) {
+    // The confirm page and the callback often capture the same payment at once; Vipps refuses the
+    // second. If the payment is already captured, that is success, not a capture failure.
+    const session = await vippsGetCheckoutSession(reference).catch(() => null)
+    if (Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0) > 0) return { alreadyCaptured: true }
+    throw err
+  }
+}
+
+async function capturePaymentOnce(reference: string, amountValue: number, currency: string): Promise<any> {
   const env = getVippsEnv()
   const safe = encodeURIComponent(reference)
-  console.log(`Capturing payment ${reference} for ${amountValue} ${currency}...`)
   return await vippsRequest<any>(`/epayment/v1/payments/${safe}/capture`, {
     method: 'POST',
     headers: {
