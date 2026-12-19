@@ -117,7 +117,7 @@ export async function GET(req: Request) {
       checkout: {
         reference,
         sessionState,
-        paymentState: 'CAPTURED',
+        paymentState: paymentState || null,
       },
       status: 'succeeded',
       paidAt,
@@ -153,8 +153,8 @@ export async function GET(req: Request) {
     return NextResponse.json({ 
       reference, 
       sessionState, 
-      paymentState: 'CAPTURED',
-      status: 'succeeded' 
+      paymentState: paymentState || null,
+      status: 'succeeded'
     }, { status: 200 })
   } catch (err: any) {
     reportRecurringError('renewal.confirm', 'Membership payment confirm failed')

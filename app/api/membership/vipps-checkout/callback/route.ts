@@ -1,7 +1,7 @@
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
+import { checkoutLookupFailed, vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
 import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 import { isVippsCallbackAuthorized } from '@/app/lib/sharedSecret'
 
@@ -12,8 +12,10 @@ export const runtime = 'nodejs'
  * Webhook callback from Vipps Checkout when session state changes.
  * This is called by Vipps when the payment is completed, expired, or terminated.
  * 
- * The Checkout API automatically captures the payment, so we just need to
- * verify the state and update our records.
+ * The sales unit uses reserve capture, so a successful payment may only be reserved.
+ * Members who never return to the confirm page are captured here instead. Membership is
+ * granted on a successful payment whether or not the capture succeeds; a failed capture
+ * is reported and left for a manual capture in the Vipps portal.
  */
 export async function POST(req: Request) {
   try {
@@ -49,8 +51,24 @@ export async function POST(req: Request) {
     }
 
     const sessionState = String(session?.sessionState || '').trim()
-    const paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
-    const capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)
+    let paymentState = String(session?.paymentDetails?.state || '').toUpperCase()
+    let capturedAmount = Number(session?.paymentDetails?.aggregate?.capturedAmount?.value ?? 0)
+    const authorizedAmount = Number(session?.paymentDetails?.aggregate?.authorizedAmount?.value ?? 0)
+    const amountValue = Number(session?.paymentDetails?.amount?.value ?? 0)
+    const currency = String(session?.paymentDetails?.amount?.currency || 'DKK').toUpperCase()
+
+    // Same capture as the confirm route, for members who close Vipps without returning.
+    if (paymentState === 'AUTHORIZED' && capturedAmount === 0 && (authorizedAmount > 0 || amountValue > 0)) {
+      const captureAmount = authorizedAmount || amountValue
+      try {
+        await vippsCapturePayment(reference, captureAmount, currency)
+        paymentState = 'CAPTURED'
+        capturedAmount = captureAmount
+      } catch {
+        reportRecurringError('vipps.capture', 'Vipps capture failed')
+      }
+    }
+
     const isCaptured = paymentState === 'CAPTURED' || capturedAmount > 0
     const isSuccessful = sessionState === 'PaymentSuccessful' || isCaptured
 
@@ -66,7 +84,7 @@ export async function POST(req: Request) {
       updatedAt: new Date().toISOString(),
     }, { merge: true })
 
-    // If payment is successful and captured, update membership
+    // A reserved payment counts as paid; capture failures are fixed by hand in the portal.
     if (isSuccessful) {
       const userId = String(local?.userId || '').trim()
       const fullName = String(local?.fullName || `${session?.billingDetails?.firstName || ''} ${session?.billingDetails?.lastName || ''}`).trim()
@@ -86,7 +104,7 @@ export async function POST(req: Request) {
         checkout: {
           reference,
           sessionState,
-          paymentState: 'CAPTURED',
+          paymentState: paymentState || null,
         },
         status: 'succeeded',
         paidAt,

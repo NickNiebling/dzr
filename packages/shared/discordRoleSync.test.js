@@ -310,3 +310,90 @@ test('checkout 404, lookup and capture failures report without payment details',
     ['vipps.capture', 'Vipps capture failed'],
   ]);
 });
+
+function loadRenewalCallback(f, payment) {
+  const reference = 'renewal-test';
+  f.state.docs.set('payments/checkout_' + reference, { userId: f.state.userId, amountDkk: 50, currency: 'DKK', coveredThroughYear: 2027 });
+  const calls = { captures: [], failures: [] };
+  const reporting = { reportRecurringError: (...args) => calls.failures.push(args) };
+  const { POST } = loadCommonJs(compileWebsite('api/membership/vipps-checkout/callback/route.ts'), {
+    '@/packages/shared/recurringError': reporting,
+    'next/server': { NextResponse: Response },
+    '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
+    '@/app/utils/discordRoleSync': f.website,
+    '@/app/lib/sharedSecret': { isVippsCallbackAuthorized: header => header === 'Bearer test-secret' },
+    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    '@/app/api/membership/vippsClient': {
+      checkoutLookupFailed: () => null,
+      vippsGetCheckoutSession: async () => ({ reference, sessionState: 'PaymentSuccessful', paymentDetails: payment }),
+      vippsCapturePayment: async (...args) => {
+        calls.captures.push(args);
+        if (payment.failCapture) throw new Error('private');
+      },
+    },
+  }, { console: f.quietConsole });
+  const notify = (authorization = 'Bearer test-secret') => POST(new Request('https://example.org', {
+    method: 'POST', headers: { authorization }, body: JSON.stringify({ reference }),
+  }));
+  return { notify, calls, order: () => f.state.docs.get('payments/checkout_' + reference) };
+}
+
+const reserved = () => ({ state: 'AUTHORIZED', amount: { value: 5000, currency: 'DKK' }, aggregate: { authorizedAmount: { value: 5000, currency: 'DKK' }, capturedAmount: { value: 0, currency: 'DKK' } } });
+
+test('renewal callback captures a reserved payment for members who never return to the site', async () => {
+  const f = createJoinFixture();
+  const { notify, calls, order } = loadRenewalCallback(f, reserved());
+  await notify();
+  assert.deepEqual(calls.captures, [['renewal-test', 5000, 'DKK']]);
+  assert.equal(order().status, 'succeeded');
+  assert.equal(order().checkout.paymentState, 'CAPTURED');
+  assert.equal(f.state.docs.get('memberships/' + f.state.userId).currentStatus, 'club');
+});
+
+test('renewal callback still grants membership when the capture fails, and records it as reserved', async () => {
+  const f = createJoinFixture();
+  const { notify, calls, order } = loadRenewalCallback(f, { ...reserved(), failCapture: true });
+  await notify();
+  assert.equal(calls.captures.length, 1);
+  assert.deepEqual(calls.failures, [['vipps.capture', 'Vipps capture failed']]);
+  assert.equal(order().status, 'succeeded');
+  assert.equal(order().checkout.paymentState, 'AUTHORIZED');
+  assert.equal(f.state.docs.get('memberships/' + f.state.userId).currentStatus, 'club');
+});
+
+test('renewal callback does not capture twice or act on a wrong token', async () => {
+  const f = createJoinFixture();
+  const captured = { state: 'CAPTURED', amount: { value: 5000, currency: 'DKK' }, aggregate: { capturedAmount: { value: 5000, currency: 'DKK' } } };
+  const { notify, calls, order } = loadRenewalCallback(f, captured);
+  await notify('Bearer wrong');
+  assert.equal(order().status, undefined);
+  await notify();
+  assert.equal(calls.captures.length, 0);
+  assert.equal(order().status, 'succeeded');
+});
+
+function loadVippsCapture(captured) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push(`${init.method || 'GET'} ${new URL(url).pathname}`);
+    if (url.endsWith('/accessToken/get')) return Response.json({ access_token: 'token', expires_in: 3600 });
+    if (url.includes('/capture')) return Response.json({ title: 'Capture refused' }, { status: 400 });
+    return Response.json({ paymentDetails: { aggregate: { capturedAmount: { value: captured, currency: 'DKK' } } } });
+  };
+  const env = { VIPPS_BASE_URL: 'https://vipps.test', VIPPS_CLIENT_ID: 'id', VIPPS_CLIENT_SECRET: 'secret', VIPPS_SUBSCRIPTION_KEY: 'key', VIPPS_MERCHANT_SERIAL_NUMBER: '1' };
+  const client = loadCommonJs(compileWebsite('api/membership/vippsClient.ts'), {
+    '@/packages/shared/recurringError': { reportRecurringError: () => {} },
+  }, { fetch, process: { env }, console: { log() {}, warn() {}, error() {} } });
+  return { client, calls };
+}
+
+test('a capture refused because the payment is already captured counts as captured', async () => {
+  const { client, calls } = loadVippsCapture(5000);
+  assert.deepEqual(await client.vippsCapturePayment('renewal-test', 5000, 'DKK'), { alreadyCaptured: true });
+  assert.deepEqual(calls.slice(1), ['POST /epayment/v1/payments/renewal-test/capture', 'GET /checkout/v3/session/renewal-test']);
+});
+
+test('a refused capture of a payment that is still only reserved still fails', async () => {
+  const { client } = loadVippsCapture(0);
+  await assert.rejects(client.vippsCapturePayment('renewal-test', 5000, 'DKK'));
+});
