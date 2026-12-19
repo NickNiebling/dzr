@@ -349,10 +349,14 @@ export async function vippsCreateCharge(agreementId: string, charge: {
   description: string
   due: string
   year: number
+  /** Earlier failed charges for this year; each retry needs its own key, or Vipps replays the failed one. */
+  attempt?: number
 }): Promise<{ chargeId: string }> {
   return await vippsRequest(`/recurring/v3/agreements/${encodeURIComponent(agreementId)}/charges`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': stableKey('charge', agreementId, String(charge.year)) },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': charge.attempt
+      ? stableKey('charge', agreementId, String(charge.year), `r${charge.attempt}`)
+      : stableKey('charge', agreementId, String(charge.year)) },
     body: JSON.stringify({
       amount: charge.amountOre,
       description: charge.description,

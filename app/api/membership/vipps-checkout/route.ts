@@ -56,6 +56,10 @@ export async function POST(req: Request) {
     if (subscription?.status === 'active' || subscription?.status === 'pending') {
       return NextResponse.json({ error: 'Du har automatisk fornyelse. Stop den først, hvis du vil betale manuelt.' }, { status: 409 })
     }
+    // Stopped before approval: the old MobilePay request can still be approved and pay, until Vipps settles it.
+    if (subscription?.stopRequested) {
+      return NextResponse.json({ error: 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.' }, { status: 409 })
+    }
 
     const coversYearsCsv = selected.coversYears.join(',')
     const optionLabel = selected.label || selected.id

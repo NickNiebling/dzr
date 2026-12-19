@@ -48,11 +48,15 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
         if (failCapture) throw new Error('private');
       },
       vippsCreateCharge: async (agreementId, charge) => {
+        // Like Vipps, a repeated idempotency key replays the first answer.
+        const key = `${agreementId}-${charge.year}-${charge.attempt || 0}`;
+        if (vipps.keys?.has(key)) return { chargeId: vipps.keys.get(key) };
         vipps.created.push(charge);
         // Vipps gives every new charge a new id, also when it charges a failed year again.
         let chargeId = `chr_${charge.year}`;
         for (let n = 1; vipps.charges.some(c => c.id === chargeId) || vipps.issued?.has(chargeId); n++) chargeId = `chr_${charge.year}_${n}`;
         (vipps.issued ||= new Set()).add(chargeId);
+        (vipps.keys ||= new Map()).set(key, chargeId);
         return { chargeId };
       },
       vippsCreateAgreement: async () => ({ agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: 'chr_initial' }),
@@ -115,7 +119,7 @@ test('the next yearly charge is created once, then granted when Vipps takes it',
   const events = [];
   await mod.syncSubscription('u1', at('2027-12-01T04:00:00Z'), events);
   await mod.syncSubscription('u1', at('2027-12-01T04:30:00Z'), events);
-  assert.deepEqual(vipps.created, [{ amountOre: 5000, description: 'DZR Membership 2028', due: '2028-01-01', year: 2028 }]);
+  assert.deepEqual(vipps.created, [{ amountOre: 5000, description: 'DZR Membership 2028', due: '2028-01-01', year: 2028, attempt: 0 }]);
   assert.deepEqual(events.map(e => e.kind), ['chargeCreated']);
 
   vipps.charges.push({ id: 'chr_2028', status: 'CHARGED', amount: 5000, due: '2028-01-01' });
@@ -249,4 +253,21 @@ test('a run out of time leaves the rest to the next run, least recently synced f
   await subscribe(mod);
   const result = await mod.syncAllSubscriptions(at('2026-12-19T12:00:00Z'), -1);
   assert.deepEqual({ synced: result.synced, remaining: result.remaining }, { synced: 0, remaining: 1 });
+});
+
+test('a failed year is retried with a new charge, reported once, and not looped', async () => {
+  const { db, vipps, mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  await mod.syncSubscription('u1', at('2027-12-01T04:00:00Z'));
+  vipps.charges.push({ id: 'chr_2028', status: 'FAILED', amount: 5000, due: '2028-01-01' });
+  const events = [];
+  for (const time of ['2028-01-16T12:00:00Z', '2028-01-16T12:30:00Z', '2028-01-16T13:00:00Z']) {
+    await mod.syncSubscription('u1', at(time), events);
+  }
+  assert.deepEqual(events.map(e => e.kind), ['chargeFailed', 'chargeCreated']);
+  assert.deepEqual(vipps.created.map(c => [c.year, c.attempt]), [[2028, 0], [2028, 1]]);
+  const charges = db.docs.get('membership_subscriptions/u1').charges;
+  assert.equal(charges.chr_2028.status, 'FAILED');
+  assert.equal(charges.chr_2028_1.status, 'PENDING');
 });

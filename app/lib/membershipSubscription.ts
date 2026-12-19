@@ -208,13 +208,16 @@ export async function syncSubscription(userId: string, now = new Date(), events:
     const year = nextChargeYear(sub, now)
     const plan = chargePlan(year, now)
     if (plan) {
+      const attempt = Object.values(sub.charges).filter(c => !c.granted && SETTLED_UNPAID.has(String(c.status)) && (c.years || []).includes(year)).length
       const { chargeId } = await vippsCreateCharge(sub.agreementId, {
         amountOre: Math.round(sub.amountDkk * 100),
         description: `DZR Membership ${year}`,
         due: plan.due,
         year,
+        attempt,
       })
-      if (chargeId) sub.charges[chargeId] = { years: [year], status: 'PENDING' }
+      // Never overwrite a known charge, so a replayed answer cannot turn a failed charge back into pending.
+      if (chargeId && !sub.charges[chargeId]) sub.charges[chargeId] = { years: [year], status: 'PENDING' }
       note({ kind: 'chargeCreated', year, amountDkk: sub.amountDkk, due: plan.due })
     }
   }
