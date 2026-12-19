@@ -267,7 +267,8 @@ test('a paid member can still sign in before linking Zwift or obtaining Verified
   await f.website.syncAccessRoles(f.state.userId, 'onboarding-payment');
   assert.equal(f.state.roles.has('verified'), false);
   const auth = loadCommonJs(compileWebsite('api/auth/[...nextauth]/route.ts'), {
-    'next-auth': options => options,
+    'next-auth': options => () => options,
+    '@/app/lib/discordCallback': loadCommonJs(compileWebsite('lib/discordCallback.ts'), {}),
     'next-auth/providers/discord': options => options,
     '@/app/lib/sharedConstants': {
       ADMIN_ROLE_ID: 'admin', VERIFIED_MEMBER_ROLE_ID: 'verified', DISCORD_GUILD_ID_DEFAULT: f.state.guildId,
@@ -280,7 +281,12 @@ test('a paid member can still sign in before linking Zwift or obtaining Verified
     process: { env: f.env }, console: f.quietConsole,
     fetch: async () => ({ ok: true, json: async () => ({ roles: [...f.state.roles] }) }),
   });
-  assert.equal(await auth.GET.callbacks.signIn({ account: { access_token: 'test' }, profile: { id: f.state.userId } }), true);
+  const nextUrl = new URL('https://example.org/api/auth/callback/discord?code=a&state=b');
+  const retry = await auth.GET({ nextUrl, cookies: new Map() });
+  assert.equal(retry.status, 303);
+  assert.equal(retry.headers.get('location'), '/login?error=DiscordStateMissing');
+  const options = await auth.GET({ nextUrl, cookies: new Map([['next-auth.state', { value: 'signed' }]]) });
+  assert.equal(await options.callbacks.signIn({ account: { access_token: 'test' }, profile: { id: f.state.userId } }), true);
 });
 
 test('without a memberRoleId setting, the join login still adds the community member role', async () => {

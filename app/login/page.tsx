@@ -70,7 +70,9 @@ function LoginContent() {
             <Text color="orange.200" width="xs" textAlign="left">
               {showMissingRole
                 ? 'Discord godkendte dig, men den konto er ikke registreret som betalende medlem i år. Brug samme Discord-konto som på /join.'
-                : `Login blev ikke færdigt (${urlError}). Prøv igen.`}
+                : urlError === 'DiscordStateMissing'
+                  ? 'Vi kunne ikke bekræfte dit login. Tillad cookies, og start et nyt Discord-login i samme browser.'
+                  : `Login blev ikke færdigt (${urlError}). Prøv igen.`}
             </Text>
           ) : null}
           <Text color="white" width='xs' textAlign='left'>Not a member yet? Click the button below to join the DZR Discord server.</Text>

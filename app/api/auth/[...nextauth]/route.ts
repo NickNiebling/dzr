@@ -1,3 +1,5 @@
+import type { NextRequest } from "next/server";
+import { missingDiscordState } from "@/app/lib/discordCallback";
 import NextAuth from "next-auth";
 import DiscordProvider from "next-auth/providers/discord";
 import { ADMIN_ROLE_ID, COLLECTIONS, DISCORD_GUILD_ID_DEFAULT, VERIFIED_MEMBER_ROLE_ID } from "@/app/lib/sharedConstants";
@@ -145,4 +147,14 @@ const handler = NextAuth({
 	secret: process.env.NEXTAUTH_SECRET,
 });
 
-export { handler as GET, handler as POST }; 
+export async function GET(request: NextRequest, context: { params: Promise<{ nextauth: string[] }> }) {
+	if (missingDiscordState(request)) {
+		return new Response(null, {
+			status: 303,
+			headers: { Location: "/login?error=DiscordStateMissing", "Cache-Control": "no-store" },
+		});
+	}
+	return handler(request, context);
+}
+
+export { handler as POST };
