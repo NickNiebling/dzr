@@ -73,6 +73,10 @@ service cloud.firestore {
     match /ladder_bot/{id} {
       allow read, write: if false;
     }
+    // Members' poll watches (/poll_watch); only the Discord bot's Admin SDK touches them.
+    match /poll_watches/{id} {
+      allow read, write: if false;
+    }
     // OBS enrollment, hashed keys, verification jobs, quota and announcement receipts.
     match /streaming_bot/{id} {
       allow read, write: if false;

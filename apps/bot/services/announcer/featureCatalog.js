@@ -25,6 +25,7 @@ const INTERNAL = new Set([
   "my_team",
   "add_team_member",
   "remove_team_member",
+  "poll_unwatch",
 ]);
 
 /** A tool that is the same feature as a slash command. */

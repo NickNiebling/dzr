@@ -147,6 +147,7 @@ Onboarding DMs, reminders and the admin outreach page share one record, `onboard
 | Route quiz | Configured daily probability check; scores in `quiz_leaderboard` (correct +1, wrong −1) | [quizService](../../apps/bot/services/quizService.js), [quizLeaderboard](../../apps/bot/services/quizLeaderboard.js) |
 | Coach follow-ups | Opt-in cadence; catch-up window 08:00–11:00 Europe/Copenhagen | [follow-up service](../../apps/bot/services/coachFollowUp.js), [schedule rules](../../apps/bot/services/coachFollowUpSchedule.js) |
 | Ladder optakt and match-day reminders | Internal ten-minute throttle with persisted posted IDs | [ladderJobs](../../apps/bot/services/ladder/ladderJobs.js) |
+| Poll watches | Every five minutes while a member watches a poll with `/poll_watch`; one Firestore read per bot start | [pollWatcher](../../apps/bot/services/pollWatcher.js) |
 | Announcement index sync | Once a day (`bot_state` `announcement_index_sync`); live message events update it in between | [announcementIndex](../../apps/bot/services/announcementIndex.js) |
 
 Exact-minute jobs can be missed during downtime. Follow-ups have a catch-up window; do not assume every job does. Host scheduling and any external callers of job endpoints are [operational uncertainties](findings.md#what-the-repository-cannot-establish).
