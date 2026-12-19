@@ -1,25 +1,26 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { ChannelType } = require("discord.js");
 const { createPollWatcher, parseMessageLink } = require("./pollWatcher");
 
-const LINK = "https://discord.com/channels/1/2/3";
+const link = (id) => `https://discord.com/channels/1/2/${id}`;
+const LINK = link(3);
 const apiError = (code) => Object.assign(new Error(`Discord ${code}`), { code });
 
-function setup({ votes = {}, stored = [], canView = true } = {}) {
-  const docs = new Map(stored.map((watch) => [`${watch.messageId}_${watch.userId}`, watch]));
-  const state = { now: Date.parse("2026-12-19T12:00:00Z"), votes, canView, finalized: false, pollError: null, dmError: null, dms: [], reads: 0, requests: [] };
-  const userFor = (id) => ({
-    id,
-    async send({ content }) {
-      if (state.dmError) throw state.dmError;
-      state.dms.push({ to: id, content });
-    },
-  });
-  const guild = { id: "1", members: { cache: new Map([["100", { displayName: "Anna_B" }]]), fetch: async (id) => ({ id }) } };
-  const channel = { guild, type: 0, permissionsFor: () => ({ has: () => state.canView }) };
+function setup({ votes = {} } = {}) {
+  const docs = new Map();
+  const state = { now: Date.parse("2026-12-19T12:00:00Z"), votes, canView: true, finalized: false, dms: [], reads: 0, requests: [] };
+  const guild = { id: "1", members: { cache: new Map([["100", { displayName: "Anna_B" }]]), fetch: async ({ user }) => ({ id: user }) } };
+  const channel = { guild, isThread: () => !!channel.parentId, permissionsFor: () => ({ has: () => state.canView }) };
   const client = {
     channels: { fetch: async () => channel },
-    users: { fetch: async (id) => userFor(id) },
+    users: {
+      async send(id, { content, allowedMentions }) {
+        if (state.dmError) throw state.dmError;
+        assert.deepEqual(allowedMentions, { parse: [] });
+        state.dms.push({ to: id, content });
+      },
+    },
     rest: {
       async get(route, { query } = {}) {
         state.requests.push(route);
@@ -39,7 +40,7 @@ function setup({ votes = {}, stored = [], canView = true } = {}) {
               { answer_id: 2, poll_media: { text: "Nej" } },
             ],
             expiry: "2030-01-01T00:00:00Z",
-            results: {
+            results: state.missingResults ? undefined : {
               is_finalized: state.finalized,
               // Like Discord: answers without votes are left out.
               answer_counts: Object.entries(state.votes).filter(([, ids]) => ids.length).map(([id, ids]) => ({ id: Number(id), count: ids.length })),
@@ -55,7 +56,7 @@ function setup({ votes = {}, stored = [], canView = true } = {}) {
     remove: async (id) => { docs.delete(id); },
   };
   const restart = () => createPollWatcher({ backend, now: () => state.now });
-  return { state, docs, client, user: userFor("9"), watcher: restart(), restart };
+  return { state, docs, client, channel, backend, user: { id: "9" }, watcher: restart(), restart };
 }
 
 test("message links are accepted from every Discord client and nothing else", () => {
@@ -107,6 +108,25 @@ test("a restart does not repeat a message, and Firestore is read once", async ()
   assert.equal(state.reads, 1);
 });
 
+test("missing results are not zero votes, even if the poll has just expired", async () => {
+  const { state, docs, client, user, watcher } = setup({ votes: { 1: ["100"] } });
+  await watcher.add(client, user, "1", LINK, 1);
+  await watcher.check(client);
+  state.missingResults = true;
+  await watcher.check(client);
+  state.missingResults = false;
+  state.now = Date.parse("2030-01-01T00:00:01Z");
+  state.votes = {};
+  await watcher.check(client);
+  assert.equal(state.dms.length, 2);
+  assert.deepEqual(docs.get("3_9").reached, [1]);
+  state.votes = { 1: ["100"] };
+  state.finalized = true;
+  await watcher.check(client);
+  assert.equal(state.dms.length, 2);
+  assert.equal(docs.size, 0);
+});
+
 test("the watch ends with the poll, after the final votes are counted", async () => {
   const { state, docs, client, user, watcher } = setup();
   await watcher.add(client, user, "1", LINK, 1);
@@ -135,8 +155,18 @@ test("a failed message is retried, and closed DMs end the watch", async () => {
   assert.equal(docs.size, 0);
 });
 
+test("a failed save after delivery is retried without repeating the DM", async (t) => {
+  const { state, client, user, watcher, backend, restart } = setup({ votes: { 1: ["100"] } });
+  await watcher.add(client, user, "1", LINK, 1);
+  t.mock.method(backend, "save", async () => { throw new Error("offline"); }, { times: 1 });
+  await watcher.check(client);
+  await watcher.check(client);
+  await restart().check(client);
+  assert.equal(state.dms.length, 2);
+});
+
 test("a deleted poll or lost access ends the watch without sending names", async () => {
-  for (const change of [{ pollError: apiError(10008) }, { canView: false, votes: { 1: ["100"] } }]) {
+  for (const change of [{ pollError: apiError(10008) }, { canView: false }, { canView: false, votes: { 1: ["100"] } }]) {
     const { state, docs, client, user, watcher } = setup();
     await watcher.add(client, user, "1", LINK, 1);
     Object.assign(state, change);
@@ -147,6 +177,33 @@ test("a deleted poll or lost access ends the watch without sending names", async
   }
 });
 
+test("private threads require fresh parent permissions and thread membership", async () => {
+  for (const revoked of ["parent", "thread"]) {
+    const { state, docs, client, channel, user, watcher } = setup();
+    channel.type = ChannelType.PrivateThread;
+    channel.parentId = "42";
+    let canReadParent = true;
+    client.channels.fetch = async (id, { force } = {}) => {
+      if (id === channel.parentId && force && revoked === "parent") canReadParent = state.canView;
+      return channel;
+    };
+    channel.permissionsFor = () => ({ has: permission => canReadParent && permission !== "ManageThreads" });
+    channel.members = {
+      async fetch({ force }) {
+        if (force && revoked === "thread" && !state.canView) throw apiError(10007);
+        return user;
+      },
+    };
+    assert.match(await watcher.add(client, user, "1", LINK, 1), /^✅/);
+    state.canView = false;
+    state.votes = { 1: ["100"] };
+    await watcher.check(client);
+    assert.equal(docs.size, 0);
+    assert.doesNotMatch(state.dms[1].content, /Anna|tirsdag/);
+    assert.match(await watcher.add(client, user, "1", LINK, 1), /ikke adgang/);
+  }
+});
+
 test("a temporary Discord error keeps the watch", async () => {
   const { state, docs, client, user, watcher } = setup();
   await watcher.add(client, user, "1", LINK, 1);
@@ -154,6 +211,21 @@ test("a temporary Discord error keeps the watch", async () => {
   await watcher.check(client);
   assert.equal(docs.size, 1);
   assert.equal(state.dms.length, 1);
+});
+
+test("an old poll lookup cannot cancel or notify a replacement watch", async () => {
+  const { state, docs, client, user, watcher } = setup();
+  await watcher.add(client, user, "1", LINK, 1);
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const rest = { get() { started.resolve(); return pending.promise; } };
+  const checking = watcher.check({ ...client, rest });
+  await started.promise;
+  await watcher.add(client, user, "1", LINK, 2);
+  pending.reject(apiError(10008));
+  await checking;
+  assert.equal(docs.get("3_9").threshold, 2);
+  assert.equal(state.dms.length, 2);
 });
 
 test("invalid requests are refused and store nothing", async () => {
@@ -176,7 +248,6 @@ test("invalid requests are refused and store nothing", async () => {
 
 test("a member can watch five polls, change a threshold and stop again", async () => {
   const { docs, client, user, watcher } = setup();
-  const link = (id) => `https://discord.com/channels/1/2/${id}`;
   for (let id = 1; id <= 5; id++) await watcher.add(client, user, "1", link(id), 2);
   assert.match(await watcher.add(client, user, "1", link(6), 2), /allerede 5/);
   assert.match(await watcher.add(client, user, "1", link(5), 8), /^✅/);
@@ -189,12 +260,27 @@ test("a member can watch five polls, change a threshold and stop again", async (
   assert.equal(docs.size, 0);
 });
 
-test("long voter lists are fetched in full and cut to Discord's message limit", async () => {
+test("concurrent commands can only claim the last slot once", async () => {
+  const { state, docs, client, user, watcher } = setup();
+  const add = (id) => watcher.add(client, user, "1", link(id), 1);
+  for (let id = 1; id <= 4; id++) await add(id);
+  const replies = await Promise.all([add(5), add(6)]);
+  assert.equal(docs.size, 5);
+  assert.equal(state.dms.length, 5);
+  assert.equal(replies.filter(reply => reply.includes("allerede 5")).length, 1);
+});
+
+test("members share one voter lookup per page and receive DMs within Discord's limit", async () => {
   const voters = Array.from({ length: 250 }, (_, i) => String(1000 + i));
   const { state, client, user, watcher } = setup({ votes: { 1: voters } });
   await watcher.add(client, user, "1", LINK, 250);
-  await watcher.check(client);
-  const { content } = state.dms[1];
+  await watcher.add(client, { id: "8" }, "1", LINK, 200);
+  state.requests = [];
+  state.dms = [];
+  await Promise.all([watcher.check(client), watcher.check(client)]);
+  assert.deepEqual(state.dms.map(dm => dm.to).sort(), ["8", "9"]);
+  assert.equal(state.requests.filter(route => route.includes("/answers/")).length, 3);
+  const { content } = state.dms[0];
   assert.ok(content.length <= 2000);
   const listed = content.match(/^• /gm).length;
   assert.equal(listed + Number(/og (\d+) flere/.exec(content)[1]), 250);

@@ -5,7 +5,9 @@
  * Polls are read through REST every five minutes. discord.js keeps the last known
  * count when an answer falls to zero votes, so its cached Poll objects cannot be trusted here.
  */
+const { ChannelType, RESTJSONErrorCodes: DiscordError, Routes } = require("discord.js");
 const { reportRecurringError } = require("./recurringError");
+const { createTurnQueue } = require("./turnQueue");
 
 const COLLECTION = "poll_watches";
 const MAX_WATCHES_PER_MEMBER = 5;
@@ -13,22 +15,22 @@ const CHECK_INTERVAL_MS = 5 * 60_000;
 const TICK_SLACK_MS = 30_000; // The minute ticks drift a little; do not slip to the sixth one.
 const VOTERS_PER_PAGE = 100;
 const MAX_MESSAGE_LENGTH = 2000;
-const PRIVATE_THREAD = 12;
-const CANNOT_DM = 50007;
-// Unknown channel, unknown message, missing access, missing permissions.
-const POLL_UNREACHABLE = new Set([10003, 10008, 50001, 50013]);
+const UNREACHABLE = new Set([
+  DiscordError.UnknownChannel, DiscordError.UnknownMessage, DiscordError.UnknownMember,
+  DiscordError.UnknownUser, DiscordError.MissingAccess, DiscordError.MissingPermissions,
+]);
 
 function parseMessageLink(link) {
   const match = /^<?https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?>?$/.exec(String(link).trim());
   return match && { guildId: match[1], channelId: match[2], messageId: match[3] };
 }
 
-function isPollActive(poll, now = Date.now()) {
-  return !poll.results?.is_finalized && (!poll.expiry || Date.parse(poll.expiry) > now);
+function hasExpired(poll, now) {
+  return poll.expiry && Date.parse(poll.expiry) <= now;
 }
 
 function readAnswers(poll) {
-  const counts = new Map((poll.results?.answer_counts || []).map(({ id, count }) => [id, count]));
+  const counts = new Map(poll.results.answer_counts.map(({ id, count }) => [id, count]));
   return poll.answers.map(({ answer_id: id, poll_media: media }) => ({
     id,
     text: media?.text || media?.emoji?.name || `Mulighed ${id}`,
@@ -60,34 +62,55 @@ function buildAlert(watch, question, answer, names, reached) {
   return text;
 }
 
-async function canSeePoll(channel, userId) {
-  const member = await channel.guild.members.fetch(userId).catch((error) => {
-    if (error?.code === 10007 || error?.code === 10013) return null; // Left the server.
-    throw error;
-  });
-  if (!member || !channel.permissionsFor(member)?.has(["ViewChannel", "ReadMessageHistory"])) return false;
-  if (channel.type !== PRIVATE_THREAD || channel.permissionsFor(member).has("ManageThreads")) return true;
-  return channel.members.fetch(userId).then(() => true, (error) => {
-    if (error?.code === 10007) return false;
-    throw error;
-  });
+function unavailable(error) {
+  if (!UNREACHABLE.has(error?.code)) throw error; // Retry transient failures next tick.
+  return null;
 }
 
-async function fetchPoll(client, { channelId, messageId }) {
-  const message = await client.rest.get(`/channels/${channelId}/messages/${messageId}`);
-  return message.poll || null;
+async function fetchChannel(client, { channelId }) {
+  const channel = await client.channels.fetch(channelId, { force: true });
+  // discord.js resolves thread permissions against the cached parent.
+  if (channel?.isThread()) await client.channels.fetch(channel.parentId, { force: true });
+  return channel;
 }
 
-async function fetchVoterNames(client, { channelId, messageId }, answerId, guild) {
+function fetchMessage(client, { channelId, messageId }) {
+  return client.rest.get(Routes.channelMessage(channelId, messageId)).catch(unavailable);
+}
+
+async function canSeePoll(channel, { guildId, userId }) {
+  if (channel?.guild?.id !== guildId) return false;
+  // Cached membership can outlive access.
+  const member = await channel.guild.members.fetch({ user: userId, force: true });
+  const permissions = channel.permissionsFor(member);
+  if (!permissions?.has(["ViewChannel", "ReadMessageHistory"])) return false;
+  if (channel.type === ChannelType.PrivateThread && !permissions.has("ManageThreads")) {
+    await channel.members.fetch({ member: userId, force: true });
+  }
+  return true;
+}
+
+async function fetchVoterNames(client, { channelId, messageId }, answer, guild) {
+  const route = Routes.pollAnswerVoters(channelId, messageId, answer.id);
   const users = [];
-  let page;
-  do {
+  while (users.length < answer.count) {
     const query = new URLSearchParams({ limit: String(VOTERS_PER_PAGE) });
     if (users.length) query.set("after", users.at(-1).id);
-    ({ users: page } = await client.rest.get(`/channels/${channelId}/polls/${messageId}/answers/${answerId}`, { query }));
+    const { users: page } = await client.rest.get(route, { query });
     users.push(...page);
-  } while (page.length === VOTERS_PER_PAGE);
+    if (page.length < VOTERS_PER_PAGE) break;
+  }
   return users.map((user) => guild.members.cache.get(user.id)?.displayName || user.global_name || user.username);
+}
+
+async function sendDm(client, userId, content) {
+  try {
+    await client.users.send(userId, { content, allowedMentions: { parse: [] } });
+    return true;
+  } catch (error) {
+    if (error?.code === DiscordError.CannotSendMessagesToThisUser || error?.code === DiscordError.UnknownUser) return false;
+    throw error;
+  }
 }
 
 function firestoreBackend() {
@@ -104,6 +127,9 @@ function firestoreBackend() {
 function createPollWatcher({ backend, now = Date.now } = {}) {
   const storage = () => (backend ||= firestoreBackend());
   const watches = new Map();
+  // Commands and deliveries for one member must finish their writes in order.
+  const memberQueue = createTurnQueue({ maxWaiting: Infinity });
+  const unsaved = new WeakSet();
   let loading = null;
   let running = false;
   let lastCheckAt = -Infinity;
@@ -120,55 +146,43 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
   }
 
   async function remove(watch) {
-    if (watches.get(watchId(watch)) !== watch) return;
     await storage().remove(watchId(watch));
     watches.delete(watchId(watch));
   }
 
-  const forMember = (userId) => [...watches.values()].filter((watch) => watch.userId === userId);
+  const memberWatches = (userId) => [...watches.values()].filter((watch) => watch.userId === userId);
 
   /** Returns a Danish reply for the member. */
-  async function add(client, user, guildId, link, threshold) {
+  async function add(client, userId, guildId, link, threshold) {
     const target = parseMessageLink(link);
     if (!target) return "❌ Det ligner ikke et link til en besked. Højreklik på afstemningen (hold fingeren på den på mobilen), og vælg **Kopiér beskedlink**.";
     if (target.guildId !== guildId) return "❌ Afstemningen skal ligge her på serveren.";
 
     await load();
-    const watch = { ...target, userId: user.id, threshold, reached: [], createdAt: new Date(now()).toISOString() };
+    const watch = { ...target, userId, threshold, reached: [], createdAt: new Date(now()).toISOString() };
     const id = watchId(watch);
-    const limitReached = () => !watches.has(id) && forMember(user.id).length >= MAX_WATCHES_PER_MEMBER;
-    const limitText = `❌ Du overvåger allerede ${MAX_WATCHES_PER_MEMBER} afstemninger. Stop en af dem med \`/poll_unwatch\`.`;
-    if (limitReached()) return limitText;
+    if (!watches.has(id) && memberWatches(userId).length >= MAX_WATCHES_PER_MEMBER) {
+      return `❌ Du overvåger allerede ${MAX_WATCHES_PER_MEMBER} afstemninger. Stop en af dem med \`/poll_unwatch\`.`;
+    }
 
     const notFound = "❌ Jeg kan ikke finde afstemningen, eller du har ikke adgang til den.";
-    let poll;
-    try {
-      const channel = await client.channels.fetch(target.channelId);
-      // The link's server id is typed by the member, so check the channel's own server too.
-      if (channel?.guild?.id !== guildId || !(await canSeePoll(channel, user.id))) return notFound;
-      poll = await fetchPoll(client, target);
-    } catch (error) {
-      if (POLL_UNREACHABLE.has(error?.code)) return notFound;
-      throw error;
-    }
+    const channel = await fetchChannel(client, target).catch(unavailable);
+    if (!(await canSeePoll(channel, watch).catch(unavailable))) return notFound;
+    const message = await fetchMessage(client, target);
+    if (!message) return notFound;
+    const { poll } = message;
     if (!poll) return "❌ Beskeden er ikke en af Discords indbyggede afstemninger.";
-    if (!isPollActive(poll, now())) return "❌ Afstemningen er slut.";
+    if (poll.results?.is_finalized || hasExpired(poll, now())) return "❌ Afstemningen er slut.";
 
     const question = poll.question?.text || "afstemningen";
-    try {
-      await user.send({
-        content: `👀 Jeg holder øje med **${escape(question)}** og skriver her, når en mulighed har mindst ${votes(threshold)}. Jeg tjekker hvert 5. minut.\n${pollLink(watch)}`,
-        allowedMentions: { parse: [] },
-      });
-    } catch (error) {
-      if (error?.code !== CANNOT_DM) throw error;
+    const dmCheck = `👀 Jeg kan sende dig private beskeder her om **${escape(question)}**.\n${pollLink(watch)}`;
+    if (!(await sendDm(client, userId, dmCheck))) {
       return "❌ Jeg kan ikke sende dig private beskeder. Tillad dem i serverens privatlivsindstillinger, og prøv igen.";
     }
 
-    if (limitReached()) return limitText; // Another command may have finished while this one waited.
     await storage().save(id, watch);
     watches.set(id, watch);
-    return `✅ Jeg holder øje med **${escape(question)}** og sender dig en privat besked ved mindst ${votes(threshold)}.`;
+    return `✅ Jeg tjekker **${escape(question)}** hvert 5. minut. Du får besked, når en mulighed når ${votes(threshold)} eller falder under igen.`;
   }
 
   /** Stops one watch, or all of the member's watches without a link. Returns a Danish reply. */
@@ -176,60 +190,49 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     const target = link ? parseMessageLink(link) : null;
     if (link && !target) return "❌ Det ligner ikke et link til en besked.";
     await load();
-    const chosen = forMember(userId).filter((watch) => !target || watch.messageId === target.messageId);
+    const chosen = memberWatches(userId).filter((watch) => !target || watch.messageId === target.messageId);
     if (!chosen.length) return target ? "Du overvåger ikke den afstemning." : "Du overvåger ingen afstemninger.";
     for (const watch of chosen) await remove(watch);
     return chosen.length === 1 ? "✅ Overvågningen er stoppet." : `✅ ${chosen.length} overvågninger er stoppet.`;
   }
 
-  async function sendDm(client, watch, content) {
-    const user = await client.users.fetch(watch.userId);
-    await user.send({ content, allowedMentions: { parse: [] } });
+  async function saveDelivery(watch) {
+    // A DM cannot be rolled back. Retry only the write if Firestore is temporarily down.
+    unsaved.add(watch);
+    await storage().save(watchId(watch), watch);
+    unsaved.delete(watch);
   }
 
-  async function stopUnreachable(client, watch) {
-    await remove(watch);
-    await sendDm(client, watch, `ℹ️ Jeg er holdt op med at overvåge en afstemning, fordi den er slettet, eller fordi vi ikke længere begge har adgang til den.\n${pollLink(watch)}`)
-      .catch((error) => { if (error?.code !== CANNOT_DM) throw error; });
-  }
-
-  async function checkWatch(client, watch, poll, getNames) {
+  async function checkWatch(client, watch, { channel, poll, names }) {
+    if (watches.get(watchId(watch)) !== watch) return; // Stopped or replaced during the poll lookup.
+    if (!poll || !(await canSeePoll(channel, watch).catch(unavailable))) {
+      await remove(watch);
+      await sendDm(client, watch.userId, `ℹ️ Jeg er holdt op med at overvåge en afstemning, fordi den er slettet, eller fordi vi ikke længere begge har adgang til den.\n${pollLink(watch)}`);
+      return;
+    }
+    if (unsaved.has(watch)) await saveDelivery(watch);
+    // Missing results are not zero votes. After expiry Discord still has to finalize the tally.
+    if (!poll.results?.answer_counts || (hasExpired(poll, now()) && !poll.results.is_finalized)) return;
     for (const answer of readAnswers(poll)) {
       const reached = answer.count >= watch.threshold;
       if (reached === watch.reached.includes(answer.id)) continue;
 
-      const channel = await client.channels.fetch(watch.channelId);
-      if (!(await canSeePoll(channel, watch.userId))) return stopUnreachable(client, watch);
-      const names = answer.count ? await getNames(answer.id, channel.guild) : [];
-      if (watches.get(watchId(watch)) !== watch) return; // Stopped or replaced while we were reading.
-
-      try {
-        await sendDm(client, watch, buildAlert(watch, poll.question?.text || "Uden titel", answer, names, reached));
-      } catch (error) {
-        if (error?.code !== CANNOT_DM) throw error; // Not marked as sent, so the next check retries.
-        return remove(watch);
-      }
+      if (!names.has(answer.id)) names.set(answer.id, fetchVoterNames(client, watch, answer, channel.guild));
+      const content = buildAlert(watch, poll.question?.text || "Uden titel", answer, await names.get(answer.id), reached);
+      if (!(await sendDm(client, watch.userId, content))) return remove(watch);
       watch.reached = reached ? [...watch.reached, answer.id] : watch.reached.filter((id) => id !== answer.id);
-      if (watches.get(watchId(watch)) === watch) await storage().save(watchId(watch), watch);
+      await saveDelivery(watch);
     }
-    if (!isPollActive(poll, now())) await remove(watch);
+    if (poll.results.is_finalized) await remove(watch);
   }
 
   async function checkPoll(client, group) {
-    let poll;
-    try {
-      poll = await fetchPoll(client, group[0]);
-    } catch (error) {
-      if (!POLL_UNREACHABLE.has(error?.code)) throw error;
-    }
-    const names = new Map();
-    const getNames = (answerId, guild) => {
-      if (!names.has(answerId)) names.set(answerId, fetchVoterNames(client, group[0], answerId, guild));
-      return names.get(answerId);
-    };
+    const poll = (await fetchMessage(client, group[0]))?.poll;
+    const channel = poll && await fetchChannel(client, group[0]).catch(unavailable);
+    const shared = { channel, poll, names: new Map() };
     for (const watch of group) {
       try {
-        await (poll ? checkWatch(client, watch, poll, getNames) : stopUnreachable(client, watch));
+        await memberQueue.tryEnqueue(watch.userId, () => checkWatch(client, watch, shared));
       } catch (error) {
         reportRecurringError("pollWatcher.watch", "❌ Error checking poll watch:", error?.message || error);
       }
@@ -242,11 +245,7 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     running = true;
     try {
       await load();
-      const polls = new Map();
-      for (const watch of watches.values()) {
-        if (!polls.has(watch.messageId)) polls.set(watch.messageId, []);
-        polls.get(watch.messageId).push(watch);
-      }
+      const polls = Map.groupBy(watches.values(), (watch) => watch.messageId);
       for (const group of polls.values()) {
         try {
           await checkPoll(client, group);
@@ -263,12 +262,18 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
 
   /** Called on every scheduler tick; sweeps at once after a start and then every five minutes. */
   async function maybeCheck(client) {
-    if (now() - lastCheckAt < CHECK_INTERVAL_MS - TICK_SLACK_MS) return;
+    if (running || now() - lastCheckAt < CHECK_INTERVAL_MS - TICK_SLACK_MS) return;
     lastCheckAt = now();
     await check(client);
   }
 
-  return { add, stop, check, maybeCheck };
+  return {
+    add: (client, user, guildId, link, threshold) =>
+      memberQueue.tryEnqueue(user.id, () => add(client, user.id, guildId, link, threshold)),
+    stop: (userId, link) => memberQueue.tryEnqueue(userId, () => stop(userId, link)),
+    check,
+    maybeCheck,
+  };
 }
 
 const pollWatcher = createPollWatcher();
