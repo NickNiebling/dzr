@@ -434,6 +434,7 @@ function MembershipContent() {
               </Checkbox>
             )}
 
+            {!(subscription && subscription.status !== 'stopped') && (
             <HStack>
               <Button
                 onClick={startCheckout}
@@ -444,6 +445,7 @@ function MembershipContent() {
                 {autoRenew ? (selectedOptionId ? 'Betal og forny automatisk' : 'Start automatisk fornyelse') : 'Betal'}
               </Button>
             </HStack>
+            )}
           </Stack>
         </Box>
       </Stack>

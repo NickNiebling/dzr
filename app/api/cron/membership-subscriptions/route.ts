@@ -5,6 +5,8 @@ import { syncAllSubscriptions } from '@/app/lib/membershipSubscription'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+// syncAllSubscriptions stops itself after 40 s and leaves the rest to the next run.
+export const maxDuration = 60
 
 /**
  * Brings every annual subscription up to date with Vipps: activations, yearly charges due

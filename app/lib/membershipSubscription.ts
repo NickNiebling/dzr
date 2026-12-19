@@ -67,10 +67,16 @@ function isoDate(d: Date): string {
   return d.toISOString().slice(0, 10)
 }
 
-/** The year the next charge pays for: the year after everything paid or already charged. */
+const SETTLED_UNPAID = new Set(['FAILED', 'CANCELLED'])
+
+/**
+ * The year the next charge pays for: the year after everything paid or still being charged.
+ * A failed or cancelled charge does not count, so its year is charged again.
+ */
 export function nextChargeYear(sub: Pick<SubscriptionDoc, 'coveredThroughYear' | 'charges'>, now = new Date()): number {
   let last = sub.coveredThroughYear ?? now.getUTCFullYear() - 1
   for (const charge of Object.values(sub.charges || {})) {
+    if (!charge.granted && SETTLED_UNPAID.has(String(charge.status))) continue
     for (const year of charge.years || []) if (year > last) last = year
   }
   return last + 1
@@ -160,7 +166,14 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   }
 
   if (sub.status === 'active' || sub.status === 'stopped') {
-    for (const charge of await vippsListCharges(sub.agreementId)) {
+    const listed = await vippsListCharges(sub.agreementId)
+    if (sub.status === 'stopped') {
+      const ids = new Set(listed.map(c => c.id))
+      for (const [id, record] of Object.entries(sub.charges)) {
+        if (!ids.has(id) && !record.granted && !SETTLED_UNPAID.has(String(record.status))) sub.charges[id] = { ...record, status: 'CANCELLED' }
+      }
+    }
+    for (const charge of listed) {
       const years = chargeYears(sub, charge)
       const record: ChargeRecord = { ...sub.charges[charge.id], years, status: charge.status }
       // Reserved counts as paid. Capture it so the money is not left waiting in the portal.
@@ -188,6 +201,10 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   }
 
   if (sub.status === 'active') {
+    // Years paid another way (one-time checkout, admin) are not charged again.
+    const membership = (await adminDb.collection('memberships').doc(userId).get()).data() || {}
+    const covered = Number(membership.coveredThroughYear)
+    if (Number.isInteger(covered) && covered > (sub.coveredThroughYear ?? 0)) sub.coveredThroughYear = covered
     const year = nextChargeYear(sub, now)
     const plan = chargePlan(year, now)
     if (plan) {
@@ -207,16 +224,30 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   return sub
 }
 
-/** Sync every subscription that can still change. Errors in one never stop the others. */
-export async function syncAllSubscriptions(now = new Date()) {
+/**
+ * Sync every subscription that can still change. Errors in one never stop the others.
+ * Least recently synced first, and only for `budgetMs`, so a run that cannot finish is picked
+ * up by the next one instead of timing out on the same subscriptions every time.
+ */
+export async function syncAllSubscriptions(now = new Date(), budgetMs = 40_000) {
+  const started = Date.now()
   const events: SubscriptionEvent[] = []
   const snap = await adminDb.collection(SUBSCRIPTIONS).where('status', 'in', ['pending', 'active', 'stopped']).get()
   let synced = 0
   let failed = 0
-  for (const doc of snap.docs) {
-    const data = doc.data() as SubscriptionDoc
-    // A stopped agreement only needs checking until its last charge settles.
-    if (data.status === 'stopped' && !data.stopRequested && Object.values(data.charges || {}).every(c => c.granted || c.status === 'FAILED' || c.status === 'CANCELLED')) continue
+  let remaining = 0
+  const docs = snap.docs
+    .filter((doc) => {
+      const data = doc.data() as SubscriptionDoc
+      // A stopped agreement only needs checking until its last charge settles.
+      return !(data.status === 'stopped' && !data.stopRequested && Object.values(data.charges || {}).every(c => c.granted || SETTLED_UNPAID.has(String(c.status))))
+    })
+    .sort((a, b) => String((a.data() as SubscriptionDoc).updatedAt || '').localeCompare(String((b.data() as SubscriptionDoc).updatedAt || '')))
+  for (const doc of docs) {
+    if (Date.now() - started > budgetMs) {
+      remaining++
+      continue
+    }
     try {
       await syncSubscription(doc.id, now, events)
       synced++
@@ -225,7 +256,21 @@ export async function syncAllSubscriptions(now = new Date()) {
       reportRecurringError('subscription.sync', 'Membership subscription sync failed')
     }
   }
-  return { synced, failed, events }
+  return { synced, failed, remaining, events }
+}
+
+/**
+ * Why a new subscription cannot replace the member's current one yet, or null if it can.
+ * Replacing the document would orphan the old agreement, so it must be settled first: Vipps
+ * expires an unapproved agreement on its own after a short while.
+ */
+export async function replaceBlocker(userId: string, now = new Date()): Promise<string | null> {
+  const sub = await syncSubscription(userId, now)
+  if (!sub || sub.status === 'expired') return null
+  if (sub.status === 'active') return 'Du har allerede et aktivt abonnement'
+  if (sub.status === 'pending' || sub.stopRequested) return 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.'
+  const unsettled = Object.values(sub.charges || {}).some(c => !c.granted && !SETTLED_UNPAID.has(String(c.status)))
+  return unsettled ? 'Et tidligere abonnement har en betaling, der ikke er afsluttet. Prøv igen om lidt.' : null
 }
 
 export async function createSubscription(input: {
@@ -275,11 +320,13 @@ export async function stopSubscription(userId: string): Promise<void> {
   const sub = (await ref.get()).data() as SubscriptionDoc | undefined
   if (!sub || sub.status === 'stopped' || sub.status === 'expired') return
   // Vipps can only stop an active agreement; a pending one is stopped by the sync if approved later.
+  // One already stopped or expired in Vipps (e.g. in the app) just needs recording.
   const agreement = await vippsGetAgreement(sub.agreementId)
-  const pending = String(agreement.status || '').toUpperCase() === 'PENDING'
-  if (!pending) await vippsStopAgreement(sub.agreementId)
+  const vippsStatus = String(agreement.status || '').toUpperCase()
+  if (vippsStatus === 'ACTIVE') await vippsStopAgreement(sub.agreementId)
   const now = new Date().toISOString()
-  await ref.set({ status: 'stopped', stoppedAt: now, updatedAt: now, stopRequested: pending }, { merge: true })
+  const status: SubscriptionStatus = vippsStatus === 'EXPIRED' ? 'expired' : 'stopped'
+  await ref.set({ status, stoppedAt: now, updatedAt: now, stopRequested: vippsStatus === 'PENDING' }, { merge: true })
 }
 
 /** What the member's page shows. */

@@ -6,6 +6,7 @@ import { resolvePaymentOptions } from '@/app/lib/membershipPaymentOptions'
 import {
   SUBSCRIPTIONS,
   createSubscription,
+  replaceBlocker,
   describeSubscription,
   stopSubscription,
   syncSubscription,
@@ -54,13 +55,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Amount must be between ${minAmount} and ${maxAmount} DKK` }, { status: 400 })
     }
 
-    const existing = (await adminDb.collection(SUBSCRIPTIONS).doc(caller.userId).get()).data() as SubscriptionDoc | undefined
-    if (existing?.status === 'active') {
-      return NextResponse.json({ error: 'Du har allerede et aktivt abonnement' }, { status: 409 })
-    }
-    if (existing?.status === 'pending' && Date.now() - Date.parse(existing.createdAt) < 15 * 60 * 1000) {
-      return NextResponse.json({ error: 'Et abonnement afventer godkendelse i MobilePay' }, { status: 409 })
-    }
+    const blocker = await replaceBlocker(caller.userId)
+    if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
 
     // Coverage from succeeded payments, as the summary route computes it.
     const paid = await adminDb.collection('payments')

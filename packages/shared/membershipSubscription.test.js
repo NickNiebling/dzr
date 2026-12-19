@@ -49,7 +49,11 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
       },
       vippsCreateCharge: async (agreementId, charge) => {
         vipps.created.push(charge);
-        return { chargeId: `chr_${charge.year}` };
+        // Vipps gives every new charge a new id, also when it charges a failed year again.
+        let chargeId = `chr_${charge.year}`;
+        for (let n = 1; vipps.charges.some(c => c.id === chargeId) || vipps.issued?.has(chargeId); n++) chargeId = `chr_${charge.year}_${n}`;
+        (vipps.issued ||= new Set()).add(chargeId);
+        return { chargeId };
       },
       vippsCreateAgreement: async () => ({ agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: 'chr_initial' }),
       vippsStopAgreement: async () => {
@@ -133,7 +137,8 @@ test('a failed capture still grants membership, and a failed charge is reported 
   const failed = [];
   await mod.syncSubscription('u1', at('2028-01-16T12:00:00Z'), failed);
   await mod.syncSubscription('u1', at('2028-01-16T12:30:00Z'), failed);
-  assert.deepEqual(failed.map(e => e.kind), ['chargeFailed']);
+  // Reported once, and the year is charged again.
+  assert.deepEqual(failed.map(e => e.kind), ['chargeFailed', 'chargeCreated']);
   assert.equal(db.docs.has('payments/recurring_chr_2028'), false);
 });
 
@@ -144,7 +149,7 @@ test('stopping keeps paid coverage and the job skips settled stopped subscriptio
   await mod.stopSubscription('u1');
   assert.equal(db.docs.get('membership_subscriptions/u1').status, 'stopped');
   assert.equal(db.docs.get('memberships/u1').coveredThroughYear, 2027);
-  assert.deepEqual(await mod.syncAllSubscriptions(at('2027-12-02T00:00:00Z')), { synced: 0, failed: 0, events: [] });
+  assert.deepEqual(await mod.syncAllSubscriptions(at('2027-12-02T00:00:00Z')), { synced: 0, failed: 0, remaining: 0, events: [] });
   assert.equal(vipps.created.length, 0);
   assert.equal(mod.describeSubscription(db.docs.get('membership_subscriptions/u1')).nextChargeDate, null);
 });
@@ -179,4 +184,69 @@ test('a subscription stopped before approval stays stopped, and is stopped in Vi
   assert.equal(db.docs.get('payments/recurring_chr_initial').status, 'succeeded');
   assert.equal(vipps.created.length, 0);
   assert.deepEqual((await mod.syncAllSubscriptions(at('2026-12-19T13:30:00Z'))).synced, 0);
+});
+
+test('a failed yearly charge is created again instead of skipping to the next year', async () => {
+  const { vipps, mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  await mod.syncSubscription('u1', at('2027-12-01T04:00:00Z'));
+  vipps.charges.push({ id: 'chr_2028', status: 'FAILED', amount: 5000, due: '2028-01-01' });
+  await mod.syncSubscription('u1', at('2028-01-16T12:00:00Z'));
+  assert.equal(vipps.created.length, 2);
+  assert.equal(vipps.created[1].year, 2028);
+  assert.equal(vipps.created[1].due, '2028-01-17');
+});
+
+test('years paid outside the subscription are not charged again', async () => {
+  const { db, vipps, mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  db.docs.set('memberships/u1', { coveredThroughYear: 2028 });
+  await mod.syncSubscription('u1', at('2027-12-01T04:00:00Z'));
+  assert.equal(vipps.created.length, 0);
+  await mod.syncSubscription('u1', at('2028-12-01T04:00:00Z'));
+  assert.deepEqual(vipps.created.map(c => c.year), [2029]);
+});
+
+test('stopping an agreement already stopped in Vipps just records it', async () => {
+  const { db, vipps, mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  vipps.agreement = 'STOPPED';
+  await mod.stopSubscription('u1');
+  assert.equal(db.docs.get('membership_subscriptions/u1').status, 'stopped');
+});
+
+test('a new subscription waits until the old agreement is settled', async () => {
+  const { vipps, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  assert.match(await mod.replaceBlocker('u1', at('2026-12-19T13:00:00Z')), /afventer/);
+  vipps.agreement = 'ACTIVE';
+  vipps.charges = [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }];
+  assert.match(await mod.replaceBlocker('u1', at('2026-12-19T13:30:00Z')), /aktivt/);
+  vipps.agreement = 'STOPPED';
+  assert.equal(await mod.replaceBlocker('u1', at('2026-12-19T14:00:00Z')), null);
+  const fresh = setup({ agreement: 'EXPIRED' });
+  await subscribe(fresh.mod);
+  assert.equal(await fresh.mod.replaceBlocker('u1', at('2026-12-19T14:00:00Z')), null);
+});
+
+test('a charge Vipps drops when the agreement stops is settled as cancelled', async () => {
+  const { db, vipps, mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  await mod.syncSubscription('u1', at('2027-12-01T04:00:00Z'));
+  await mod.stopSubscription('u1');
+  await mod.syncAllSubscriptions(at('2027-12-10T12:00:00Z'));
+  assert.equal(db.docs.get('membership_subscriptions/u1').charges.chr_2028.status, 'CANCELLED');
+  assert.equal((await mod.syncAllSubscriptions(at('2027-12-10T12:30:00Z'))).synced, 0);
+  assert.equal(mod.subscriptionAdminRow(db.docs.get('membership_subscriptions/u1')).chargeCreatedFor, null);
+});
+
+test('a run out of time leaves the rest to the next run, least recently synced first', async () => {
+  const { mod } = setup({ charges: [{ id: 'chr_initial', status: 'CHARGED', amount: 5000 }] });
+  await subscribe(mod);
+  const result = await mod.syncAllSubscriptions(at('2026-12-19T12:00:00Z'), -1);
+  assert.deepEqual({ synced: result.synced, remaining: result.remaining }, { synced: 0, remaining: 1 });
 });

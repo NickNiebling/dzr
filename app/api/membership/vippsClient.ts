@@ -367,7 +367,9 @@ export async function vippsCaptureCharge(agreementId: string, chargeId: string, 
   const path = `/recurring/v3/agreements/${encodeURIComponent(agreementId)}/charges/${encodeURIComponent(chargeId)}/capture`
   await vippsRequest(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': stableKey('capture', chargeId) },
+    headers: { 'Content-Type': 'application/json', // New key each hour: a repeated key replays the first answer, so a failed capture
+    // could otherwise never be retried. Capturing an already captured charge is refused by Vipps.
+    'Idempotency-Key': stableKey('capture', chargeId, new Date().toISOString().slice(0, 13).replace(/\D/g, '')) },
     body: JSON.stringify({ amount: amountOre, description: 'DZR membership' }),
   })
 }
