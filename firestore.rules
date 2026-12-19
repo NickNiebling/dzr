@@ -69,6 +69,10 @@ service cloud.firestore {
     match /onboarding_sessions/{id} {
       allow read, write: if false;
     }
+    // Annual Vipps subscriptions; only the website's Admin SDK reads and writes them.
+    match /membership_subscriptions/{id} {
+      allow read, write: if false;
+    }
     // Ladder bot state (teams, posted matches, rider cache); only the Discord bot's Admin SDK touches it.
     match /ladder_bot/{id} {
       allow read, write: if false;

@@ -7,8 +7,8 @@ const { loadCommonJs } = require("./test-support/verification");
 const source = readFileSync(path.join(__dirname, "scheduler.js"), "utf8");
 const noop = async () => {};
 
-function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurringError = noop, globals = {} } = {}) {
-  return loadCommonJs(source + "\nObject.assign(module.exports, { checkWeeklySeriesApply, jobErrorMessage });", {
+function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurringError = noop, globals = {}, dependencies = {} } = {}) {
+  return loadCommonJs(source + "\nObject.assign(module.exports, { checkWeeklySeriesApply, checkMembershipSubscriptions, jobErrorMessage });", {
     "discord.js": {},
     "./contentApi": {
       getDueScheduledMessages: async () => [],
@@ -16,6 +16,7 @@ function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurr
       refreshZwiftPowerRoster: noop,
       fixDueFiftyResults: noop,
       applyDueWeeklySeries: noop,
+      syncMembershipSubscriptions: noop,
       ...contentApi,
     },
     "./newMemberService": { sweepGuildForNewMembers: noop },
@@ -29,6 +30,8 @@ function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurr
     "./announcer": { maybeRunAnnouncer: noop },
     "./recurringError": { reportRecurringError },
     "./memberSnapshot": { maybeSaveMemberSnapshot: noop },
+    "./membershipSubscriptionReport": require("./membershipSubscriptionReport"),
+    ...dependencies,
   }, {
     console: { log() {}, error() {} },
     process: { env: {} },
@@ -120,4 +123,38 @@ test("job errors handle strings, missing details and sensitive message fields", 
   assert.equal(jobErrorMessage({ code: "ETIMEDOUT", message: "Timeout" }), "ETIMEDOUT: Timeout");
   assert.equal(jobErrorMessage(new Error("Failed https://example.org/?key=x Bearer xyz")), "Failed [URL] [redacted]");
   assert.equal(jobErrorMessage(new Error("x".repeat(900))).length, 500);
+});
+
+test("subscription activity is posted to the admin channel; quiet runs and repeated failures are not", async () => {
+  const posts = [];
+  const state = new Map();
+  let result = { synced: 1, failed: 0, events: [] };
+  const { checkMembershipSubscriptions } = loadScheduler({
+    syncMembershipSubscriptions: async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  }, noop, {
+    globals: { Date: class extends Date { getMinutes() { return 30; } } },
+    dependencies: {
+      "../config/config": { membershipSubscriptions: { channelId: "admin" } },
+      "./firebase": { getBotState: async key => state.get(key), setBotState: async (key, value) => { state.set(key, value); } },
+    },
+  });
+  const client = { channels: { fetch: async id => ({ send: message => posts.push([id, message.content]) }) } };
+
+  await checkMembershipSubscriptions(client);
+  assert.deepEqual(posts, []);
+
+  result = { synced: 1, failed: 0, events: [{ kind: "paid", fullName: "Rider One", amountDkk: 50, year: 2028 }] };
+  await checkMembershipSubscriptions(client);
+  await checkMembershipSubscriptions(client);
+  assert.deepEqual(posts.map(([id]) => id), ["admin", "admin"]);
+  assert.match(posts[0][1], /Paid: Rider One, 50 DKK for 2028/);
+
+  result = new Error("Request failed");
+  await checkMembershipSubscriptions(client);
+  await checkMembershipSubscriptions(client);
+  assert.equal(posts.length, 3);
+  assert.match(posts[2][1], /The subscription job failed: Request failed/);
 });

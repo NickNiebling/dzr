@@ -18,6 +18,7 @@ import {
   useToast,
   SimpleGrid,
   Accordion,
+  Checkbox,
   AccordionItem,
   AccordionButton,
   AccordionPanel,
@@ -48,6 +49,20 @@ function MembershipContent() {
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
+  const [autoRenew, setAutoRenew] = useState(false)
+  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null } | null>(null)
+
+  async function refreshSubscription() {
+    try {
+      const res = await fetch('/api/membership/subscription', { cache: 'no-store' })
+      if (!res.ok) return null
+      const b = await res.json()
+      setSubscription(b?.subscription ?? null)
+      return b?.subscription ?? null
+    } catch {
+      return null
+    }
+  }
 
   async function refreshSummary() {
     try {
@@ -73,6 +88,25 @@ function MembershipContent() {
       toast({ title: 'Payment cancelled', status: 'info' })
       router.replace('/members-zone/my-pages?tab=1')
     }
+  }, [qp, toast, router])
+
+  // Handle return from a MobilePay subscription approval
+  useEffect(() => {
+    if (qp?.get('subscription') !== 'return') return
+    let ignore = false
+    refreshSubscription().then(async (sub) => {
+      if (ignore) return
+      if (sub?.status === 'active') {
+        toast({ title: 'Automatisk fornyelse er aktiv', status: 'success' })
+        await refreshSummary()
+      } else if (sub?.status === 'pending') {
+        toast({ title: 'Afventer godkendelse', description: 'Godkend aftalen i MobilePay. Det kan tage et øjeblik.', status: 'info' })
+      } else {
+        toast({ title: 'Aftalen blev ikke godkendt', status: 'error' })
+      }
+      router.replace('/members-zone/my-pages?tab=1')
+    })
+    return () => { ignore = true }
   }, [qp, toast, router])
 
   // Handle return from Vipps Checkout API
@@ -137,7 +171,10 @@ function MembershipContent() {
         if (!ignore) setLoadingSettings(false)
       }
     }
-    if (session) load()
+    if (session) {
+      load()
+      refreshSubscription()
+    }
     return () => { ignore = true }
   }, [session])
 
@@ -199,6 +236,22 @@ function MembershipContent() {
     )
   }
 
+  async function stopRenewal() {
+    if (!window.confirm('Stop automatisk fornyelse? Dit nuværende medlemskab gælder stadig perioden ud.')) return
+    try {
+      setLoading(true)
+      const res = await fetch('/api/membership/subscription', { method: 'DELETE' })
+      const data = await res.json().catch(() => ({} as any))
+      if (!res.ok) throw new Error(data?.error || 'Kunne ikke stoppe abonnement')
+      toast({ title: 'Automatisk fornyelse er stoppet', status: 'success' })
+      await refreshSubscription()
+    } catch (err: any) {
+      toast({ title: 'Fejl', description: err?.message, status: 'error' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
   async function startCheckout() {
     if (loadingSettings || amount == null) return
     try {
@@ -206,6 +259,18 @@ function MembershipContent() {
       const fullName = `${firstName || ''} ${lastName || ''}`.trim()
       if (!firstName || !lastName) {
         throw new Error('Please enter first and last name')
+      }
+      if (autoRenew) {
+        // Already covered members can start renewal without paying now.
+        const res = await fetch('/api/membership/subscription', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ amountDkk: amount, fullName, selectedOptionId }),
+        })
+        const data = await res.json().catch(() => ({} as any))
+        if (!res.ok) throw new Error(data?.error || 'Kunne ikke oprette abonnement')
+        window.location.href = data.url
+        return
       }
       if (!selectedOptionId) {
         throw new Error('Vælg venligst år for betaling')
@@ -289,6 +354,9 @@ function MembershipContent() {
                   <ListItem>
                     • Som klubmedlem har du stemmeret på generalforsamlinger
                   </ListItem>
+                  <ListItem>
+                    • Vælger du automatisk fornyelse, trækkes det valgte beløb via MobilePay hvert år 1. januar, indtil du stopper aftalen her eller i MobilePay
+                  </ListItem>
                 </List>
               </AccordionPanel>
             </AccordionItem>
@@ -347,9 +415,37 @@ function MembershipContent() {
 
             <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
 
+            {subscription && subscription.status !== 'stopped' ? (
+              <Box borderWidth="1px" borderColor="whiteAlpha.500" borderRadius="md" p={3}>
+                <Text color="white" fontWeight="bold" mb={1}>Automatisk fornyelse</Text>
+                {subscription.status === 'active' ? (
+                  <Text color="white" mb={2}>
+                    Aktiv: {subscription.amountDkk} DKK om året.
+                    {subscription.nextChargeDate ? ` Næste træk ${subscription.nextChargeDate.split('-').reverse().join('.')}.` : ''}
+                  </Text>
+                ) : (
+                  <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>
+                )}
+                <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading}>Stop abonnement</Button>
+              </Box>
+            ) : (
+              <Checkbox colorScheme="red" color="white" isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
+                Forny automatisk hvert år (trækkes 1. januar via MobilePay)
+              </Checkbox>
+            )}
+
+            {!(subscription && subscription.status !== 'stopped') && (
             <HStack>
-              <Button onClick={startCheckout} isDisabled={loadingSettings || amount == null} isLoading={loading} colorScheme="red">Betal</Button>
+              <Button
+                onClick={startCheckout}
+                isDisabled={loadingSettings || amount == null || (autoRenew && !selectedOptionId && !isActiveClub)}
+                isLoading={loading}
+                colorScheme="red"
+              >
+                {autoRenew ? (selectedOptionId ? 'Betal og forny automatisk' : 'Start automatisk fornyelse') : 'Betal'}
+              </Button>
             </HStack>
+            )}
           </Stack>
         </Box>
       </Stack>

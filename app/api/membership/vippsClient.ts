@@ -281,3 +281,119 @@ async function capturePaymentOnce(reference: string, amountValue: number, curren
     }),
   })
 }
+
+// ============================================================================
+// RECURRING API - annual membership subscriptions
+// See: https://developer.vippsmobilepay.com/docs/APIs/recurring-api/
+// ============================================================================
+
+export type VippsAgreementStatus = 'PENDING' | 'ACTIVE' | 'STOPPED' | 'EXPIRED'
+
+export type VippsChargeStatus =
+  | 'PENDING' | 'DUE' | 'PROCESSING' | 'RESERVED' | 'CHARGED' | 'PARTIALLY_CAPTURED'
+  | 'FAILED' | 'CANCELLED' | 'REFUNDED' | 'PARTIALLY_REFUNDED'
+
+export type VippsAgreement = {
+  status?: VippsAgreementStatus
+  pricing?: { type?: string; amount?: number; currency?: string }
+  start?: string | null
+  stop?: string | null
+  [k: string]: any
+}
+
+export type VippsCharge = {
+  id: string
+  status?: VippsChargeStatus
+  type?: string
+  amount?: number
+  due?: string
+  transactionType?: string
+  failureReason?: string | null
+  summary?: { captured?: number; refunded?: number; cancelled?: number }
+  [k: string]: any
+}
+
+// Vipps rejects a repeated Idempotency-Key with a different body, so keys that must not create
+// a second charge are derived from what they create. Allowed: 1-50 chars, no # ? / \.
+function stableKey(...parts: string[]): string {
+  return parts.join('-').replace(/[#?/\\]/g, '_').slice(0, 50)
+}
+
+export async function vippsCreateAgreement(body: {
+  amountOre: number
+  productName: string
+  merchantRedirectUrl: string
+  merchantAgreementUrl: string
+  initialCharge?: { amountOre: number; description: string }
+}): Promise<{ agreementId: string; vippsConfirmationUrl: string; chargeId?: string }> {
+  return await vippsRequest('/recurring/v3/agreements', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': makeIdempotencyKey() },
+    body: JSON.stringify({
+      pricing: { type: 'LEGACY', amount: body.amountOre, currency: 'DKK' },
+      interval: { unit: 'YEAR', count: 1 },
+      merchantRedirectUrl: body.merchantRedirectUrl,
+      merchantAgreementUrl: body.merchantAgreementUrl,
+      productName: body.productName,
+      ...(body.initialCharge ? {
+        initialCharge: {
+          amount: body.initialCharge.amountOre,
+          description: body.initialCharge.description,
+          // The sales unit is set to reserve capture; charges are captured by the site.
+          transactionType: 'RESERVE_CAPTURE',
+        },
+      } : {}),
+    }),
+  })
+}
+
+export async function vippsGetAgreement(agreementId: string): Promise<VippsAgreement> {
+  return await vippsRequest(`/recurring/v3/agreements/${encodeURIComponent(agreementId)}`, { method: 'GET' })
+}
+
+export async function vippsListCharges(agreementId: string): Promise<VippsCharge[]> {
+  const data = await vippsRequest<any>(`/recurring/v3/agreements/${encodeURIComponent(agreementId)}/charges`, { method: 'GET' })
+  return Array.isArray(data) ? data : []
+}
+
+export async function vippsCreateCharge(agreementId: string, charge: {
+  amountOre: number
+  description: string
+  due: string
+  year: number
+  /** Earlier failed charges for this year; each retry needs its own key, or Vipps replays the failed one. */
+  attempt?: number
+}): Promise<{ chargeId: string }> {
+  return await vippsRequest(`/recurring/v3/agreements/${encodeURIComponent(agreementId)}/charges`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': charge.attempt
+      ? stableKey('charge', agreementId, String(charge.year), `r${charge.attempt}`)
+      : stableKey('charge', agreementId, String(charge.year)) },
+    body: JSON.stringify({
+      amount: charge.amountOre,
+      description: charge.description,
+      due: charge.due,
+      retryDays: 14,
+      transactionType: 'RESERVE_CAPTURE',
+    }),
+  })
+}
+
+export async function vippsCaptureCharge(agreementId: string, chargeId: string, amountOre: number): Promise<void> {
+  const path = `/recurring/v3/agreements/${encodeURIComponent(agreementId)}/charges/${encodeURIComponent(chargeId)}/capture`
+  await vippsRequest(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', // New key each hour: a repeated key replays the first answer, so a failed capture
+    // could otherwise never be retried. Capturing an already captured charge is refused by Vipps.
+    'Idempotency-Key': stableKey('capture', chargeId, new Date().toISOString().slice(0, 13).replace(/\D/g, '')) },
+    body: JSON.stringify({ amount: amountOre, description: 'DZR membership' }),
+  })
+}
+
+export async function vippsStopAgreement(agreementId: string): Promise<void> {
+  await vippsRequest(`/recurring/v3/agreements/${encodeURIComponent(agreementId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': stableKey('stop', agreementId) },
+    body: JSON.stringify({ status: 'STOPPED' }),
+  })
+}

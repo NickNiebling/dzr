@@ -5,6 +5,7 @@ import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
 import { vippsCreateCheckoutSession } from '@/app/api/membership/vippsClient'
+import { SUBSCRIPTIONS } from '@/app/lib/membershipSubscription'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -49,6 +50,16 @@ export async function POST(req: Request) {
 
     const userId = (token as any)?.discordId || (token as any)?.sub || 'unknown'
     const userEmail = (token as any)?.email || undefined
+
+    // A subscriber's years are charged by the subscription; paying one here as well would charge it twice.
+    const subscription = (await adminDb.collection(SUBSCRIPTIONS).doc(String(userId)).get()).data()
+    if (subscription?.status === 'active' || subscription?.status === 'pending') {
+      return NextResponse.json({ error: 'Du har automatisk fornyelse. Stop den først, hvis du vil betale manuelt.' }, { status: 409 })
+    }
+    // Stopped before approval: the old MobilePay request can still be approved and pay, until Vipps settles it.
+    if (subscription?.stopRequested) {
+      return NextResponse.json({ error: 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.' }, { status: 409 })
+    }
 
     const coversYearsCsv = selected.coversYears.join(',')
     const optionLabel = selected.label || selected.id
