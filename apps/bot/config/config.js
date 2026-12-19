@@ -100,6 +100,10 @@ module.exports = {
     optaktMin: Number.parseInt(process.env.LADDER_PREVIEW_MINUTES || "65", 10),
     tz: process.env.LADDER_TZ || "Europe/Copenhagen",
   },
+  membershipSubscriptions: {
+    // Where the bot reports what the half-hourly subscription job did.
+    channelId: process.env.MEMBERSHIP_ADMIN_CHANNEL_ID || shared.discord.channels.moderators,
+  },
   quiz: {
     channelId: process.env.QUIZ_CHANNEL_ID || "1353477785674453104",
     tz: process.env.QUIZ_TZ || "Europe/Paris",

@@ -1,5 +1,6 @@
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
-const { getDueScheduledMessages, markScheduledMessageSent, processMessageContent, refreshClubRoster, refreshZwiftPowerRoster, fixDueFiftyResults, applyDueWeeklySeries } = require("./contentApi");
+const { getDueScheduledMessages, markScheduledMessageSent, processMessageContent, refreshClubRoster, refreshZwiftPowerRoster, fixDueFiftyResults, applyDueWeeklySeries, syncMembershipSubscriptions } = require("./contentApi");
+const { formatSubscriptionReport } = require("./membershipSubscriptionReport");
 const { sweepGuildForNewMembers } = require("./newMemberService");
 const config = require("../config/config");
 const { db, getBotState, setBotState } = require("./firebase");
@@ -39,6 +40,7 @@ async function checkScheduledMessages(client) {
     await checkZwiftPowerRosterRefresh();
 
     await checkWeeklySeriesApply(client);
+    await checkMembershipSubscriptions(client);
     await checkFiftyResultsFix(client);
 
     // Assign ZwiftPower pace-group roles once per day (add-only)
@@ -276,6 +278,36 @@ async function checkWeeklySeriesApply(client) {
     await dmOnce(client, "weekly_route_error", `Weekly series route update failed: ${message}`).catch((dmError) => {
       reportRecurringError("scheduler.weeklySeriesEditorDm", "❌ Could not DM the event editor:", dmError?.message || dmError);
     });
+  }
+}
+
+/**
+ * Every half hour, ask the website to sync annual membership subscriptions with Vipps and
+ * report what it did in the admin channel. Quiet runs post nothing; a repeated failure-only
+ * report is posted once, not every half hour.
+ */
+async function checkMembershipSubscriptions(client) {
+  if (!onTheHalfHour()) return;
+  let text = "";
+  let changed = false;
+  try {
+    const result = await syncMembershipSubscriptions();
+    changed = Boolean(result?.events?.length);
+    text = formatSubscriptionReport(result);
+  } catch (error) {
+    const message = jobErrorMessage(error);
+    reportRecurringError("scheduler.membershipSubscriptions", "❌ Error syncing membership subscriptions:", message);
+    text = `**Membership subscriptions**\nThe subscription job failed: ${message}`;
+  }
+  if (!text) return;
+  try {
+    // Real activity always posts; the same failure is posted once, not every half hour.
+    if (!changed && (await getBotState("membership_subscriptions_report"))?.message === text) return;
+    const channel = await client.channels.fetch(config.membershipSubscriptions.channelId);
+    await channel.send({ content: text, allowedMentions: { parse: [] } });
+    await setBotState("membership_subscriptions_report", { message: text, updatedAt: new Date().toISOString() });
+  } catch (error) {
+    reportRecurringError("scheduler.membershipSubscriptionsPost", "❌ Could not post the subscription report:", error?.message || error);
   }
 }
 

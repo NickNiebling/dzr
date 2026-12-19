@@ -217,6 +217,22 @@ async function fixDueFiftyResults() {
  * Apply the next After Party or Zwifty Fifty route once Zwift has created the event.
  * The site decides whether a series is due.
  */
+/** Ask the website to sync annual membership subscriptions with Vipps. Same secret as weekly series. */
+async function syncMembershipSubscriptions() {
+  const secret = String(process.env.WEEKLY_SERIES_CRON_SECRET || "").trim();
+  if (!secret) {
+    const error = new Error("WEEKLY_SERIES_CRON_SECRET is not set");
+    error.code = "missing_cron_secret";
+    throw error;
+  }
+  const site = String(process.env.DZR_SITE_URL || "https://www.dzrracingseries.com").replace(/\/$/, "");
+  const response = await axios.post(`${site}/api/cron/membership-subscriptions`, {}, {
+    headers: { Authorization: `Bearer ${secret}` },
+    timeout: 120000,
+  });
+  return response.data;
+}
+
 async function applyDueWeeklySeries() {
   const secret = String(process.env.WEEKLY_SERIES_CRON_SECRET || "").trim();
   if (!secret) {
@@ -242,4 +258,5 @@ module.exports = {
   refreshZwiftPowerRoster,
   fixDueFiftyResults,
   applyDueWeeklySeries,
+  syncMembershipSubscriptions,
 }; 

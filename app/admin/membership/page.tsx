@@ -9,6 +9,7 @@ import type { DifReport } from '@/app/lib/difReportRefresh'
 import { MissingRiderIds } from './ZwiftIssues'
 import MembersTable from './MembersTable'
 import ClubRoleCoverage from './ClubRoleCoverage'
+import SubscriptionsTable from './SubscriptionsTable'
 import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
 
 type PaymentOption = { id: string; label?: string; coversYears?: number[] }
@@ -173,6 +174,8 @@ export default function MembershipAdminPage() {
       </Box>
 
       <ClubRoleCoverage />
+
+      <SubscriptionsTable />
 
       <DifMembershipReporting currentYear={year} report={report} onReport={setReport} />
 
