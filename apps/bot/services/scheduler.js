@@ -10,6 +10,7 @@ const { maybeSendCoachFollowUps } = require("./coachFollowUp");
 const { maybeRunLadderJobs } = require("./ladder/ladderJobs");
 const { maybeSyncAnnouncements } = require("./announcementIndex");
 const { maybeRunAnnouncer } = require("./announcer");
+const { maybeCheckPolls } = require("./pollWatcher");
 const { reportRecurringError } = require("./recurringError");
 const { maybeSaveMemberSnapshot } = require("./memberSnapshot");
 
@@ -62,6 +63,9 @@ async function checkScheduledMessages(client) {
     // Bot-written announcements and DM reminders (replaces the random scheduled_messages pool).
     // Not awaited: drafting calls the model; it guards against overlapping runs itself.
     maybeRunAnnouncer(client);
+
+    // DMs to members watching a poll, every five minutes. Not awaited: it guards against overlapping runs itself.
+    maybeCheckPolls(client);
     
   } catch (error) {
     reportRecurringError("scheduler.tick", "❌ Error checking scheduled messages:", error);

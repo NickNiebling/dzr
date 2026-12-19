@@ -70,6 +70,7 @@ const {
   startQuizFromInteraction,
   showQuizLeaderboard,
 } = require("../services/quizService");
+const { handlePollWatch, handlePollUnwatch } = require("./pollCommands");
 const crypto = require("crypto");
 
 const HANDLER_ID = crypto.randomUUID().slice(0, 8);
@@ -587,6 +588,8 @@ async function handleInteractions(interaction) {
       "ladder_analysis": handleLadderAnalysis,
       "ladder_ai": handleLadderAi,
       "ladder_scout": handleLadderScout,
+      "poll_watch": handlePollWatch,
+      "poll_unwatch": handlePollUnwatch,
     };
 
     const handler = commandHandlers[commandName];
