@@ -53,6 +53,8 @@ export type SubscriptionDoc = {
   updatedAt: string
   activatedAt?: string | null
   stoppedAt?: string | null
+  /** Stopped by the member before approving; Vipps only stops active agreements, so the sync finishes it. */
+  stopRequested?: boolean
 }
 
 // Charges are created this many days before 1 January. Vipps shows a charge 35 days ahead and
@@ -140,7 +142,16 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   const note = (event: Omit<SubscriptionEvent, 'userId' | 'fullName'>) => events.push({ userId: sub.userId, fullName: sub.fullName, ...event })
 
   const agreement = await vippsGetAgreement(sub.agreementId)
-  const status = String(agreement.status || '').toLowerCase() as SubscriptionStatus
+  let status = String(agreement.status || '').toLowerCase() as SubscriptionStatus
+  if (sub.stopRequested) {
+    // Approved after the member stopped it: stop it now. Still pending: keep it stopped here.
+    if (status === 'active') {
+      await vippsStopAgreement(sub.agreementId)
+      status = 'stopped'
+    }
+    if (status === 'pending') status = 'stopped'
+    else sub.stopRequested = false
+  }
   if (status && status !== sub.status) {
     sub.status = status
     if (status === 'active' && !sub.activatedAt) sub.activatedAt = now.toISOString()
@@ -205,7 +216,7 @@ export async function syncAllSubscriptions(now = new Date()) {
   for (const doc of snap.docs) {
     const data = doc.data() as SubscriptionDoc
     // A stopped agreement only needs checking until its last charge settles.
-    if (data.status === 'stopped' && Object.values(data.charges || {}).every(c => c.granted || c.status === 'FAILED' || c.status === 'CANCELLED')) continue
+    if (data.status === 'stopped' && !data.stopRequested && Object.values(data.charges || {}).every(c => c.granted || c.status === 'FAILED' || c.status === 'CANCELLED')) continue
     try {
       await syncSubscription(doc.id, now, events)
       synced++
@@ -263,9 +274,12 @@ export async function stopSubscription(userId: string): Promise<void> {
   const ref = adminDb.collection(SUBSCRIPTIONS).doc(userId)
   const sub = (await ref.get()).data() as SubscriptionDoc | undefined
   if (!sub || sub.status === 'stopped' || sub.status === 'expired') return
-  await vippsStopAgreement(sub.agreementId)
+  // Vipps can only stop an active agreement; a pending one is stopped by the sync if approved later.
+  const agreement = await vippsGetAgreement(sub.agreementId)
+  const pending = String(agreement.status || '').toUpperCase() === 'PENDING'
+  if (!pending) await vippsStopAgreement(sub.agreementId)
   const now = new Date().toISOString()
-  await ref.set({ status: 'stopped', stoppedAt: now, updatedAt: now }, { merge: true })
+  await ref.set({ status: 'stopped', stoppedAt: now, updatedAt: now, stopRequested: pending }, { merge: true })
 }
 
 /** What the member's page shows. */

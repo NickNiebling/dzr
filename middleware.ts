@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { HOLDKAPTAJN_ROLE_ID, VERIFIED_MEMBER_ROLE_ID } from '@/app/lib/sharedConstants';
-import { isEventEditor } from '@/app/api/admin/_lib/auth';
+import { isEventEditor } from '@/app/lib/eventEditor';
 
 export async function middleware(req: NextRequest) {
 	const { pathname } = req.nextUrl;

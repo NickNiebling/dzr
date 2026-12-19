@@ -52,7 +52,10 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
         return { chargeId: `chr_${charge.year}` };
       },
       vippsCreateAgreement: async () => ({ agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: 'chr_initial' }),
-      vippsStopAgreement: async () => { vipps.agreement = 'STOPPED'; },
+      vippsStopAgreement: async () => {
+        if (vipps.agreement !== 'ACTIVE') throw new Error('Cannot modify an agreement which is not active.');
+        vipps.agreement = 'STOPPED';
+      },
     },
   }, {});
   return { db, vipps, mod };
@@ -153,4 +156,27 @@ test('a first payment without a returned charge id still covers the chosen year,
   doc.charges = {};
   await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
   assert.deepEqual(db.docs.get('payments/recurring_chr_other').coversYears, [2027]);
+});
+
+test('a subscription stopped before approval stays stopped, and is stopped in Vipps if approved later', async () => {
+  const { db, vipps, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  await mod.stopSubscription('u1');
+  assert.equal(db.docs.get('membership_subscriptions/u1').status, 'stopped');
+
+  await mod.syncAllSubscriptions(at('2026-12-19T12:30:00Z'));
+  assert.equal(db.docs.get('membership_subscriptions/u1').status, 'stopped');
+
+  vipps.agreement = 'ACTIVE';
+  vipps.charges = [{ id: 'chr_initial', status: 'RESERVED', amount: 5000 }];
+  const events = [];
+  await mod.syncAllSubscriptions(at('2026-12-19T13:00:00Z')).then(r => events.push(...r.events));
+  assert.equal(vipps.agreement, 'STOPPED');
+  const doc = db.docs.get('membership_subscriptions/u1');
+  assert.equal(doc.status, 'stopped');
+  assert.equal(doc.stopRequested, false);
+  // A first payment taken during approval still counts.
+  assert.equal(db.docs.get('payments/recurring_chr_initial').status, 'succeeded');
+  assert.equal(vipps.created.length, 0);
+  assert.deepEqual((await mod.syncAllSubscriptions(at('2026-12-19T13:30:00Z'))).synced, 0);
 });

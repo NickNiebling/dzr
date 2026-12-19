@@ -90,7 +90,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Payment year selection required' }, { status: 400 })
     }
 
-    const siteUrl = (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
+    // Vipps Recurring only accepts https return addresses. Locally that means https://localhost,
+    // which the browser cannot open after approval: switch the address back to http by hand.
+    const siteUrl = (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '').replace(/^http:\/\/localhost\b/, 'https://localhost')
     const { url } = await createSubscription({
       userId: caller.userId,
       fullName,
