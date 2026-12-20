@@ -28,6 +28,7 @@ function loadScheduler(contentApi, maybePostScheduledQuiz = noop, { reportRecurr
     "./ladder/ladderJobs": { maybeRunLadderJobs: noop },
     "./announcementIndex": { maybeSyncAnnouncements: noop },
     "./announcer": { maybeRunAnnouncer: noop },
+    "./pollWatcher": { maybeCheckPolls: noop },
     "./recurringError": { reportRecurringError },
     "./memberSnapshot": { maybeSaveMemberSnapshot: noop },
     "./membershipSubscriptionReport": require("./membershipSubscriptionReport"),

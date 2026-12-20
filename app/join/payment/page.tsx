@@ -51,6 +51,38 @@ export default function JoinPaymentPage() {
   const [message, setMessage] = React.useState<string>('')
   const [messageColor, setMessageColor] = React.useState<string>('orange.300')
   const [isPolling, setIsPolling] = React.useState(false)
+  const [giftCode, setGiftCode] = React.useState('')
+  const [redeeming, setRedeeming] = React.useState(false)
+  const [giftError, setGiftError] = React.useState('')
+
+  // A code from a gift card link (/join?gave=...) is carried through the Discord step.
+  React.useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('gave')
+    const saved = fromUrl || window.sessionStorage.getItem('dzrGiftCode')
+    if (saved) setGiftCode(saved)
+  }, [])
+
+  async function redeemGiftCode() {
+    if (!giftCode.trim()) return setGiftError('Skriv koden fra gavekortet')
+    try {
+      setRedeeming(true)
+      setGiftError('')
+      const res = await fetch('/api/onboarding/gift/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: giftCode }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'Kunne ikke indløse gavekortet')
+      window.sessionStorage.removeItem('dzrGiftCode')
+      track('onboarding_step2_gift_redeemed')
+      await refreshOnboardingStatus()
+      push('/join/zwift-id')
+    } catch (err: any) {
+      setGiftError(err?.message || 'Kunne ikke indløse gavekortet')
+      setRedeeming(false)
+    }
+  }
   async function refreshOnboardingStatus() {
     const res = await fetch('/api/onboarding/status', { cache: 'no-store' })
     if (res.ok) setCoverage(await res.json())
@@ -253,6 +285,27 @@ export default function JoinPaymentPage() {
             </Button>
           </Stack>
         ) : (
+          <>
+          <Box borderWidth="1px" borderColor="red.700" borderRadius="md" bg="gray.900" p={5}>
+            <Stack spacing={3}>
+              <Text color="white" fontWeight="bold">Har du et gavekort?</Text>
+              <HStack align="start" wrap="wrap" spacing={3}>
+                <Input
+                  value={giftCode}
+                  onChange={(e) => setGiftCode(e.target.value)}
+                  placeholder="DZR-XXXX-XXXX"
+                  aria-label="Kode fra gavekortet"
+                  autoCapitalize="characters"
+                  fontFamily="mono"
+                  bg="white"
+                  color="black"
+                  maxW="260px"
+                />
+                <Button colorScheme="red" onClick={redeemGiftCode} isLoading={redeeming}>Indløs</Button>
+              </HStack>
+              {giftError ? <Text role="alert" color="red.300">{giftError}</Text> : null}
+            </Stack>
+          </Box>
           <Box borderWidth="1px" borderColor="gray.700" borderRadius="md" bg="gray.900" p={5}>
             <Stack spacing={4}>
               {offer && <Text color="white" aria-live="polite">{offerText(offer)}</Text>}
@@ -287,6 +340,7 @@ export default function JoinPaymentPage() {
               </Button>
             </Stack>
           </Box>
+          </>
         )}
 
         <Box borderWidth="1px" borderColor="gray.600" borderRadius="md" bg="gray.800">

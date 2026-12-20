@@ -265,7 +265,8 @@ const commands = [
           { name: "Link Zwift ID (not paid)", value: "link_zwift_id_channel" },
           { name: "Link Zwift ID (paid on /join)", value: "link_zwift_id_join" },
           { name: "Connect intervals.icu for DZR Coach", value: "connect_intervals" },
-          { name: "Join DZR in Zwift Companion", value: "join_companion" }
+          { name: "Join DZR in Zwift Companion", value: "join_companion" },
+          { name: "Renew club membership", value: "renew_membership" }
         )
     )
     .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
@@ -884,6 +885,33 @@ const commands = [
       option
         .setName("match")
         .setDescription("Ladder match id (default: the team's next match)")
+        .setRequired(false)
+    ),
+  new SlashCommandBuilder()
+    .setName("poll_watch")
+    .setDescription("Få en privat besked, når en mulighed i en afstemning når et antal stemmer")
+    .setDMPermission(false)
+    .addStringOption(option =>
+      option
+        .setName("link")
+        .setDescription("Link til beskeden med afstemningen")
+        .setRequired(true)
+    )
+    .addIntegerOption(option =>
+      option
+        .setName("antal")
+        .setDescription("Giv besked ved mindst så mange stemmer")
+        .setMinValue(1)
+        .setRequired(true)
+    ),
+  new SlashCommandBuilder()
+    .setName("poll_unwatch")
+    .setDescription("Stop med at overvåge en afstemning")
+    .setDMPermission(false)
+    .addStringOption(option =>
+      option
+        .setName("link")
+        .setDescription("Link til afstemningen (udelad for at stoppe alle dine overvågninger)")
         .setRequired(false)
     ),
 ].map(cmd => cmd.toJSON());

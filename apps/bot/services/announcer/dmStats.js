@@ -15,6 +15,7 @@ const CONVERTED_BY = {
   link_zwift_id_join: "zwiftLinkedAt",
   become_club_member: "clubJoinedAt",
   join_companion: "companionJoinedAt",
+  renew_membership: "renewedAt",
 };
 
 /** Every DM send recorded on the doc: [{ step, at, failed }]. */

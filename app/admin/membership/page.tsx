@@ -10,6 +10,7 @@ import { MissingRiderIds } from './ZwiftIssues'
 import MembersTable from './MembersTable'
 import ClubRoleCoverage from './ClubRoleCoverage'
 import SubscriptionsTable from './SubscriptionsTable'
+import GiftsTable from './GiftsTable'
 import { useMembershipDate } from '@/app/lib/useMembershipDate'
 import { isRenewalDate } from '@/app/lib/membershipOffer'
 import RenewalDate from './RenewalDate'
@@ -130,6 +131,7 @@ export default function MembershipAdminPage() {
       <ClubRoleCoverage />
 
       <SubscriptionsTable />
+      <GiftsTable />
 
       <DifMembershipReporting currentYear={year} report={report} onReport={setReport} />
 

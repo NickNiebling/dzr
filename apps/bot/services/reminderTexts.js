@@ -3,6 +3,8 @@
 // The texts of the bot's DM reminders. Admins can replace any of them on /admin/onboarding; the
 // replacement is stored in system_settings/announcer as dmReminders.texts.<step>. An empty or
 // missing replacement means the default below, so a reset is deleting the stored text.
+//
+// {year} in any text, the admin's included, becomes the membership year being renewed.
 
 const MAX_REMINDER_CHARS = 1800;
 
@@ -11,13 +13,14 @@ const REMINDER_STEP_LABELS = {
   link_zwift_id_join: "Link Zwift ID (paid on /join)",
   connect_intervals: "Connect intervals.icu for DZR Coach",
   join_companion: "Join DZR in Zwift Companion",
+  renew_membership: "Renew club membership for the coming year",
 };
 
 const INTRO = "👋 Lille påmindelse fra DZR-botten";
 const OUTRO = "Har du spørgsmål, så skriv til mig her – jeg hjælper gerne. _(You can write to me in English.)_";
 
 /**
- * The default text for every reminder step.
+ * The default text for every reminder step, with {year} left in place.
  * @param {{ siteOrigin: string, zwiftIdChannelId: string }} links
  */
 function defaultReminderTexts({ siteOrigin, zwiftIdChannelId }) {
@@ -44,14 +47,23 @@ function defaultReminderTexts({ siteOrigin, zwiftIdChannelId }) {
       "Meld dig ind i DZR-klubben i Zwift Companion-appen, så ser du klubbens events i Zwift og tæller med i klubbens medlemstal.",
       "Åbn Zwift Companion → Klubber → søg \"Danish Zwift Racers\" → Tilmeld.",
     ),
+    renew_membership: wrap(
+      "**Har du fornyet dit DZR-medlemskab for {year}?**",
+      `Dit klubmedlemskab dækker ikke {year} endnu. Forny det her: ${site}/members-zone/my-pages/membership – så beholder du ⭐ Klub Medlem og DZR Coach.`,
+      "Slår du automatisk fornyelse med MobilePay til samme sted, skal du ikke tænke på det næste år.",
+    ),
   };
 }
 
-/** The text to send for a step: the admin's replacement when there is one, else the default. */
+/**
+ * The text to send for a step: the admin's replacement when there is one, else the default.
+ * links.renewalYear fills {year}; without it {year} is left as written (the admin page shows that).
+ */
 function resolveReminderText(step, stored, links) {
   const custom = typeof stored?.[step] === "string" ? stored[step].trim() : "";
-  if (custom) return custom.slice(0, MAX_REMINDER_CHARS);
-  return defaultReminderTexts(links)[step] || null;
+  const text = custom ? custom.slice(0, MAX_REMINDER_CHARS) : defaultReminderTexts(links)[step] || null;
+  if (!text || links?.renewalYear == null) return text;
+  return text.replaceAll("{year}", String(links.renewalYear));
 }
 
 module.exports = { MAX_REMINDER_CHARS, REMINDER_STEP_LABELS, defaultReminderTexts, resolveReminderText };

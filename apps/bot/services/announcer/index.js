@@ -118,6 +118,8 @@ async function maybeRunAnnouncer(client) {
     }
 
     await dmReminders.processDue(client);
+    // Not awaited: the sweep spaces its DMs out over many minutes and guards against overlap itself.
+    dmReminders.runReminderSweep(client).catch((error) => reportRecurringError("announcer.reminderSweep", "❌ Reminder sweep failed:", error?.message || error));
   } catch (error) {
     reportRecurringError("announcer.tick", "❌ Announcer tick failed:", error?.message || error);
   } finally {

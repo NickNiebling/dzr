@@ -1,6 +1,6 @@
-export type ReminderStep = 'link_zwift_id_channel' | 'link_zwift_id_join' | 'connect_intervals' | 'join_companion'
+export type ReminderStep = 'link_zwift_id_channel' | 'link_zwift_id_join' | 'connect_intervals' | 'join_companion' | 'renew_membership'
 
-export type ReminderLinks = { siteOrigin: string; zwiftIdChannelId: string }
+export type ReminderLinks = { siteOrigin: string; zwiftIdChannelId: string; renewalYear?: number }
 
 export const MAX_REMINDER_CHARS: number
 

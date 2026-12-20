@@ -1,5 +1,6 @@
 import HeroSection from '@/components/HeroSection';
 import Features from '@/components/Features';
+import GiftBanner from '@/components/GiftBanner';
 import { Metadata } from 'next';
 import { JsonLd, sportsClubJsonLd } from '@/components/seo/JsonLd';
 import { getPublishedSeries } from '@/app/lib/publishedSeries';
@@ -33,6 +34,7 @@ export default async function Home() {
     <>
       <JsonLd data={sportsClubJsonLd} />
       <HeroSection />
+      <GiftBanner />
       <Features series={series} />
     </>
   );
