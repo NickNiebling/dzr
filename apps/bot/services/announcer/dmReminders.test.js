@@ -362,3 +362,34 @@ test("a sweep still running at local midnight stops, leaving the new day's cap a
   assert.equal(sentSteps(await runReminderSweep(null, { deps: ctx.deps })).length, 1);
   assert.equal(ctx.db.docs.get("bot_state/dm_reminders_daily").dateKey, "2026-12-20");
 });
+
+test("opcode 8 waits once before claiming the sweep and never retries a DM", async () => {
+  const { deps } = sweepSetup({ statuses: { a: CLUB } });
+  const list = deps.listMembers;
+  let reads = 0;
+  deps.listMembers = async () => {
+    if (++reads === 1) throw { data: { opcode: 8, retry_after: 16.077 } };
+    return list();
+  };
+  deps.sleep = async ms => {
+    if (reads === 1) {
+      assert.ok(ms >= 16077 && ms <= 16078);
+      assert.equal(await runReminderSweep(null, { deps }), null);
+    }
+  };
+  assert.deepEqual(sentSteps(await runReminderSweep(null, { deps })), ["a:connect_intervals"]);
+  assert.equal(await runReminderSweep(null, { deps }), null);
+  assert.equal(reads, 2);
+});
+
+test("repeated gateway limits defer the next tick without claiming the day", async () => {
+  const { deps, slept } = sweepSetup({ statuses: { a: CLUB } });
+  const list = deps.listMembers;
+  deps.listMembers = async () => { throw { data: { opcode: 8, retry_after: 2 } }; };
+  assert.equal(await runReminderSweep(null, { deps }), null);
+  assert.deepEqual(slept, [2000]);
+  deps.listMembers = list;
+  assert.equal(await runReminderSweep(null, { deps }), null);
+  deps.now = () => new Date(+SWEEP_AT + 61000);
+  assert.deepEqual(sentSteps(await runReminderSweep(null, { deps })), ["a:connect_intervals"]);
+});
