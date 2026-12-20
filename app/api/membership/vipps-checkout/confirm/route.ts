@@ -1,9 +1,9 @@
+import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { checkoutLookupFailed, vippsGetCheckoutSession, vippsCapturePayment } from '@/app/api/membership/vippsClient'
-import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -99,11 +99,6 @@ export async function GET(req: Request) {
 
     const amount = amountValue ? amountValue / 100 : Number(local?.amountDkk || 0)
 
-    const coversYears: number[] = Array.isArray(local?.coversYears) ? local.coversYears : [new Date().getUTCFullYear()]
-    const coveredThroughYear = typeof local?.coveredThroughYear === 'number'
-      ? local.coveredThroughYear
-      : Math.max(...coversYears)
-
     const paidAt = new Date().toISOString()
 
     // Store payment record
@@ -121,32 +116,12 @@ export async function GET(req: Request) {
       },
       status: 'succeeded',
       paidAt,
-      coveredThroughYear,
-      coversYears,
       createdAt: local?.createdAt || paidAt,
       updatedAt: paidAt,
     }, { merge: true })
 
-    // Update membership summary
     if (userId) {
-      await adminDb.collection('memberships').doc(String(userId)).set({
-        userId: String(userId),
-        fullName: fullName || null,
-        currentStatus: 'club',
-        coveredThroughYear,
-        lastPaymentId: `checkout_${reference}`,
-        updatedAt: paidAt,
-      }, { merge: true })
-    }
-
-    if (userId) {
-      const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
-      await ensureDefaultCoachProfile(String(userId))
-      const roleSync = await syncClubMemberRole({
-        userId,
-        coveredThroughYear,
-        source: 'membership-confirm',
-      })
+      const roleSync = await syncPaidMembership(userId, fullName, 'membership-confirm')
       await docRef.set({ roleSync }, { merge: true })
     }
 

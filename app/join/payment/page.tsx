@@ -28,7 +28,7 @@ import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
-type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean; paymentSucceeded?: boolean } } | null }
+type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean } } | null }
 type OnboardingStatusResponse = { coveredYears?: number[]; coveredThroughYear?: number | null; zwiftId?: string | null }
 
 export default function JoinPaymentPage() {
@@ -37,7 +37,6 @@ export default function JoinPaymentPage() {
   const [loadError, setLoadError] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [canPay, setCanPay] = React.useState(false)
-  const [sessionPaid, setSessionPaid] = React.useState(false)
   const [settings, setSettings] = React.useState<MembershipSettings | null>(null)
   const [chosenAmount, setAmount] = React.useState<number | null>(null)
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
@@ -47,7 +46,6 @@ export default function JoinPaymentPage() {
   const [coverage, setCoverage] = React.useState<OnboardingStatusResponse | null>(null)
   const coveredYears = new Set(coverage?.coveredYears)
   const alreadyPaid = coveredYears.has(Number(today.slice(0, 4)))
-  const paymentDone = sessionPaid || alreadyPaid
   const coveredThroughYear = coverage?.coveredThroughYear
   const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears) : null
   const [message, setMessage] = React.useState<string>('')
@@ -118,7 +116,6 @@ export default function JoinPaymentPage() {
       const session = (await sessionRes.json()) as OnboardingSessionResponse
       if (ignore) return
       setCanPay(Boolean(session?.session?.steps?.discordLinked))
-      setSessionPaid(Boolean(session?.session?.steps?.paymentSucceeded))
       setSettings(settingsData)
       if (statusRes.ok) setCoverage(await statusRes.json())
       if (ignore) return
@@ -246,16 +243,14 @@ export default function JoinPaymentPage() {
           </Stack>
         </Box>
 
-        {paymentDone ? (
+        {alreadyPaid ? (
           <Stack spacing={3}>
             <Button as="a" href="/join/zwift-id" colorScheme="red" onClick={() => track('onboarding_step2_continue_to_step3')}>
               Fortsæt til trin 3
             </Button>
-            {alreadyPaid ? (
-              <Button variant="outline" color="white" borderColor="whiteAlpha.400" onClick={() => signIn('discord', { callbackUrl: '/members-zone' })}>
-                Log ind på medlemsområdet
-              </Button>
-            ) : null}
+            <Button variant="outline" color="white" borderColor="whiteAlpha.400" onClick={() => signIn('discord', { callbackUrl: '/members-zone' })}>
+              Log ind på medlemsområdet
+            </Button>
           </Stack>
         ) : (
           <Box borderWidth="1px" borderColor="gray.700" borderRadius="md" bg="gray.900" p={5}>

@@ -1,3 +1,4 @@
+import { readMembershipCoverage } from '@/app/api/membership/coverage'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { getOnboardingSessionFromRequest, updateOnboardingSession } from '@/app/api/onboarding/_lib/session'
@@ -19,25 +20,9 @@ export async function POST(req: Request) {
     if (!onboarding) return NextResponse.json({ error: 'Missing onboarding session' }, { status: 401 })
     if (!onboarding.session.discordId) return NextResponse.json({ error: 'Discord profile is not linked' }, { status: 400 })
 
-    const discordId = String(onboarding.session.discordId)
-
-    let paymentSucceeded = Boolean(onboarding.session.steps?.paymentSucceeded)
-    if (!paymentSucceeded) {
-      const membershipSnap = await adminDb.collection('memberships').doc(discordId).get()
-      const membership = membershipSnap.exists ? (membershipSnap.data() as any) : {}
-      const coveredThroughYear = typeof membership?.coveredThroughYear === 'number' ? membership.coveredThroughYear : null
-      paymentSucceeded =
-        String(membership?.currentStatus || '') === 'club' &&
-        coveredThroughYear !== null &&
-        coveredThroughYear >= new Date().getUTCFullYear()
-      if (paymentSucceeded) {
-        await updateOnboardingSession(onboarding.sessionId, {
-          steps: { ...onboarding.session.steps, paymentSucceeded: true },
-        })
-      }
-    }
-
-    if (!paymentSucceeded) {
+    const discordId = String(onboarding.session.discordId).trim()
+    const coverage = await readMembershipCoverage(discordId)
+    if (coverage.currentStatus !== 'club') {
       return NextResponse.json({ error: 'Payment must be completed before adding Zwift ID' }, { status: 400 })
     }
 
@@ -57,7 +42,7 @@ export async function POST(req: Request) {
       updatedAt: now,
     }, { merge: true })
 
-    await syncAccessRoles(discordId, 'onboarding-complete')
+    await syncAccessRoles(discordId, 'onboarding-complete', coverage)
 
     await updateOnboardingSession(onboarding.sessionId, {
       zwiftId,

@@ -1,7 +1,8 @@
+import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { vippsCapturePayment, checkoutLookupFailed, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
-import { syncClubMemberRole, syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
+import { syncMemberRoleOnLogin } from '@/app/utils/discordRoleSync'
 import { updateOnboardingSession } from '@/app/api/onboarding/_lib/session'
 
 type ProcessPaymentResult =
@@ -70,8 +71,6 @@ export async function processOnboardingPayment(reference: string, expectedSessio
   const fullName = String(local?.fullName || `${billingDetails.firstName || ''} ${billingDetails.lastName || ''}`.trim() || '').trim()
   const userEmail = String(local?.userEmail || billingDetails?.email || '').trim()
   const amount = amountValue ? amountValue / 100 : Number(local?.amountDkk || 0)
-  const coversYears: number[] = Array.isArray(local?.coversYears) ? local.coversYears : [new Date().getUTCFullYear()]
-  const coveredThroughYear = typeof local?.coveredThroughYear === 'number' ? local.coveredThroughYear : Math.max(...coversYears)
   const paidAt = new Date().toISOString()
 
   await docRef.set({
@@ -82,29 +81,11 @@ export async function processOnboardingPayment(reference: string, expectedSessio
     currency,
     status: 'succeeded',
     paidAt,
-    coveredThroughYear,
-    coversYears,
     updatedAt: paidAt,
   }, { merge: true })
 
   if (userId) {
-    await adminDb.collection('memberships').doc(userId).set({
-      userId,
-      fullName: fullName || null,
-      currentStatus: 'club',
-      coveredThroughYear,
-      lastPaymentId: `checkout_${cleanReference}`,
-      updatedAt: paidAt,
-    }, { merge: true })
-
-    const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
-    await ensureDefaultCoachProfile(userId)
-
-    const roleSync = await syncClubMemberRole({
-      userId,
-      coveredThroughYear,
-      source: 'onboarding-payment',
-    })
+    const roleSync = await syncPaidMembership(userId, fullName, 'onboarding-payment')
     const memberRoleSync = await syncMemberRoleOnLogin({
       userId,
       source: 'onboarding-payment',

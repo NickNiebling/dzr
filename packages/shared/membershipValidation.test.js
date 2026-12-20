@@ -1,17 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
 const { loadCommonJs } = require('../../apps/bot/services/test-support/verification');
-
-function compile(file) {
-  return ts.transpileModule(readFileSync(path.resolve(__dirname, '../../app', file + '.ts'), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-}
-
-const options = loadCommonJs(compile('lib/membershipOffer'), {});
+const { offer: options, compile } = require('./test-support/membership');
 const settingsReader = compile('api/membership/membershipSettings');
 const validator = compile('api/membership/validateMembershipPayment');
 const routes = {
@@ -240,4 +230,44 @@ test('early renewal is optional for covered members starting automatic payment a
   assert.deepEqual(charges[0].initialYears, []);
   assert.equal(charges[0].amountDkk, 85);
   assert.deepEqual(writes, []);
+});
+
+test('admin reconciliation grants roles only for this year and skips concurrent membership changes', async () => {
+  const year = new Date().getUTCFullYear();
+  const updates = {};
+  const roles = [];
+  const doc = (id, fields) => ({ id, data: () => fields, updateTime: 'original' });
+  const members = {
+    select: () => ({ get: async () => ({ docs: [doc('future', {}), doc('changed', {})] }) }),
+    doc: id => ({
+      create: async data => { updates[id] = data; },
+      update: async (data, guard) => {
+        assert.equal(guard.lastUpdateTime, 'original');
+        if (id === 'changed') throw new Error('Membership changed');
+        updates[id] = data;
+      },
+    }),
+  };
+  const collections = {
+    memberships: members,
+    systemSettings: { doc: () => ({ get: async () => doc('global', { membership: { clubMemberRoleId: 'club' } }) }) },
+    payments: { where: () => ({ select: () => ({ get: async () => ({ docs: [
+      doc('1', { userId: 'future', coversYears: [year + 1] }),
+      doc('2', { userId: 'paid', coveredThroughYear: year + 1 }),
+      doc('3', { userId: 'paid', coversYears: [year] }),
+    ] }) }) }) },
+  };
+  const { POST } = loadCommonJs(compile('api/admin/membership/reconcile/route'), {
+    'next/server': { NextResponse: Response },
+    '@/app/api/admin/_lib/auth': { requireAdmin: async () => ({}) },
+    '@/app/api/admin/_lib/discord': { botHeaders: () => ({}), guildId: () => 'guild' },
+    '@/app/lib/sharedConstants': { COLLECTIONS: { memberships: 'memberships', payments: 'payments', systemSettings: 'systemSettings' } },
+    '@/app/lib/membershipOffer': options,
+    '@/app/utils/firebaseAdminConfig': { adminDb: { collection: name => collections[name] } },
+  }, { fetch: async (url, init) => { roles.push([url.split('/').at(-3), init.method]); return { ok: true, status: 204 }; } });
+  assert.equal((await (await POST({})).json()).errors, 1);
+  assert.deepEqual(roles, [['future', 'DELETE'], ['paid', 'PUT']]);
+  assert.equal(updates.future.currentStatus, 'community');
+  assert.deepEqual(updates.paid.coveredYears, [year, year + 1]);
+  assert.equal(updates.paid.coveredThroughYear, year + 1);
 });

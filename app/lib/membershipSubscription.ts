@@ -1,3 +1,4 @@
+import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import {
@@ -9,7 +10,6 @@ import {
   vippsStopAgreement,
   type VippsCharge,
 } from '@/app/api/membership/vippsClient'
-import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 
 /**
  * Annual membership subscriptions through the Vipps Recurring API.
@@ -120,21 +120,7 @@ async function grantCharge(sub: SubscriptionDoc, charge: VippsCharge, years: num
     updatedAt: paidAt,
   }, { merge: true })
 
-  const membershipRef = adminDb.collection('memberships').doc(sub.userId)
-  const existing = (await membershipRef.get()).data() || {}
-  const through = Math.max(coveredThroughYear, Number(existing.coveredThroughYear) || 0)
-  await membershipRef.set({
-    userId: sub.userId,
-    fullName: sub.fullName || existing.fullName || null,
-    currentStatus: 'club',
-    coveredThroughYear: through,
-    lastPaymentId: paymentId,
-    updatedAt: paidAt,
-  }, { merge: true })
-
-  const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
-  await ensureDefaultCoachProfile(sub.userId)
-  const roleSync = await syncClubMemberRole({ userId: sub.userId, coveredThroughYear: through, source: 'membership-subscription' })
+  const roleSync = await syncPaidMembership(sub.userId, sub.fullName, 'membership-subscription')
   await adminDb.collection('payments').doc(paymentId).set({ roleSync }, { merge: true })
 }
 

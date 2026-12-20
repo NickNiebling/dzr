@@ -9,7 +9,7 @@ import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
 type SessionState = {
   session: {
-    steps?: { paymentSucceeded?: boolean; zwiftLinked?: boolean }
+    steps?: { zwiftLinked?: boolean }
     zwiftId?: string | null
   } | null
 }
@@ -33,32 +33,16 @@ export default function JoinZwiftIdPage() {
       ])
       const data = (await res.json()) as SessionState
       if (ignore) return
-      const paidInSession = Boolean(data?.session?.steps?.paymentSucceeded)
-      const sessionZwiftId = data?.session?.zwiftId ? String(data.session.zwiftId) : ''
-      const sessionZwiftLinked = Boolean(data?.session?.steps?.zwiftLinked)
-      setCanEdit(paidInSession)
-      if (sessionZwiftId) setZwiftId(sessionZwiftId)
-
-      let paidByMembership = false
-      let statusZwiftId = ''
-      if (statusRes.ok) {
-        const statusData = (await statusRes.json()) as OnboardingStatusResponse
-        paidByMembership = Boolean(statusData?.membershipAlreadyPaid)
-        if (paidByMembership) {
-          setCanEdit(true)
-        }
-        if (statusData?.zwiftId) {
-          statusZwiftId = String(statusData.zwiftId)
-          setZwiftId(statusZwiftId)
-        }
-      }
-
-      const paid = paidInSession || paidByMembership
-      const hasZwiftId = Boolean(statusZwiftId || sessionZwiftId || sessionZwiftLinked)
-      if (paid && hasZwiftId) {
+      const status = statusRes.ok ? await statusRes.json() as OnboardingStatusResponse : null
+      if (ignore) return
+      const paid = Boolean(status?.membershipAlreadyPaid)
+      const linkedId = status?.zwiftId || data.session?.zwiftId
+      setCanEdit(paid)
+      if (linkedId) setZwiftId(String(linkedId))
+      if (paid && (linkedId || data.session?.steps?.zwiftLinked)) {
         setIsComplete(true)
-        if (statusZwiftId || sessionZwiftId) {
-          setMessage(`Alt er i orden. Kontingent er betalt, og Zwift ID er allerede sat (${statusZwiftId || sessionZwiftId}).`)
+        if (linkedId) {
+          setMessage(`Alt er i orden. Kontingent er betalt, og Zwift ID er allerede sat (${linkedId}).`)
         } else {
           setMessage('Alt er i orden. Kontingent er betalt, og Zwift ID er allerede sat.')
         }

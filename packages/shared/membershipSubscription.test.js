@@ -1,14 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
 const { loadCommonJs } = require('../../apps/bot/services/test-support/verification');
-
-// Annual subscriptions run against a fake Firestore and a fake Vipps Recurring API.
-const source = ts.transpileModule(readFileSync(path.resolve(__dirname, '../../app/lib/membershipSubscription.ts'), 'utf8'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-}).outputText;
+const { membershipModules, compile } = require('./test-support/membership');
+const source = compile('lib/membershipSubscription');
 
 function fakeDb() {
   const docs = new Map();
@@ -38,8 +32,9 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
   const mod = loadCommonJs(source, {
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => vipps.failures.push(args[0]) },
     '@/app/utils/firebaseAdminConfig': { adminDb: db },
-    '@/app/utils/discordRoleSync': { syncClubMemberRole: async (args) => { vipps.roleSyncs.push(args); return { status: 'ok' }; } },
-    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    ...membershipModules(db, db.docs, {
+      syncClubMemberRole: async args => { vipps.roleSyncs.push(args); return { status: 'ok' }; },
+    }),
     '@/app/api/membership/vippsClient': {
       vippsGetAgreement: async () => ({ status: vipps.agreement }),
       vippsListCharges: async () => vipps.charges,
@@ -129,6 +124,7 @@ test('the next yearly charge is created once, then granted when Vipps takes it',
   await mod.syncSubscription('u1', at('2028-01-01T05:00:00Z'));
   assert.deepEqual(db.docs.get('payments/recurring_chr_2028').coversYears, [2028]);
   assert.equal(db.docs.get('memberships/u1').coveredThroughYear, 2028);
+  assert.deepEqual(db.docs.get('memberships/u1').coveredYears, [2027, 2028]);
 });
 
 test('a failed capture still grants membership, and a failed charge is reported once', async () => {

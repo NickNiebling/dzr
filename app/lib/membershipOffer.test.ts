@@ -53,6 +53,19 @@ test('legacy coverage is exact and never fills in gaps', () => {
   assert.equal(paymentCoverage([]).coveredThroughYear, null)
 })
 
+test('membership uses the exact UTC year and preserves all paid years in either order', () => {
+  const current = { coversYears: [2026, 2026] }
+  const future = { coversYears: [], coveredThroughYear: 2027 }
+  assert.equal(paymentCoverage([future], 2026).currentStatus, 'community')
+  assert.equal(paymentCoverage([future], 2027).currentStatus, 'club')
+  for (const payments of [[current, future], [future, current]]) {
+    assert.deepEqual(paymentCoverage(payments, 2026), {
+      currentStatus: 'club', coveredYears: new Set([2026, 2027]), coveredThroughYear: 2027,
+    })
+  }
+  assert.deepEqual(paymentCoverage([{ coversYears: [1900, 2026.5, '2026', 2101] }]).coveredYears, new Set())
+})
+
 test('automatic renewal shows the first unpaid year and charges only when this year is missing', () => {
   const auto = (...years: number[]) => resolveMembershipOffer('2026-10-01', '10-01', new Set(years), 'subscription')
   assert.deepEqual(auto().coversYears, [2026, 2027])

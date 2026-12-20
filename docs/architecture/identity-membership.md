@@ -126,7 +126,11 @@ Existing members have a separate [membership checkout family](../../app/api/memb
 
 Members can also choose **automatic yearly renewal** through the Vipps Recurring API ([module](../../app/lib/membershipSubscription.ts), [member route](../../app/api/membership/subscription/route.ts)). One `membership_subscriptions` document per member holds the agreement. Vipps never charges by itself: a sync creates each year's charge in December, due 1 January, captures reserved charges and writes each paid charge as an ordinary `payments` record (`recurring_<chargeId>`), so coverage, roles and the DIF report treat it like any other payment. The sync runs when the member opens their page and every half hour from the bot, which calls [the cron route](../../app/api/cron/membership-subscriptions/route.ts) with `WEEKLY_SERIES_CRON_SECRET` and posts what changed to the admin channel (`MEMBERSHIP_ADMIN_CHANNEL_ID`, default the moderators channel). Admins see subscribers on the membership admin page.
 
-`payments` holds payment records; `memberships` is a current coverage rollup. The [shared paid-member predicate](../../packages/shared/coach/membership.js) accepts `currentStatus: club` covering the current UTC year, or falls back to succeeded payment records with coverage. Coach uses this predicate even if the user already has a verified Discord role.
+The [coverage reader](../../app/api/membership/coverage.ts) combines all successful payments for the member. Each payment contributes its explicit `coversYears`, falling back to the final year alone for legacy records. The same [year extraction](../../packages/shared/paymentYears.js) is used for DIF reporting and club role checks. Onboarding status and Zwift ID submission require the current UTC year in that set, regardless of earlier session flags.
+
+Payment confirmation and the membership summary refresh `memberships` in a transaction. The document stores all distinct `coveredYears` in order. `coveredThroughYear` is the maximum, which alone cannot establish current membership. Payment confirmations preserve the years saved on the individual checkout. Admin reconciliation uses the same coverage rule for role assignment.
+
+The [shared paid-member predicate](../../packages/shared/coach/membership.js) accepts `currentStatus: club` covering the current UTC year, or falls back to succeeded payment records with coverage. Coach uses this predicate even if the user already has a verified Discord role.
 
 ## Verification and role delivery: who decides eligibility?
 

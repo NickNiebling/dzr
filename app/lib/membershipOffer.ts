@@ -1,3 +1,5 @@
+import { paymentYears } from '../../packages/shared/paymentYears.js'
+
 export function membershipDate(now = new Date()) {
   return now.toISOString().slice(0, 10)
 }
@@ -18,17 +20,10 @@ export function isRenewalDate(value: unknown): value is string {
 }
 
 /** Only explicit years count. A legacy record can identify just its final year. */
-export function paymentCoverage(payments: { coversYears?: unknown; coveredThroughYear?: unknown }[]) {
-  const coveredYears = new Set<number>()
-  for (const payment of payments) {
-    const years = Array.isArray(payment.coversYears) && payment.coversYears.length
-      ? payment.coversYears
-      : [payment.coveredThroughYear]
-    for (const year of years) {
-      if (typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100) coveredYears.add(year)
-    }
-  }
-  return { coveredYears, coveredThroughYear: coveredYears.size ? Math.max(...coveredYears) : null }
+export function paymentCoverage(payments: { coversYears?: unknown; coveredThroughYear?: unknown }[], year = new Date().getUTCFullYear()) {
+  const coveredYears = new Set(payments.flatMap(paymentYears))
+  const currentStatus = coveredYears.has(year) ? 'club' : 'community'
+  return { currentStatus, coveredYears, coveredThroughYear: coveredYears.size ? Math.max(...coveredYears) : null }
 }
 
 /** UTC calendar dates. Offer only the missing part of the current window. */
