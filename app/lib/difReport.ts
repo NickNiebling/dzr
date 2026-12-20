@@ -1,3 +1,5 @@
+import { paymentYears } from '../../packages/shared/paymentYears.js'
+
 type DemographicGender = 'male' | 'female' | 'other'
 
 type AgeBand = { min: number; max: number | null }
@@ -187,14 +189,6 @@ export function paymentDate(value: unknown): Date | null {
   }
   const date = value instanceof Date ? value : typeof value === 'string' || typeof value === 'number' ? new Date(value) : null
   return date && Number.isFinite(date.getTime()) ? date : null
-}
-
-function paymentYears(payment: FirestoreRecord): number[] {
-  // Legacy payment records only provide the final covered year.
-  const years = Array.isArray(payment.coversYears) && payment.coversYears.length
-    ? payment.coversYears
-    : [payment.coveredThroughYear]
-  return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100)
 }
 
 function succeeded(payment: FirestoreRecord) {

@@ -33,21 +33,25 @@ test('card tokens are 32 url-safe characters', () => {
 })
 
 test('a gift for next year works for a new member and a member covered this year', () => {
-  assert.deepEqual(checkGiftRedeemable([2027], null, 2026), { ok: true })
-  assert.deepEqual(checkGiftRedeemable([2027], 2026, 2026), { ok: true })
+  assert.deepEqual(checkGiftRedeemable([2027], new Set<number>([]), 2026), { ok: true })
+  assert.deepEqual(checkGiftRedeemable([2027], new Set<number>([2026]), 2026), { ok: true })
+})
+
+test('a future payment does not prevent redeeming a gift for this year', () => {
+  assert.deepEqual(checkGiftRedeemable([2026], new Set([2027]), 2026), { ok: true })
 })
 
 test('a member who already has the gift year keeps the code free', () => {
-  assert.deepEqual(checkGiftRedeemable([2027], 2027, 2026), { ok: false, reason: 'already_covered' })
-  assert.deepEqual(checkGiftRedeemable([2026, 2027], 2027, 2026), { ok: false, reason: 'already_covered' })
+  assert.deepEqual(checkGiftRedeemable([2027], new Set<number>([2026, 2027]), 2026), { ok: false, reason: 'already_covered' })
+  assert.deepEqual(checkGiftRedeemable([2026, 2027], new Set<number>([2026, 2027]), 2026), { ok: false, reason: 'already_covered' })
 })
 
 test('a gift whose years are over is expired', () => {
-  assert.deepEqual(checkGiftRedeemable([2026], null, 2027), { ok: false, reason: 'expired' })
-  assert.deepEqual(checkGiftRedeemable([], null, 2027), { ok: false, reason: 'expired' })
+  assert.deepEqual(checkGiftRedeemable([2026], new Set<number>([]), 2027), { ok: false, reason: 'expired' })
+  assert.deepEqual(checkGiftRedeemable([], new Set<number>([]), 2027), { ok: false, reason: 'expired' })
 })
 
 test('a two-year gift still counts for its remaining year', () => {
-  assert.deepEqual(checkGiftRedeemable([2026, 2027], null, 2027), { ok: true })
-  assert.deepEqual(checkGiftRedeemable([2026, 2027], 2026, 2027), { ok: true })
+  assert.deepEqual(checkGiftRedeemable([2026, 2027], new Set<number>([]), 2027), { ok: true })
+  assert.deepEqual(checkGiftRedeemable([2026, 2027], new Set<number>([2026]), 2027), { ok: true })
 })

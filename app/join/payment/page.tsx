@@ -1,5 +1,7 @@
 'use client'
 
+import { resolveMembershipOffer, offerText } from '@/app/lib/membershipOffer'
+import { useMembershipDate, fetchMembershipSettings, type MembershipSettings } from '@/app/lib/useMembershipDate'
 import MembershipAmount from '@/components/MembershipAmount'
 import React from 'react'
 import {
@@ -26,10 +28,8 @@ import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
-type PaymentOption = { id: string; label?: string; coversYears?: number[] }
-type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions: PaymentOption[] }
-type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean; paymentSucceeded?: boolean } } | null }
-type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredThroughYear?: number | null; zwiftId?: string | null }
+type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean } } | null }
+type OnboardingStatusResponse = { coveredYears?: number[]; coveredThroughYear?: number | null; zwiftId?: string | null }
 
 export default function JoinPaymentPage() {
   const { push } = useRouter()
@@ -37,18 +37,20 @@ export default function JoinPaymentPage() {
   const [loadError, setLoadError] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [canPay, setCanPay] = React.useState(false)
-  const [paymentDone, setPaymentDone] = React.useState(false)
-  const [settings, setSettings] = React.useState<SettingsResponse | null>(null)
+  const [settings, setSettings] = React.useState<MembershipSettings | null>(null)
   const [chosenAmount, setAmount] = React.useState<number | null>(null)
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = React.useState('')
   const [lastName, setLastName] = React.useState('')
-  const [selectedOptionId, setSelectedOptionId] = React.useState('')
+  const today = useMembershipDate(settings?.serverTime)
+  const [coverage, setCoverage] = React.useState<OnboardingStatusResponse | null>(null)
+  const coveredYears = new Set(coverage?.coveredYears)
+  const alreadyPaid = coveredYears.has(Number(today.slice(0, 4)))
+  const coveredThroughYear = coverage?.coveredThroughYear
+  const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears) : null
   const [message, setMessage] = React.useState<string>('')
   const [messageColor, setMessageColor] = React.useState<string>('orange.300')
   const [isPolling, setIsPolling] = React.useState(false)
-  const [alreadyPaid, setAlreadyPaid] = React.useState(false)
-  const [coveredThroughYear, setCoveredThroughYear] = React.useState<number | null>(null)
   const [giftCode, setGiftCode] = React.useState('')
   const [redeeming, setRedeeming] = React.useState(false)
   const [giftError, setGiftError] = React.useState('')
@@ -82,15 +84,8 @@ export default function JoinPaymentPage() {
     }
   }
   async function refreshOnboardingStatus() {
-    const statusRes = await fetch('/api/onboarding/status', { cache: 'no-store' })
-    if (!statusRes.ok) return
-    const statusData = (await statusRes.json()) as OnboardingStatusResponse
-    const paid = Boolean(statusData?.membershipAlreadyPaid)
-    setAlreadyPaid(paid)
-    setCoveredThroughYear(typeof statusData?.coveredThroughYear === 'number' ? statusData.coveredThroughYear : null)
-    if (paid) {
-      setPaymentDone(true)
-    }
+    const res = await fetch('/api/onboarding/status', { cache: 'no-store' })
+    if (res.ok) setCoverage(await res.json())
   }
   const rangeText = React.useMemo(() => {
     const min = settings?.minAmountDkk
@@ -100,14 +95,6 @@ export default function JoinPaymentPage() {
     }
     return ''
   }, [settings])
-
-  React.useEffect(() => {
-    if (selectedOptionId) return
-    const firstOptionId = String(settings?.paymentOptions?.[0]?.id || '').trim()
-    if (firstOptionId) {
-      setSelectedOptionId(firstOptionId)
-    }
-  }, [settings, selectedOptionId])
 
   const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -152,8 +139,8 @@ export default function JoinPaymentPage() {
 
     async function load() {
       setLoadError(false)
-      const [sRes, sessionRes, statusRes] = await Promise.all([
-        fetch('/api/membership/settings', { cache: 'no-store' }).catch(() => null),
+      const [settingsData, sessionRes, statusRes] = await Promise.all([
+        fetchMembershipSettings(),
         fetch('/api/onboarding/session', { cache: 'no-store' }),
         fetch('/api/onboarding/status', { cache: 'no-store' }),
       ])
@@ -161,28 +148,9 @@ export default function JoinPaymentPage() {
       const session = (await sessionRes.json()) as OnboardingSessionResponse
       if (ignore) return
       setCanPay(Boolean(session?.session?.steps?.discordLinked))
-      setPaymentDone(Boolean(session?.session?.steps?.paymentSucceeded))
-      if (statusRes.ok) {
-        const statusData = (await statusRes.json()) as OnboardingStatusResponse
-        const paid = Boolean(statusData?.membershipAlreadyPaid)
-        setAlreadyPaid(paid)
-        setCoveredThroughYear(typeof statusData?.coveredThroughYear === 'number' ? statusData.coveredThroughYear : null)
-        if (paid) {
-          setPaymentDone(true)
-          setMessage(
-            typeof statusData?.coveredThroughYear === 'number'
-              ? `Kontingent er allerede betalt (dækket til og med ${statusData.coveredThroughYear}).`
-              : 'Kontingent er allerede betalt.'
-          )
-          setMessageColor('green.300')
-        }
-      }
-
-      if (sRes?.ok) {
-        const data = await sRes.json().catch(() => null)
-        if (ignore) return
-        if (data?.paymentOptions?.length) setSettings(data)
-      }
+      setSettings(settingsData)
+      if (statusRes.ok) setCoverage(await statusRes.json())
+      if (ignore) return
 
       const ref = new URLSearchParams(window.location.search).get('checkoutReference')
       if (ref) {
@@ -228,7 +196,7 @@ export default function JoinPaymentPage() {
   }, [push])
 
   async function startPayment() {
-    if (loading || amount == null) return
+    if (loading || amount == null || !offer?.coversYears.length) return
     try {
       setSaving(true)
       setMessage('')
@@ -239,26 +207,19 @@ export default function JoinPaymentPage() {
         setSaving(false)
         return
       }
-      if (!selectedOptionId) {
-        setMessage(
-          settings?.paymentOptions?.length
-            ? 'Vælg betalingsperiode'
-            : 'Betalingsperiode kunne ikke indlæses. Genindlæs siden, eller skriv til DZR hvis det fortsætter.'
-        )
-        setMessageColor('red.300')
-        setSaving(false)
-        return
-      }
-
       track('onboarding_step2_payment_started')
       const res = await fetch('/api/onboarding/payment/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountDkk: amount, fullName, selectedOptionId }),
+        body: JSON.stringify({ amountDkk: amount, fullName, expectedYears: offer.coversYears }),
       })
       const data = await res.json()
+      if (res.status === 409) {
+        setSettings(await fetchMembershipSettings())
+        await refreshOnboardingStatus()
+      }
       if (!res.ok) throw new Error(data?.error || 'Kunne ikke starte betaling')
-      window.location.href = String(data?.url || '')
+      window.location.assign(String(data?.url || ''))
     } catch (err: any) {
       setMessage(err?.message || 'Kunne ikke starte betaling')
       setMessageColor('red.300')
@@ -314,16 +275,14 @@ export default function JoinPaymentPage() {
           </Stack>
         </Box>
 
-        {paymentDone ? (
+        {alreadyPaid ? (
           <Stack spacing={3}>
             <Button as="a" href="/join/zwift-id" colorScheme="red" onClick={() => track('onboarding_step2_continue_to_step3')}>
               Fortsæt til trin 3
             </Button>
-            {alreadyPaid ? (
-              <Button variant="outline" color="white" borderColor="whiteAlpha.400" onClick={() => signIn('discord', { callbackUrl: '/members-zone' })}>
-                Log ind på medlemsområdet
-              </Button>
-            ) : null}
+            <Button variant="outline" color="white" borderColor="whiteAlpha.400" onClick={() => signIn('discord', { callbackUrl: '/members-zone' })}>
+              Log ind på medlemsområdet
+            </Button>
           </Stack>
         ) : (
           <>
@@ -349,16 +308,8 @@ export default function JoinPaymentPage() {
           </Box>
           <Box borderWidth="1px" borderColor="gray.700" borderRadius="md" bg="gray.900" p={5}>
             <Stack spacing={4}>
-              <FormControl>
-                <FormLabel color="white">Betalingsperiode</FormLabel>
-                <HStack wrap="wrap" spacing={3}>
-                  {(settings?.paymentOptions || []).map((opt) => (
-                    <Button key={opt.id} variant={selectedOptionId === opt.id ? 'solid' : 'outline'} onClick={() => setSelectedOptionId(opt.id)} colorScheme="red">
-                      {opt.label || opt.id}
-                    </Button>
-                  ))}
-                </HStack>
-              </FormControl>
+              {offer && <Text color="white" aria-live="polite">{offerText(offer)}</Text>}
+              {!loading && !coverage && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
               <FormControl>
                 <FormLabel color="white">Fornavn</FormLabel>
                 <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
@@ -371,7 +322,7 @@ export default function JoinPaymentPage() {
               <Button
                 onClick={startPayment}
                 isLoading={saving}
-                isDisabled={loading || amount == null || !selectedOptionId}
+                isDisabled={loading || isPolling || amount == null || !offer?.coversYears.length}
                 variant="unstyled"
                 h="auto"
                 p={0}
@@ -405,7 +356,7 @@ export default function JoinPaymentPage() {
               </h2>
               <AccordionPanel pb={4} color="gray.300" fontSize="sm" lineHeight="tall">
                 <Text mb={2}>Ved betaling af kontingent accepterer du følgende vilkår:</Text>
-                <Text mb={1}>• Medlemskabet gælder for den valgte periode og refunderes ikke ved opsigelse i perioden.</Text>
+                <Text mb={1}>• Medlemskabet gælder for den viste periode og refunderes ikke ved opsigelse i perioden.</Text>
                 <Text mb={1}>• Medlemskabet udløber automatisk ved periodens afslutning uden yderligere forpligtelser.</Text>
                 <Text mb={1}>• Betalt kontingent refunderes ikke, jf. foreningens vedtægter §5.</Text>
                 <Text>• Som klubmedlem har du stemmeret på generalforsamlinger.</Text>

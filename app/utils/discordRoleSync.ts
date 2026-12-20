@@ -1,3 +1,4 @@
+import { readMembershipCoverage } from '@/app/api/membership/coverage'
 import { COMMUNITY_MEMBER_ROLE_ID, VERIFIED_MEMBER_ROLE_ID } from '@/app/lib/sharedConstants'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import {
@@ -32,7 +33,7 @@ async function discordRemoveRole(guildId: string, discordId: string, roleId: str
 
 export async function syncClubMemberRole(input: {
   userId: string
-  coveredThroughYear: number
+  active: boolean
   source: string
 }): Promise<RoleSyncResult> {
   const userId = String(input.userId || '').trim()
@@ -47,7 +48,7 @@ export async function syncClubMemberRole(input: {
   const botToken = String(process.env.DISCORD_BOT_TOKEN || '').trim()
   if (!guildId || !botToken) return { status: 'skipped', reason: 'missing_discord_env' }
 
-  const shouldHaveRole = Number(input.coveredThroughYear) >= new Date().getUTCFullYear()
+  const shouldHaveRole = input.active
   try {
     if (shouldHaveRole) {
       await discordAddRole(guildId, userId, clubMemberRoleId, botToken)
@@ -187,24 +188,14 @@ export async function syncMemberRoleOnLogin(input: {
 }
 
 /** Sync eligible login roles, and the club role when membership is already paid. */
-export async function syncAccessRoles(userId: string, source: string): Promise<void> {
+export async function syncAccessRoles(userId: string, source: string, coverage?: Awaited<ReturnType<typeof readMembershipCoverage>>): Promise<void> {
   const id = String(userId || '').trim()
   if (!id) return
 
   await syncMemberRoleOnLogin({ userId: id, source })
 
-  const membershipSnap = await adminDb.collection('memberships').doc(id).get()
-  const membership = membershipSnap.exists ? (membershipSnap.data() as any) : {}
-  const coveredThroughYear = typeof membership?.coveredThroughYear === 'number' ? membership.coveredThroughYear : null
-  const paid =
-    String(membership?.currentStatus || '') === 'club' &&
-    coveredThroughYear !== null &&
-    coveredThroughYear >= new Date().getUTCFullYear()
-  if (!paid || coveredThroughYear === null) return
-
-  await syncClubMemberRole({
-    userId: id,
-    coveredThroughYear,
-    source,
-  })
+  // The onboarding login can predate the first summary refresh. Never infer
+  // a paid current year from a legacy membership ending in a future year.
+  const { currentStatus } = coverage ?? await readMembershipCoverage(id)
+  if (currentStatus === 'club') await syncClubMemberRole({ userId: id, active: true, source })
 }

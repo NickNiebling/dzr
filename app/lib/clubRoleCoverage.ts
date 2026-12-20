@@ -1,3 +1,5 @@
+import { paymentYears } from '../../packages/shared/paymentYears.js'
+
 type PaymentRecord = Record<string, unknown>
 export type GuildMember = { id: string; name: string; roleIds: string[] }
 
@@ -19,13 +21,6 @@ export type ClubRoleCoverage = {
   paidWithoutRole: CoverageMember[]
 }
 
-function coveredYears(payment: PaymentRecord): number[] {
-  const years = Array.isArray(payment.coversYears) && payment.coversYears.length
-    ? payment.coversYears
-    : [payment.coveredThroughYear]
-  return years.filter((year): year is number => typeof year === 'number' && Number.isInteger(year))
-}
-
 export function clubRoleCoverage(
   payments: PaymentRecord[],
   guildMembers: GuildMember[],
@@ -38,7 +33,7 @@ export function clubRoleCoverage(
     const id = String(payment.userId || payment.discordId || '').trim()
     if (!id) continue
     const years = yearsByUser.get(id) ?? new Set<number>()
-    for (const covered of coveredYears(payment)) years.add(covered)
+    for (const covered of paymentYears(payment)) years.add(covered)
     yearsByUser.set(id, years)
   }
 

@@ -28,6 +28,8 @@ const TARGETS = [
   ["packages/shared/coach/tokenCrypto.js", "apps/bot/services/tokenCrypto.js"],
   ["packages/shared/coach/coachProfile.js", "apps/bot/services/coachProfile.js"],
   ["packages/shared/coach/coachChatNotes.js", "apps/bot/services/coachChatNotes.js"],
+  ["packages/shared/membershipWindow.js", "apps/bot/services/membershipWindow.js"],
+  ["packages/shared/paymentYears.js", "apps/bot/paymentYears.js"],
   ["packages/shared/coach/membership.js", "apps/bot/services/membership.js"],
   ["packages/shared/coach/memberCalendar.js", "apps/bot/services/memberCalendar.js"],
   ["packages/shared/coach/coachHowItWorks.js", "apps/bot/services/coachHowItWorks.js"],

@@ -2,7 +2,7 @@ import { reportRecurringError } from '@/packages/shared/recurringError'
 import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { resolvePaymentOptions } from '@/app/lib/membershipPaymentOptions'
+import { readMembershipSettings, signupOption } from '@/app/api/membership/membershipSettings'
 import { vippsCreateCheckoutSession } from '@/app/api/membership/vippsClient'
 import { generateCardToken, generateGiftCode } from '@/app/lib/giftCode'
 import { GIFTS, type GiftDoc } from '@/app/lib/giftMembership'
@@ -37,15 +37,14 @@ export async function POST(req: Request) {
     if (!EMAIL.test(buyerEmail)) return NextResponse.json({ error: 'Skriv en gyldig e-mail' }, { status: 400 })
     if (!selectedOptionId) return NextResponse.json({ error: 'Vælg hvilket år gaven skal dække' }, { status: 400 })
 
-    const settingsDoc = await adminDb.collection('system_settings').doc('global').get()
-    const membership = (settingsDoc.exists ? (settingsDoc.data() as any)?.membership : null) || {}
+    const membership = await readMembershipSettings()
     const minAmount = Number(membership?.minAmountDkk ?? 10)
     const maxAmount = Number(membership?.maxAmountDkk ?? 100)
     if (!Number.isFinite(amountDkk) || amountDkk < minAmount || amountDkk > maxAmount) {
       return NextResponse.json({ error: `Beløbet skal være mellem ${minAmount} og ${maxAmount} kr.` }, { status: 400 })
     }
-    const selected = resolvePaymentOptions(membership?.paymentOptions).find((o) => o.id === selectedOptionId)
-    if (!selected) return NextResponse.json({ error: 'Ugyldig periode' }, { status: 400 })
+    const selected = signupOption(membership.renewalDate)
+    if (selected.id !== selectedOptionId) return NextResponse.json({ error: 'Perioden er ændret. Genindlæs siden og tjek gavekortets år.' }, { status: 409 })
 
     const cardToken = generateCardToken()
     // Vipps references match ^[a-zA-Z0-9-]{8,64}$ and must be unique.

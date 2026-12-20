@@ -1,3 +1,4 @@
+import { readMembershipCoverage } from '@/app/api/membership/coverage'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { getOnboardingSessionFromRequest } from '@/app/api/onboarding/_lib/session'
@@ -14,28 +15,23 @@ export async function GET(req: Request) {
     if (!discordId) {
       return NextResponse.json({
         membershipAlreadyPaid: false,
+        coveredYears: [],
         coveredThroughYear: null,
         zwiftId: null,
       }, { status: 200 })
     }
 
-    const [membershipSnap, userSnap] = await Promise.all([
-      adminDb.collection('memberships').doc(discordId).get(),
+    const [{ currentStatus, coveredYears, coveredThroughYear }, userSnap] = await Promise.all([
+      readMembershipCoverage(discordId),
       adminDb.collection('users').doc(discordId).get(),
     ])
-
-    const membership = membershipSnap.exists ? (membershipSnap.data() || {}) as any : {}
-    const user = userSnap.exists ? (userSnap.data() || {}) as any : {}
-    const coveredThroughYear = typeof membership?.coveredThroughYear === 'number' ? membership.coveredThroughYear : null
-    const membershipAlreadyPaid =
-      String(membership?.currentStatus || '') === 'club' &&
-      typeof coveredThroughYear === 'number' &&
-      coveredThroughYear >= new Date().getUTCFullYear()
+    const user = userSnap.data()
 
     const zwiftId = user?.zwiftId != null ? String(user.zwiftId) : null
 
     return NextResponse.json({
-      membershipAlreadyPaid,
+      membershipAlreadyPaid: currentStatus === 'club',
+      coveredYears: [...coveredYears],
       coveredThroughYear,
       zwiftId,
     }, { status: 200 })

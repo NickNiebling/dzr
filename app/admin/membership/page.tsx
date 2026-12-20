@@ -11,39 +11,10 @@ import MembersTable from './MembersTable'
 import ClubRoleCoverage from './ClubRoleCoverage'
 import SubscriptionsTable from './SubscriptionsTable'
 import GiftsTable from './GiftsTable'
-import { Box, Button, Checkbox, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack, Stack } from '@chakra-ui/react'
-
-type PaymentOption = { id: string; label?: string; coversYears?: number[] }
-type PeriodFlags = { current: boolean; next: boolean; both: boolean }
-
-function sameYears(option: PaymentOption, years: number[]) {
-  const got = [...(option.coversYears || [])].map(Number).filter(Number.isFinite).sort((a, b) => a - b)
-  return got.length === years.length && got.every((year, index) => year === years[index])
-}
-
-function periodFlags(options: PaymentOption[], year: number): PeriodFlags {
-  return {
-    current: options.some((option) => sameYears(option, [year])),
-    next: options.some((option) => sameYears(option, [year + 1])),
-    both: options.some((option) => sameYears(option, [year, year + 1])),
-  }
-}
-
-function customPeriods(options: PaymentOption[], year: number): PaymentOption[] {
-  return options.filter((option) =>
-    !sameYears(option, [year]) &&
-    !sameYears(option, [year + 1]) &&
-    !sameYears(option, [year, year + 1])
-  )
-}
-
-function periodsToOptions(flags: PeriodFlags, year: number, custom: PaymentOption[]): PaymentOption[] {
-  const options: PaymentOption[] = []
-  if (flags.current) options.push({ id: 'current', label: String(year), coversYears: [year] })
-  if (flags.next) options.push({ id: 'next', label: String(year + 1), coversYears: [year + 1] })
-  if (flags.both) options.push({ id: 'current-next', label: `${year}/${year + 1}`, coversYears: [year, year + 1] })
-  return [...options, ...custom]
-}
+import { useMembershipDate } from '@/app/lib/useMembershipDate'
+import { isRenewalDate } from '@/app/lib/membershipOffer'
+import RenewalDate from './RenewalDate'
+import { Box, Button, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack } from '@chakra-ui/react'
 
 const amountFields = [
   ['minAmountDkk', 'Min DKK'],
@@ -53,11 +24,11 @@ const amountFields = [
 
 export default function MembershipAdminPage() {
   const toast = useToast()
-  const [year] = useState(() => new Date().getUTCFullYear())
   const [report, setReport] = useState<DifReport>()
-  const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; defaultAmountDkk: string; clubMemberRoleId: string } | null>(null)
-  const [periods, setPeriods] = useState<PeriodFlags>({ current: false, next: false, both: false })
-  const [customOptions, setCustomOptions] = useState<PaymentOption[]>([])
+  const [settings, setSettings] = useState<{ minAmountDkk: string; maxAmountDkk: string; defaultAmountDkk: string; clubMemberRoleId: string; renewalDate: string } | null>(null)
+  const [serverTime, setServerTime] = useState<number>()
+  const today = useMembershipDate(serverTime)
+  const year = Number(today.slice(0, 4))
   const [totals, setTotals] = useState<ReturnType<typeof yearlyTotals>>([])
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -69,21 +40,20 @@ export default function MembershipAdminPage() {
     ])
     const s = await settingsRes.json()
     const t = await totalsRes.json()
-    if (!settingsRes.ok || !Array.isArray(s?.paymentOptions)) {
+    if (!settingsRes.ok || !isRenewalDate(s?.renewalDate)) {
       throw new Error(s?.error || 'Could not load settings')
     }
-    const paymentOptions: PaymentOption[] = s.paymentOptions
+    setServerTime(s.serverTime)
     setSettings({
+      renewalDate: s.renewalDate,
       minAmountDkk: String(s.minAmountDkk ?? ''),
       defaultAmountDkk: String(s.defaultAmountDkk ?? ''),
       maxAmountDkk: String(s.maxAmountDkk ?? ''),
       clubMemberRoleId: s.clubMemberRoleId || '',
     })
-    setPeriods(periodFlags(paymentOptions, year))
-    setCustomOptions(customPeriods(paymentOptions, year))
     setTotals(t.totals || [])
     setLoadError('')
-  }, [year])
+  }, [])
 
   useEffect(() => {
     load().catch((err: unknown) => {
@@ -103,7 +73,6 @@ export default function MembershipAdminPage() {
       body: JSON.stringify({
         ...settings,
         defaultAmountDkk: Number(settings.defaultAmountDkk),
-        paymentOptions: periodsToOptions(periods, year, customOptions),
       }),
     })
     setBusy(false)
@@ -130,7 +99,7 @@ export default function MembershipAdminPage() {
     <AdminShell title="Membership">
       <Box borderWidth="1px" borderColor="gray.700" rounded="md" p={5} mb={6}>
         <Heading size="sm" mb={3}>Settings</Heading>
-        {loadError ? <Text mb={3} color="red.300">{loadError}. Save is disabled so payment periods are not wiped.</Text> : null}
+        {loadError ? <Text mb={3} color="red.300">{loadError}. Save is disabled until settings load.</Text> : null}
         <HStack mb={3} align="end" wrap="wrap">
           {amountFields.map(([key, label]) => (
             <Box key={key}>
@@ -150,23 +119,8 @@ export default function MembershipAdminPage() {
             <Input isDisabled={!settings} value={settings?.clubMemberRoleId ?? ''} onChange={(e) => settings && setSettings({ ...settings, clubMemberRoleId: e.target.value })} bg="gray.900" />
           </Box>
         </HStack>
-        <Stack spacing={2} mb={4}>
-          <Text fontSize="sm">Payment periods</Text>
-          <Checkbox isChecked={periods.current} onChange={(e) => setPeriods({ ...periods, current: e.target.checked })}>
-            Current year ({year})
-          </Checkbox>
-          <Checkbox isChecked={periods.next} onChange={(e) => setPeriods({ ...periods, next: e.target.checked })}>
-            Next year ({year + 1})
-          </Checkbox>
-          <Checkbox isChecked={periods.both} onChange={(e) => setPeriods({ ...periods, both: e.target.checked })}>
-            Current + next year ({year}/{year + 1})
-          </Checkbox>
-          {!periods.current && !periods.next && !periods.both && customOptions.length === 0 ? (
-            <Text fontSize="sm" color="orange.300">
-              No period is saved. New members can still pay for {year}, so signup does not stop.
-            </Text>
-          ) : null}
-        </Stack>
+        {settings && <RenewalDate value={settings.renewalDate} today={today}
+          onChange={renewalDate => setSettings({ ...settings, renewalDate })} />}
         <HStack>
           <Button onClick={save} isLoading={busy} isDisabled={!settings || !settings.minAmountDkk || !settings.maxAmountDkk || !settings.defaultAmountDkk} colorScheme="red">Save settings</Button>
           <Button onClick={reconcile} isLoading={busy} variant="outline">Reconcile roles</Button>

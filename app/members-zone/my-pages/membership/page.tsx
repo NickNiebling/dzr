@@ -26,7 +26,8 @@ import {
   List,
   ListItem,
 } from '@chakra-ui/react'
-import { selectRenewalOption, type PaymentOption } from '@/app/lib/membershipPaymentOptions'
+import { resolveMembershipOffer, offerText, renewalText } from '@/app/lib/membershipOffer'
+import { useMembershipDate, fetchMembershipSettings, type MembershipSettings } from '@/app/lib/useMembershipDate'
 import LoadingSpinnerMemb from '@/components/LoadingSpinnerMemb'
 
 function MembershipContent() {
@@ -36,21 +37,27 @@ function MembershipContent() {
   const qp = useSearchParams()
 
   const [loadingSettings, setLoadingSettings] = useState(true)
-  const [settings, setSettings] = useState<{ minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions?: PaymentOption[] } | null>(null)
+  const [settings, setSettings] = useState<MembershipSettings | null>(null)
   const [summary, setSummary] = useState<{ currentStatus: string; coveredThroughYear: number | null; fullName: string | null; coveredYears?: number[] } | null>(null)
-  const [preferredOptionId, setPreferredOptionId] = useState('')
+  const today = useMembershipDate(settings?.serverTime)
   const coveredYears = new Set(summary?.coveredYears)
-  const selectedOptionId = summary
-    ? selectRenewalOption(settings?.paymentOptions ?? [], coveredYears, preferredOptionId)
-    : ''
-
+  const isActiveClub = coveredYears.has(Number(today.slice(0, 4)))
+  const [autoRenew, setAutoRenew] = useState(false)
+  const subscriptionOffer = settings && summary
+    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, 'subscription')
+    : null
+  const offer = autoRenew ? subscriptionOffer : settings && summary
+    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears)
+    : null
+  const canPay = Boolean(offer?.coversYears.length)
   const [chosenAmount, setAmount] = useState<number | null>(null)
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
-  const [autoRenew, setAutoRenew] = useState(false)
-  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null } | null>(null)
+  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null; nextChargeYear: number | null } | null>(null)
+
+  const hasSubscription = subscription && subscription.status !== 'stopped'
   const [giftCode, setGiftCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
 
@@ -173,17 +180,14 @@ function MembershipContent() {
     let ignore = false
     async function load() {
       try {
-        const [s1, s2] = await Promise.all([
-          fetch('/api/membership/settings', { cache: 'no-store' }),
+        const [settingsData, summaryResponse] = await Promise.all([
+          fetchMembershipSettings(),
           fetch('/api/membership/summary', { cache: 'no-store' }),
         ])
         if (!ignore) {
-          if (s1.ok) {
-            const a = await s1.json()
-            if (a?.paymentOptions?.length) setSettings(a)
-          }
-          if (s2.ok) {
-            const b = await s2.json()
+          setSettings(settingsData)
+          if (summaryResponse.ok) {
+            const b = await summaryResponse.json()
             setSummary(b)
             if (b?.fullName) {
               const parts = String(b.fullName).trim().split(/\s+/)
@@ -205,11 +209,6 @@ function MembershipContent() {
     return () => { ignore = true }
   }, [session])
 
-  const coveredText = useMemo(() => {
-    if (!summary?.coveredThroughYear) return 'Not covered for any year'
-    return `Covered through ${summary.coveredThroughYear}`
-  }, [summary])
-
   const expiryDateText = useMemo(() => {
     const y = summary?.coveredThroughYear
     if (!y || typeof y !== 'number') return '—'
@@ -228,30 +227,6 @@ function MembershipContent() {
     }
     return ''
   }, [settings])
-
-  const isActiveClub = (() => {
-    const y = new Date().getUTCFullYear()
-    return summary?.currentStatus === 'club' && typeof summary?.coveredThroughYear === 'number' && summary.coveredThroughYear >= y
-  })()
-
-  const coverageTextFromSelection = useMemo(() => {
-    if (!selectedOptionId) return 'Vælg år for at se dækning.'
-    const opt = (settings?.paymentOptions || []).find(o => String(o?.id || '') === selectedOptionId)
-    const years = (opt?.coversYears || []).map((n) => Number(n)).filter((n) => Number.isFinite(n)).sort()
-    if (!years.length) return ''
-    const nowY = new Date().getUTCFullYear()
-    if (years.length === 1) {
-      const y = years[0]
-      if (y === nowY) return `Medlemskab gælder for resten af ${y}`
-      return `Medlemskab gælder for hele ${y}`
-    }
-    if (years.length === 2) {
-      const [a, b] = years
-      if (a === nowY && b === nowY + 1) return `Medlemskab gælder for resten af ${a} og hele ${b}`
-      return `Medlemskab gælder for ${a} og ${b}`
-    }
-    return `Medlemskab gælder for ${years.join(' og ')}`
-  }, [selectedOptionId, settings])
 
   if (status === 'loading') return <LoadingSpinnerMemb />
   if (!session) {
@@ -280,45 +255,29 @@ function MembershipContent() {
   }
 
   async function startCheckout() {
-    if (loadingSettings || amount == null) return
+    if (loadingSettings || amount == null || !offer || (!canPay && !autoRenew)) return
     try {
       setLoading(true)
       const fullName = `${firstName || ''} ${lastName || ''}`.trim()
       if (!firstName || !lastName) {
         throw new Error('Please enter first and last name')
       }
-      if (autoRenew) {
-        // Already covered members can start renewal without paying now.
-        const res = await fetch('/api/membership/subscription', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ amountDkk: amount, fullName, selectedOptionId }),
-        })
-        const data = await res.json().catch(() => ({} as any))
-        if (!res.ok) throw new Error(data?.error || 'Kunne ikke oprette abonnement')
-        window.location.href = data.url
-        return
-      }
-      if (!selectedOptionId) {
-        throw new Error('Vælg venligst år for betaling')
-      }
-      // Prevent selecting options that include already covered years
-      const option = (settings?.paymentOptions || []).find(o => String(o?.id || '') === selectedOptionId)
-      const overlaps = option?.coversYears?.some((y) => coveredYears.has(Number(y))) || false
-      if (overlaps) {
-        throw new Error('Du har allerede betalt for det valgte år')
-      }
-      
-      const res = await fetch('/api/membership/vipps-checkout', {
+      const url = autoRenew ? '/api/membership/subscription' : '/api/membership/vipps-checkout'
+      const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountDkk: amount, fullName, selectedOptionId }),
+        body: JSON.stringify({
+          amountDkk: amount, fullName, expectedYears: offer.coversYears,
+          expectedRenewalYear: autoRenew ? offer.firstRenewalYear : undefined,
+        }),
       })
       const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to create checkout')
+      if (res.status === 409) {
+        setSettings(await fetchMembershipSettings())
+        await refreshSummary()
       }
-      window.location.href = data.url
+      if (!res.ok) throw new Error(data?.error || 'Kunne ikke starte betaling')
+      window.location.assign(data.url)
     } catch (err: any) {
       toast({ title: 'Error', description: err?.message || 'Checkout failed', status: 'error' })
       setLoading(false)
@@ -330,8 +289,7 @@ function MembershipContent() {
       <Stack spacing={4} textAlign={'left'}>
         <Heading color={'white'}>Membership</Heading>
         <Text color={'white'}>
-          Her kan du se din medlemsstatus og betale kontingent.{rangeText} Udfyld fornavn og efternavn,
-          vælg et beløb med skyderen og tryk “Betal” for at gennemføre betaling.
+          Her kan du se din medlemsstatus og betale kontingent.{rangeText}
         </Text>
 
         {/* Status card matching Profile page styling */}
@@ -340,7 +298,7 @@ function MembershipContent() {
           <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
             <Box>
               <Text fontWeight="bold" mb={1} color={'white'}>Status</Text>
-              <Text color={'white'}>{summary?.currentStatus === 'club' ? 'Club member' : 'Community Member'}</Text>
+              <Text color={'white'}>{isActiveClub ? 'Club member' : 'Community Member'}</Text>
             </Box>
             <Box>
               <Text fontWeight="bold" mb={1} color={'white'}>Udløbsdato</Text>
@@ -370,7 +328,7 @@ function MembershipContent() {
                 </Text>
                 <List spacing={2} ml={4}>
                   <ListItem>
-                    • Medlemskabet gælder for den valgte periode og refunderes ikke ved opsigelse i denne periode
+                    • Medlemskabet gælder for den viste periode og refunderes ikke ved opsigelse i denne periode
                   </ListItem>
                   <ListItem>
                     • Medlemskabet udløber automatisk ved periodens afslutning uden yderligere forpligtelser
@@ -382,7 +340,7 @@ function MembershipContent() {
                     • Som klubmedlem har du stemmeret på generalforsamlinger
                   </ListItem>
                   <ListItem>
-                    • Vælger du automatisk fornyelse, trækkes det valgte beløb via MobilePay hvert år 1. januar, indtil du stopper aftalen her eller i MobilePay
+                    • Vælger du automatisk fornyelse, trækkes det valgte beløb via MobilePay hver januar, indtil du stopper aftalen her eller i MobilePay
                   </ListItem>
                 </List>
               </AccordionPanel>
@@ -392,86 +350,62 @@ function MembershipContent() {
 
         <Box borderWidth={'1px'} borderColor={'white'} borderRadius={'md'} p={4}>
           <Heading size="sm" color={'white'} mb={4}>Betal kontingent</Heading>
-          {!isActiveClub && (
-            <Text color={'white'} mb={4}>{coverageTextFromSelection}</Text>
-          )}
-          {isActiveClub && (
-            <Text color={'white'} mb={4}>
-              Du har betalt kontingent. Kontingentet udløber {expiryDateText}
-            </Text>
+          {!loadingSettings && !summary && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
+          {offer && !hasSubscription && (!autoRenew || canPay) && (
+            <Text color="white" mb={4} aria-live="polite">{offerText(offer)}</Text>
           )}
           <Stack spacing={4} maxW={{ base: '100%', md: '720px' }}>
-            <FormControl>
-              <FormLabel color={'white'}>Vælg år</FormLabel>
-              <HStack wrap="wrap" spacing={3}>
-                {(settings?.paymentOptions || []).map((opt) => {
-                  const overlaps = (opt.coversYears || []).some((y) => coveredYears.has(Number(y)))
-                  const isSelected = selectedOptionId === opt.id
-                  return (
-                    <Button
-                      key={opt.id}
-                      size="sm"
-                      colorScheme={isSelected ? 'red' : 'gray'}
-                      variant={isSelected ? 'solid' : 'outline'}
-                      color={isSelected ? 'white' : 'white'}
-                      borderColor={isSelected ? undefined : 'white'}
-                      _hover={overlaps ? {} : (isSelected ? { opacity: 0.9 } : { bg: 'whiteAlpha.200' })}
-                      onClick={() => {
-                        if (overlaps) return
-                        setPreferredOptionId(opt.id)
-                      }}
-                      isDisabled={overlaps || !summary}
-                      aria-pressed={isSelected}
-                    >
-                      {(opt.label || opt.id) + (overlaps ? ' (allerede betalt)' : '')}
-                    </Button>
-                  )
-                })}
-              </HStack>
-            </FormControl>
-            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-              <FormControl>
-                <FormLabel color={'white'}>Fornavn</FormLabel>
-                <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
-              </FormControl>
-              <FormControl>
-                <FormLabel color={'white'}>Efternavn</FormLabel>
-                <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
-              </FormControl>
-            </SimpleGrid>
-
-            <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
-
-            {subscription && subscription.status !== 'stopped' ? (
+            {!hasSubscription && (canPay || autoRenew) && (
+              <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                <FormControl>
+                  <FormLabel color={'white'}>Fornavn</FormLabel>
+                  <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel color={'white'}>Efternavn</FormLabel>
+                  <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
+                </FormControl>
+              </SimpleGrid>
+            )}
+            {!hasSubscription && (
+              <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
+            )}
+            {hasSubscription ? (
               <Box borderWidth="1px" borderColor="whiteAlpha.500" borderRadius="md" p={3}>
                 <Text color="white" fontWeight="bold" mb={1}>Automatisk fornyelse</Text>
                 {subscription.status === 'active' ? (
                   <Text color="white" mb={2}>
-                    Aktiv: {subscription.amountDkk} DKK om året.
-                    {subscription.nextChargeDate ? ` Næste træk ${subscription.nextChargeDate.split('-').reverse().join('.')}.` : ''}
+                    Du betaler {subscription.amountDkk} kr. om året.
+                    {subscription.nextChargeDate ? ` Næste træk for medlemsåret ${subscription.nextChargeYear} er i ${new Date(subscription.nextChargeDate).toLocaleDateString('da-DK', { month: 'long', year: 'numeric', timeZone: 'UTC' })}.` : ''}
                   </Text>
                 ) : (
                   <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>
                 )}
                 <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading}>Stop abonnement</Button>
               </Box>
-            ) : (
-              <Checkbox colorScheme="red" color="white" isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
-                Forny automatisk hvert år (trækkes 1. januar via MobilePay)
-              </Checkbox>
-            )}
-
-            {!(subscription && subscription.status !== 'stopped') && (
-            <HStack>
-              <Button
-                onClick={startCheckout}
-                isDisabled={loadingSettings || amount == null || (autoRenew && !selectedOptionId && !isActiveClub)}
-                isLoading={loading}
-                colorScheme="red"
-              >
-                {autoRenew ? (selectedOptionId ? 'Betal og forny automatisk' : 'Start automatisk fornyelse') : 'Betal'}
-              </Button>
-            </HStack>
+            ) : subscriptionOffer && amount != null ? (
+              <Stack spacing={2} borderWidth="1px" borderColor="whiteAlpha.400" borderRadius="md" p={3}>
+                <Text fontWeight="bold" color="white">Hvis du vælger automatisk fornyelse via MobilePay</Text>
+                <Text id="renewal-details" color="white" aria-live="polite" aria-atomic="true">
+                  {renewalText(subscriptionOffer, amount)}
+                </Text>
+                <Checkbox colorScheme="red" color="white" aria-describedby="renewal-details"
+                  isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
+                  Forny automatisk hvert år
+                </Checkbox>
+              </Stack>
+            ) : null}
+            {!hasSubscription && offer && (canPay || autoRenew) && (
+              <HStack>
+                <Button
+                  onClick={startCheckout}
+                  isDisabled={loadingSettings || amount == null || (!canPay && !(autoRenew && isActiveClub))}
+                  isLoading={loading}
+                  colorScheme="red"
+                >
+                  {autoRenew ? (canPay ? 'Betal og forny automatisk' : 'Start automatisk fornyelse') : 'Betal'}
+                </Button>
+              </HStack>
             )}
           </Stack>
         </Box>

@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const { loadCommonJs, createVerificationFixture } = require('../../apps/bot/services/test-support/verification');
+const { membershipModules } = require('./test-support/membership');
 const sharedCriteria = require('./verificationCriteria');
 
 // Transpile production website code, as in the stats tests; all I/O is isolated.
@@ -19,6 +20,7 @@ function createJoinFixture() {
   f.state.httpCalls = [];
   const env = { DISCORD_GUILD_ID: f.state.guildId, DISCORD_BOT_TOKEN: 'test', DISCORD_REQUIRED_ROLE_ID: 'verified' };
   const website = loadCommonJs(outputText, {
+    ...membershipModules(f.db, f.state.docs),
     '@/app/lib/sharedConstants': { VERIFIED_MEMBER_ROLE_ID: 'verified', COMMUNITY_MEMBER_ROLE_ID: 'community' },
     '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
     '@/packages/shared/verificationCriteria': sharedCriteria,
@@ -46,7 +48,8 @@ function linkZwift(f) {
   f.state.docs.set(`users/${f.state.userId}`, { zwiftId: '12345' });
 }
 function recordPayment(f) {
-  f.state.docs.set(`memberships/${f.state.userId}`, { currentStatus: 'club', coveredThroughYear: new Date().getUTCFullYear() });
+  f.state.docs.set('payments/legacy', { userId: f.state.userId, status: 'succeeded', coveredThroughYear: new Date().getUTCFullYear() });
+  f.state.docs.set(`memberships/${f.state.userId}`, { currentStatus: 'club', coveredYears: [new Date().getUTCFullYear()], coveredThroughYear: new Date().getUTCFullYear() });
 }
 function sync(f, source = 'test') {
   return f.website.syncMemberRoleOnLogin({ userId: f.state.userId, source });
@@ -61,7 +64,7 @@ test('join login, payment and Zwift linking produce one Verified transition and 
   assert.equal(f.state.messages.length, 0);
 
   recordPayment(f);
-  await f.website.syncClubMemberRole({ userId: f.state.userId, coveredThroughYear: new Date().getUTCFullYear(), source: 'onboarding-payment' });
+  await f.website.syncClubMemberRole({ userId: f.state.userId, active: true, source: 'onboarding-payment' });
   await sync(f, 'onboarding-payment');
   await f.drainEvents();
   assert.equal(f.state.roles.has('club'), true);
@@ -219,7 +222,7 @@ function loadOnboardingModules(f) {
     '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
     '@/app/utils/discordRoleSync': f.website,
     '@/app/api/onboarding/_lib/session': session,
-    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    ...membershipModules(f.db, f.state.docs, f.website),
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => f.state.failures.push(args) },
     '@/app/api/membership/vippsClient': {
       vippsGetCheckoutSession: async () => ({ sessionState: 'PaymentSuccessful', paymentDetails: { state: 'CAPTURED', amount: { value: 10000, currency: 'DKK' } } }),
@@ -232,10 +235,42 @@ function loadOnboardingModules(f) {
   vipps.checkoutLookupFailed = loadCommonJs(compileWebsite('api/membership/vippsClient.ts'), dependencies, globals).checkoutLookupFailed;
   const payment = loadCommonJs(compileWebsite('api/onboarding/_lib/payment.ts'), dependencies, globals);
   const zwift = loadCommonJs(compileWebsite('api/onboarding/zwift-id/route.ts'), dependencies, globals);
-  f.state.docs.set('payments/checkout_test', { onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100 });
+  f.state.docs.set('payments/checkout_test', { onboardingSessionId: sessionId, userId: f.state.userId, amountDkk: 100, coversYears: [new Date().getUTCFullYear()] });
   f.state.failures = [];
-  return { payment, zwift, sessionId, vipps };
+  const status = loadCommonJs(compileWebsite('api/onboarding/status/route.ts'), dependencies, globals);
+  const summary = loadCommonJs(compileWebsite('api/membership/summary/route.ts'), {
+    ...dependencies, 'next-auth/jwt': { getToken: async () => ({ discordId: f.state.userId }) },
+  });
+  return { payment, zwift, sessionId, vipps, status, summary };
 }
+
+test('onboarding accepts a paid year even without a cached membership', async () => {
+  const f = createJoinFixture();
+  const { status, zwift } = loadOnboardingModules(f);
+  f.state.docs.set('payments/legacy', { userId: f.state.userId, status: 'succeeded', coveredThroughYear: new Date().getUTCFullYear() });
+  assert.equal((await status.GET({})).body.membershipAlreadyPaid, true);
+  assert.equal((await zwift.POST({ json: async () => ({ zwiftId: '12345' }) })).status, 200);
+  assert.equal(f.state.roles.has('club'), true);
+});
+
+test('future coverage alone cannot complete onboarding, even with a stale paid session and club cache', async () => {
+  const f = createJoinFixture();
+  const { status, zwift, sessionId, summary } = loadOnboardingModules(f);
+  const year = new Date().getUTCFullYear();
+  f.state.docs.set('memberships/' + f.state.userId, { currentStatus: 'club', coveredThroughYear: year + 1 });
+  f.state.docs.get('onboarding_sessions/' + sessionId).steps.paymentSucceeded = true;
+  f.state.docs.set('payments/future', { userId: f.state.userId, status: 'succeeded', coversYears: [year + 1] });
+  f.state.docs.set('payments/failed', { userId: f.state.userId, status: 'failed', coversYears: [year] });
+  f.state.docs.set('payments/other', { userId: 'other', status: 'succeeded', coversYears: [year] });
+  await f.website.syncAccessRoles(f.state.userId, 'onboarding-discord-login');
+  assert.equal(f.state.roles.has('club'), false);
+  assert.equal((await status.GET({})).body.membershipAlreadyPaid, false);
+  assert.equal((await zwift.POST({ json: async () => ({ zwiftId: '12345' }) })).status, 400);
+  const { body } = await summary.GET({});
+  assert.equal(body.currentStatus, 'community');
+  assert.deepEqual(body.coveredYears, [year + 1]);
+  assert.equal(body.coveredThroughYear, year + 1);
+});
 
 for (const failCollection of [null, 'users', 'verificationSettings']) {
   test(`payment confirmation and join completion survive ${failCollection || 'no'} verification lookup failure`, async () => {
@@ -311,9 +346,8 @@ test('checkout 404, lookup and capture failures report without payment details',
   ]);
 });
 
-function loadRenewalCallback(f, payment) {
-  const reference = 'renewal-test';
-  f.state.docs.set('payments/checkout_' + reference, { userId: f.state.userId, amountDkk: 50, currency: 'DKK', coveredThroughYear: 2027 });
+function loadRenewalCallback(f, payment, reference = 'renewal-test') {
+  f.state.docs.set('payments/checkout_' + reference, { userId: f.state.userId, amountDkk: 50, currency: 'DKK', coveredThroughYear: new Date().getUTCFullYear() });
   const calls = { captures: [], failures: [] };
   const reporting = { reportRecurringError: (...args) => calls.failures.push(args) };
   const { POST } = loadCommonJs(compileWebsite('api/membership/vipps-checkout/callback/route.ts'), {
@@ -322,7 +356,7 @@ function loadRenewalCallback(f, payment) {
     '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
     '@/app/utils/discordRoleSync': f.website,
     '@/app/lib/sharedSecret': { isVippsCallbackAuthorized: header => header === 'Bearer test-secret' },
-    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    ...membershipModules(f.db, f.state.docs, f.website),
     '@/app/api/membership/vippsClient': {
       checkoutLookupFailed: () => null,
       vippsGetCheckoutSession: async () => ({ reference, sessionState: 'PaymentSuccessful', paymentDetails: payment }),
@@ -339,6 +373,24 @@ function loadRenewalCallback(f, payment) {
 }
 
 const reserved = () => ({ state: 'AUTHORIZED', amount: { value: 5000, currency: 'DKK' }, aggregate: { authorizedAmount: { value: 5000, currency: 'DKK' }, capturedAmount: { value: 0, currency: 'DKK' } } });
+
+test('a late callback preserves every paid year, even when next year was paid first', async () => {
+  const f = createJoinFixture();
+  const year = new Date().getUTCFullYear();
+  const { notify, order } = loadRenewalCallback(f, reserved());
+  const key = 'memberships/' + f.state.userId;
+  Object.assign(order(), { coversYears: [year + 1], coveredThroughYear: year + 1 });
+  await notify();
+  assert.equal(f.state.docs.get(key).currentStatus, 'community');
+  assert.equal(f.state.roles.has('club'), false);
+  const { notify: current } = loadRenewalCallback(f, reserved(), 'current-year');
+  await current();
+  await current();
+  assert.equal(f.state.docs.get(key).currentStatus, 'club');
+  assert.equal(f.state.docs.get(key).coveredThroughYear, year + 1);
+  assert.deepEqual(f.state.docs.get(key).coveredYears, [year, year + 1]);
+  assert.equal(f.state.roles.has('club'), true);
+});
 
 test('renewal callback captures a reserved payment for members who never return to the site', async () => {
   const f = createJoinFixture();

@@ -43,15 +43,10 @@ export type RedeemCheck =
   | { ok: true }
   | { ok: false; reason: 'expired' | 'already_covered' }
 
-/**
- * Whether a gift for `giftYears` can be used by a member who is covered through
- * `coveredThroughYear` (null when never paid). A gift whose years are all over is expired; a
- * member who already has every year of the gift keeps the code free for somebody else.
- */
-export function checkGiftRedeemable(giftYears: number[], coveredThroughYear: number | null, currentYear: number): RedeemCheck {
+// A gift remains redeemable if it adds at least one unexpired year.
+export function checkGiftRedeemable(giftYears: number[], coveredYears: ReadonlySet<number>, currentYear: number): RedeemCheck {
   const years = giftYears.filter((y) => Number.isInteger(y))
   if (!years.length || Math.max(...years) < currentYear) return { ok: false, reason: 'expired' }
-  const covered = typeof coveredThroughYear === 'number' ? coveredThroughYear : -Infinity
-  if (years.every((y) => y <= covered || y < currentYear)) return { ok: false, reason: 'already_covered' }
+  if (years.every((y) => coveredYears.has(y) || y < currentYear)) return { ok: false, reason: 'already_covered' }
   return { ok: true }
 }

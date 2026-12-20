@@ -1,0 +1,53 @@
+import { paymentYears } from '../../packages/shared/paymentYears.js'
+import { membershipWindow } from '../../packages/shared/membershipWindow.js'
+export { INITIAL_RENEWAL_DATE, membershipDate, daysInMonth, isRenewalDate } from '../../packages/shared/membershipWindow.js'
+
+export function nextUtcMidnight(now: Date) {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+}
+
+/** Only explicit years count. A legacy record can identify just its final year. */
+export function paymentCoverage(payments: { coversYears?: unknown; coveredThroughYear?: unknown }[], year = new Date().getUTCFullYear()) {
+  const coveredYears = new Set(payments.flatMap(paymentYears))
+  const currentStatus = coveredYears.has(year) ? 'club' : 'community'
+  return { currentStatus, coveredYears, coveredThroughYear: coveredYears.size ? Math.max(...coveredYears) : null }
+}
+
+/** UTC calendar dates. Offer only the missing part of the current window. */
+export function resolveMembershipOffer(
+  today: string,
+  renewalDate: string,
+  coveredYears: ReadonlySet<number>,
+  mode: 'checkout' | 'subscription' = 'checkout',
+) {
+  const { year, renewalOpen, availableYears } = membershipWindow(today, renewalDate)
+  // Members covered this year can authorize future charges even when early renewal is open.
+  const deferCharge = mode === 'subscription' && coveredYears.has(year)
+  const coversYears = deferCharge ? [] : availableYears.filter(y => !coveredYears.has(y))
+  // Skip years already paid in advance, including historical multi-year grants.
+  let through = year
+  while (coveredYears.has(through + 1)) through++
+  return {
+    year,
+    coversYears,
+    renewalOpen,
+    firstRenewalYear: Math.max(through, ...coversYears, ...coveredYears) + 1,
+    nextRenewalDate: coversYears.length ? null : `${through}-${renewalDate}`,
+  }
+}
+
+export function offerText(offer: ReturnType<typeof resolveMembershipOffer>) {
+  const { year, coversYears, nextRenewalDate } = offer
+  if (nextRenewalDate) {
+    const date = new Date(nextRenewalDate).toLocaleDateString('da-DK', { dateStyle: 'long', timeZone: 'UTC' })
+    return `Du kan forny dit medlemskab fra ${date}.`
+  }
+  if (coversYears.length === 2) return `Én betaling dækker resten af ${year} og hele ${year + 1}. Det er vores måde at byde dig velkommen i klubben på.`
+  return coversYears[0] === year ? `Betalingen dækker resten af ${year}.` : `Betalingen dækker hele ${year + 1}.`
+}
+
+export function renewalText(subscription: ReturnType<typeof resolveMembershipOffer>, amount: number) {
+  const { coversYears, firstRenewalYear } = subscription
+  const initial = coversYears.length ? `Du betaler ${amount} kr. nu.` : 'Du betaler ikke noget ved tilmelding.'
+  return `${initial} I januar ${firstRenewalYear} trækker vi automatisk ${amount} kr. for medlemsåret ${firstRenewalYear}. Derefter trækker vi samme beløb hver januar.`
+}

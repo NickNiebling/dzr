@@ -3,9 +3,8 @@ import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
+import { validateMembershipPayment } from '@/app/api/membership/validateMembershipPayment'
 import { vippsCreateCheckoutSession } from '@/app/api/membership/vippsClient'
-import { SUBSCRIPTIONS } from '@/app/lib/membershipSubscription'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -24,45 +23,13 @@ export async function POST(req: Request) {
     const token = await getToken({ req: req as any, secret: process.env.NEXTAUTH_SECRET })
     if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const body = await req.json()
-    const amountDkk = Number(body?.amountDkk)
-    const fullName = String(body?.fullName || '').trim()
-    const selectedOptionId = String(body?.selectedOptionId || '').trim()
-    if (!amountDkk || amountDkk <= 0) return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
-    if (!fullName) return NextResponse.json({ error: 'Full name required' }, { status: 400 })
-    if (!selectedOptionId) return NextResponse.json({ error: 'Payment year selection required' }, { status: 400 })
-
-    const settingsDoc = await adminDb.collection('system_settings').doc('global').get()
-    const membership = (settingsDoc.exists ? (settingsDoc.data() as any)?.membership : null) || {}
-    const minAmount = Number(membership?.minAmountDkk ?? 10)
-    const maxAmount = Number(membership?.maxAmountDkk ?? 100)
-    if (amountDkk < minAmount || amountDkk > maxAmount) {
-      return NextResponse.json({ error: `Amount must be between ${minAmount} and ${maxAmount} DKK` }, { status: 400 })
-    }
-    if (usesPaymentOptionFallback(membership?.paymentOptions)) {
-      reportRecurringError('membership.paymentOptions', '[membership] paymentOptions missing; renewal payment is using the current-year fallback')
-    }
-    const paymentOptions = resolvePaymentOptions(membership?.paymentOptions)
-    const selected = paymentOptions.find(o => String(o?.id || '') === selectedOptionId)
-    if (!selected || !Array.isArray(selected.coversYears) || selected.coversYears.length === 0) {
-      return NextResponse.json({ error: 'Invalid payment option' }, { status: 400 })
-    }
-
-    const userId = (token as any)?.discordId || (token as any)?.sub || 'unknown'
-    const userEmail = (token as any)?.email || undefined
-
-    // A subscriber's years are charged by the subscription; paying one here as well would charge it twice.
-    const subscription = (await adminDb.collection(SUBSCRIPTIONS).doc(String(userId)).get()).data()
-    if (subscription?.status === 'active' || subscription?.status === 'pending') {
-      return NextResponse.json({ error: 'Du har automatisk fornyelse. Stop den først, hvis du vil betale manuelt.' }, { status: 409 })
-    }
-    // Stopped before approval: the old MobilePay request can still be approved and pay, until Vipps settles it.
-    if (subscription?.stopRequested) {
-      return NextResponse.json({ error: 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.' }, { status: 409 })
-    }
-
-    const coversYearsCsv = selected.coversYears.join(',')
-    const optionLabel = selected.label || selected.id
+    const userId = String(token.discordId || token.sub || '').trim()
+    const userEmail = token.email || undefined
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const body = await req.json().catch(() => null)
+    const payment = await validateMembershipPayment(userId, body, 'checkout')
+    if ('error' in payment) return NextResponse.json({ error: payment.error }, { status: payment.status })
+    const { fullName, amountDkk, coversYears, optionLabel } = payment
 
     // Checkout reference must be unique and match ^[a-zA-Z0-9-]{8,64}$
     const referenceBase = `dzr-${String(userId).replace(/[^a-zA-Z0-9]/g, '') || 'user'}`
@@ -88,7 +55,7 @@ export async function POST(req: Request) {
       userId: String(userId),
       userEmail: String(userEmail || ''),
       fullName: String(fullName),
-      amountDkk: Number(amountDkk),
+      amountDkk,
       currency: 'DKK',
       paymentProvider: 'vipps-checkout',
       checkout: {
@@ -96,8 +63,8 @@ export async function POST(req: Request) {
         state: 'CREATED',
       },
       status: 'created',
-      coversYears: selected.coversYears,
-      coveredThroughYear: Math.max(...selected.coversYears),
+      coversYears,
+      coveredThroughYear: Math.max(...coversYears),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }, { merge: true })

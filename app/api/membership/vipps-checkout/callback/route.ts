@@ -1,8 +1,8 @@
+import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { checkoutLookupFailed, vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
-import { syncClubMemberRole } from '@/app/utils/discordRoleSync'
 import { isVippsCallbackAuthorized } from '@/app/lib/sharedSecret'
 
 export const dynamic = 'force-dynamic'
@@ -89,11 +89,6 @@ export async function POST(req: Request) {
       const userId = String(local?.userId || '').trim()
       const fullName = String(local?.fullName || `${session?.billingDetails?.firstName || ''} ${session?.billingDetails?.lastName || ''}`).trim()
       const userEmail = String(local?.userEmail || session?.billingDetails?.email || '').trim()
-      const coversYears: number[] = Array.isArray(local?.coversYears) ? local.coversYears : [new Date().getUTCFullYear()]
-      const coveredThroughYear = typeof local?.coveredThroughYear === 'number'
-        ? local.coveredThroughYear
-        : Math.max(...coversYears)
-
       const paidAt = new Date().toISOString()
       
       await docRef.set({
@@ -113,23 +108,7 @@ export async function POST(req: Request) {
 
       // Update membership record
       if (userId) {
-        await adminDb.collection('memberships').doc(String(userId)).set({
-          userId: String(userId),
-          fullName: fullName || null,
-          currentStatus: 'club',
-          coveredThroughYear,
-          lastPaymentId: `checkout_${reference}`,
-          updatedAt: paidAt,
-        }, { merge: true })
-
-        const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
-        await ensureDefaultCoachProfile(String(userId))
-
-        const roleSync = await syncClubMemberRole({
-          userId,
-          coveredThroughYear,
-          source: 'membership-callback',
-        })
+        const roleSync = await syncPaidMembership(userId, fullName, 'membership-callback')
         await docRef.set({ roleSync }, { merge: true })
       }
     }

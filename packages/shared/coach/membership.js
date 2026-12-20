@@ -10,6 +10,8 @@
 // The Firestore handle is injected because each runtime builds its own (firebase-admin in the
 // bot, adminDb in Next), and this module must not import either.
 
+const { paymentYears } = require("../paymentYears");
+
 /**
  * Paid DZR club membership for the current year, read strictly: Firestore errors are thrown.
  *
@@ -27,29 +29,16 @@ async function readPaidClubMember(db, collections, discordId) {
   const year = new Date().getUTCFullYear();
   const membershipSnap = await db.collection(collections.memberships).doc(id).get();
   const membership = membershipSnap.exists ? membershipSnap.data() || {} : {};
-  if (
-    String(membership.currentStatus || "") === "club" &&
-    typeof membership.coveredThroughYear === "number" &&
-    membership.coveredThroughYear >= year
-  ) {
-    return true;
-  }
+  if (Array.isArray(membership.coveredYears) && membership.coveredYears.includes(year)) return true;
 
-  // Fall back to the payment record, in case the rollup on memberships is stale.
+  // A successful payment can be stored before the membership summary is refreshed.
   const paymentsSnap = await db
     .collection(collections.payments)
     .where("userId", "==", id)
     .where("status", "==", "succeeded")
     .get();
 
-  let maxCovered = null;
-  paymentsSnap.forEach((doc) => {
-    const covered = doc.data()?.coveredThroughYear;
-    if (typeof covered === "number" && (maxCovered == null || covered > maxCovered)) {
-      maxCovered = covered;
-    }
-  });
-  return maxCovered != null && maxCovered >= year;
+  return paymentsSnap.docs.some(doc => paymentYears(doc.data()).includes(year));
 }
 
 /**

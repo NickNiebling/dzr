@@ -2,7 +2,7 @@ import { reportRecurringError } from '@/packages/shared/recurringError'
 import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { resolvePaymentOptions, usesPaymentOptionFallback } from '@/app/lib/membershipPaymentOptions'
+import { validateMembershipPayment } from '@/app/api/membership/validateMembershipPayment'
 import { getOnboardingSessionFromRequest } from '@/app/api/onboarding/_lib/session'
 import { vippsCreateCheckoutSession } from '@/app/api/membership/vippsClient'
 
@@ -24,33 +24,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Discord profile is not linked yet' }, { status: 400 })
     }
 
-    const body = await req.json().catch(() => ({} as any))
-    const amountDkk = Number(body?.amountDkk)
-    const fullName = String(body?.fullName || '').trim()
-    const selectedOptionId = String(body?.selectedOptionId || '').trim()
-    if (!amountDkk || amountDkk <= 0) return NextResponse.json({ error: 'Invalid amount' }, { status: 400 })
-    if (!fullName) return NextResponse.json({ error: 'Full name required' }, { status: 400 })
-    if (!selectedOptionId) return NextResponse.json({ error: 'Payment year selection required' }, { status: 400 })
-
-    const settingsDoc = await adminDb.collection('system_settings').doc('global').get()
-    const membership = (settingsDoc.exists ? (settingsDoc.data() as any)?.membership : null) || {}
-    const minAmount = Number(membership?.minAmountDkk ?? 10)
-    const maxAmount = Number(membership?.maxAmountDkk ?? 100)
-    if (amountDkk < minAmount || amountDkk > maxAmount) {
-      return NextResponse.json({ error: `Amount must be between ${minAmount} and ${maxAmount} DKK` }, { status: 400 })
-    }
-    if (usesPaymentOptionFallback(membership?.paymentOptions)) {
-      reportRecurringError('membership.paymentOptions', '[membership] paymentOptions missing; onboarding payment is using the current-year fallback')
-    }
-    const paymentOptions = resolvePaymentOptions(membership?.paymentOptions)
-    const selected = paymentOptions.find((o) => String(o?.id || '') === selectedOptionId)
-    if (!selected || !Array.isArray(selected.coversYears) || selected.coversYears.length === 0) {
-      return NextResponse.json({ error: 'Invalid payment option' }, { status: 400 })
-    }
-
-    const userId = onboarding.session.discordId
+    const userId = onboarding.session.discordId.trim()
     const userEmail = onboarding.session.discordEmail || undefined
-    const optionLabel = selected.label || selected.id
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const body = await req.json().catch(() => null)
+    const payment = await validateMembershipPayment(userId, body, 'checkout')
+    if ('error' in payment) return NextResponse.json({ error: payment.error }, { status: payment.status })
+    const { fullName, amountDkk, coversYears, optionLabel } = payment
+
     const referenceBase = `onb-${onboarding.sessionId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}`
     const reference = `${referenceBase}-${Date.now()}`
       .replace(/[^a-zA-Z0-9-]/g, '-')
@@ -71,7 +52,7 @@ export async function POST(req: Request) {
       discordId: userId,
       userEmail: String(userEmail || ''),
       fullName,
-      amountDkk: Number(amountDkk),
+      amountDkk,
       currency: 'DKK',
       paymentProvider: 'vipps-checkout',
       checkout: {
@@ -79,8 +60,8 @@ export async function POST(req: Request) {
         state: 'CREATED',
       },
       status: 'created',
-      coversYears: selected.coversYears,
-      coveredThroughYear: Math.max(...selected.coversYears),
+      coversYears,
+      coveredThroughYear: Math.max(...coversYears),
       attribution: onboarding.session.utm || {},
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

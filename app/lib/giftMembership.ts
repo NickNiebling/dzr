@@ -1,3 +1,4 @@
+import { paymentCoverage } from '@/app/lib/membershipOffer'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { checkoutLookupFailed, vippsCapturePayment, vippsGetCheckoutSession } from '@/app/api/membership/vippsClient'
@@ -98,7 +99,7 @@ export async function settleGiftCheckout(cardToken: string): Promise<GiftStatus 
 }
 
 export type RedeemResult =
-  | { status: 'redeemed'; coveredThroughYear: number; coversYears: number[]; paymentId: string }
+  | { status: 'redeemed'; active: boolean; coveredThroughYear: number; coversYears: number[]; paymentId: string }
   | { status: 'invalid' | 'used' | 'expired' | 'already_covered' }
 
 export const REDEEM_MESSAGES: Record<Exclude<RedeemResult['status'], 'redeemed'>, string> = {
@@ -139,19 +140,15 @@ export async function redeemGift(input: { code: string; userId: string; fullName
     const paidSnap = await tx.get(
       adminDb.collection('payments').where('userId', '==', userId).where('status', '==', 'succeeded'),
     )
-    let coveredThrough: number | null = null
-    const consider = (value: unknown) => {
-      if (typeof value === 'number' && (coveredThrough == null || value > coveredThrough)) coveredThrough = value
-    }
     const membership = membershipSnap.data() || {}
-    if (membership.currentStatus === 'club') consider(membership.coveredThroughYear)
-    paidSnap.forEach((p) => consider(p.data()?.coveredThroughYear))
-
-    const check = checkGiftRedeemable(gift.coversYears, coveredThrough, currentYear)
+    const { coveredYears } = paymentCoverage(paidSnap.docs.map(p => p.data()))
+    const check = checkGiftRedeemable(gift.coversYears, coveredYears, currentYear)
     if (!check.ok) return { status: check.reason }
 
     const now = new Date().toISOString()
-    const through = Math.max(gift.coveredThroughYear, coveredThrough ?? 0)
+    for (const year of gift.coversYears) coveredYears.add(year)
+    const through = Math.max(...coveredYears)
+    const active = coveredYears.has(currentYear)
     const fullName = String(input.fullName || membership.fullName || gift.recipientName || '').trim() || null
     tx.set(paymentRef, {
       userId,
@@ -178,19 +175,20 @@ export async function redeemGift(input: { code: string; userId: string; fullName
     tx.set(membershipRef, {
       userId,
       fullName: fullName ?? membership.fullName ?? null,
-      currentStatus: 'club',
+      currentStatus: active ? 'club' : 'community',
+      coveredYears: [...coveredYears].sort(),
       coveredThroughYear: through,
       lastPaymentId: paymentId,
       updatedAt: now,
     }, { merge: true })
     tx.set(giftRef, { status: 'redeemed', redeemedBy: userId, redeemedAt: now, paymentId, updatedAt: now }, { merge: true })
-    return { status: 'redeemed', coveredThroughYear: through, coversYears: gift.coversYears, paymentId }
+    return { status: 'redeemed', active, coveredThroughYear: through, coversYears: gift.coversYears, paymentId }
   })
 
   if (result.status === 'redeemed') {
     const { ensureDefaultCoachProfile } = await import('@/app/lib/ensureCoachProfile')
     await ensureDefaultCoachProfile(userId)
-    const roleSync = await syncClubMemberRole({ userId, coveredThroughYear: result.coveredThroughYear, source: input.source })
+    const roleSync = await syncClubMemberRole({ userId, active: result.active, source: input.source })
     await paymentRef.set({ roleSync }, { merge: true })
   }
   return result

@@ -1,14 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
 const { loadCommonJs } = require('../../apps/bot/services/test-support/verification');
-
-// Annual subscriptions run against a fake Firestore and a fake Vipps Recurring API.
-const source = ts.transpileModule(readFileSync(path.resolve(__dirname, '../../app/lib/membershipSubscription.ts'), 'utf8'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-}).outputText;
+const { membershipModules, compile } = require('./test-support/membership');
+const source = compile('lib/membershipSubscription');
 
 function fakeDb() {
   const docs = new Map();
@@ -38,8 +32,9 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
   const mod = loadCommonJs(source, {
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => vipps.failures.push(args[0]) },
     '@/app/utils/firebaseAdminConfig': { adminDb: db },
-    '@/app/utils/discordRoleSync': { syncClubMemberRole: async (args) => { vipps.roleSyncs.push(args); return { status: 'ok' }; } },
-    '@/app/lib/ensureCoachProfile': { ensureDefaultCoachProfile: async () => {} },
+    ...membershipModules(db, db.docs, {
+      syncClubMemberRole: async args => { vipps.roleSyncs.push(args); return { status: 'ok' }; },
+    }),
     '@/app/api/membership/vippsClient': {
       vippsGetAgreement: async () => ({ status: vipps.agreement }),
       vippsListCharges: async () => vipps.charges,
@@ -59,7 +54,10 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
         (vipps.keys ||= new Map()).set(key, chargeId);
         return { chargeId };
       },
-      vippsCreateAgreement: async () => ({ agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: 'chr_initial' }),
+      vippsCreateAgreement: async input => {
+        vipps.request = input;
+        return { agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: input.initialCharge ? 'chr_initial' : undefined };
+      },
       vippsStopAgreement: async () => {
         if (vipps.agreement !== 'ACTIVE') throw new Error('Cannot modify an agreement which is not active.');
         vipps.agreement = 'STOPPED';
@@ -126,6 +124,7 @@ test('the next yearly charge is created once, then granted when Vipps takes it',
   await mod.syncSubscription('u1', at('2028-01-01T05:00:00Z'));
   assert.deepEqual(db.docs.get('payments/recurring_chr_2028').coversYears, [2028]);
   assert.equal(db.docs.get('memberships/u1').coveredThroughYear, 2028);
+  assert.deepEqual(db.docs.get('memberships/u1').coveredYears, [2027, 2028]);
 });
 
 test('a failed capture still grants membership, and a failed charge is reported once', async () => {
@@ -270,4 +269,23 @@ test('a failed year is retried with a new charge, reported once, and not looped'
   const charges = db.docs.get('membership_subscriptions/u1').charges;
   assert.equal(charges.chr_2028.status, 'FAILED');
   assert.equal(charges.chr_2028_1.status, 'PENDING');
+});
+
+test('a covered member authorizes the annual amount without an initial or zero payment', async () => {
+  const { db, vipps, mod } = setup();
+  await mod.createSubscription({
+    userId: 'u1', fullName: 'Rider One', userEmail: '', amountDkk: 85, coveredThroughYear: 2027,
+    initialYears: [], initialLabel: '', siteUrl: 'https://site.test',
+  });
+  assert.equal(vipps.request.initialCharge, undefined);
+  assert.equal(vipps.request.amountOre, 8500);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  assert.deepEqual(vipps.created, []);
+  const sub = await mod.syncSubscription('u1', at('2027-12-19T12:00:00Z'));
+  assert.equal(vipps.created.length, 1);
+  assert.equal(vipps.created[0].amountOre, 8500);
+  assert.equal(vipps.created[0].year, 2028);
+  assert.equal(mod.describeSubscription(sub).nextChargeDate, '2028-01-01');
+  assert.equal(mod.describeSubscription(sub).nextChargeYear, 2028);
+  assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
 });
