@@ -49,7 +49,7 @@ function linkZwift(f) {
 }
 function recordPayment(f) {
   f.state.docs.set('payments/legacy', { userId: f.state.userId, status: 'succeeded', coveredThroughYear: new Date().getUTCFullYear() });
-  f.state.docs.set(`memberships/${f.state.userId}`, { currentStatus: 'club', coveredThroughYear: new Date().getUTCFullYear() });
+  f.state.docs.set(`memberships/${f.state.userId}`, { currentStatus: 'club', coveredYears: [new Date().getUTCFullYear()], coveredThroughYear: new Date().getUTCFullYear() });
 }
 function sync(f, source = 'test') {
   return f.website.syncMemberRoleOnLogin({ userId: f.state.userId, source });

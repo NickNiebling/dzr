@@ -130,7 +130,7 @@ The [coverage reader](../../app/api/membership/coverage.ts) combines all success
 
 Payment confirmation and the membership summary refresh `memberships` in a transaction. The document stores all distinct `coveredYears` in order. `coveredThroughYear` is the maximum, which alone cannot establish current membership. Payment confirmations preserve the years saved on the individual checkout. Admin reconciliation uses the same coverage rule for role assignment.
 
-The [shared paid-member predicate](../../packages/shared/coach/membership.js) accepts `currentStatus: club` covering the current UTC year, or falls back to succeeded payment records with coverage. Coach uses this predicate even if the user already has a verified Discord role.
+The [shared paid-member predicate](../../packages/shared/coach/membership.js) checks whether the current UTC year appears in `memberships.coveredYears`. For missing or legacy summaries without that array, it checks successful payments for the same year using the shared year parser. A future year alone never qualifies. Coach uses this predicate even if the user already has a verified Discord role.
 
 ## Verification and role delivery: who decides eligibility?
 
