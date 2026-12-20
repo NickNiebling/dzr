@@ -62,6 +62,7 @@ const STEP_LABELS: Record<string, string> = {
   become_club_member: 'Become club member',
   club_role_pending: 'Club role pending',
   connect_intervals: '⭐ Club welcome (Coach, intervals.icu, teams)',
+  renew_membership: 'Renew club membership',
 }
 
 function pct(part: number, whole: number) {

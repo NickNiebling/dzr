@@ -46,6 +46,15 @@ function announcerDefaults(channels) {
       activeWithinMinutes: 30,
       // A member is looked at no more often than this, so chatty members cost no extra reads.
       recheckHours: 12,
+      // Renewal reminders run from 1 December to the end of February (see membershipRenewal.js).
+      renewalEnabled: true,
+      // Once a day at this local hour, every member is looked at, active or not, so members who
+      // only read get their reminders too. Still within every limit above, the daily cap included.
+      sweepEnabled: true,
+      sweepHour: 18,
+      // Unpaid members without a linked Zwift ID who joined longer ago than this are left to the
+      // activity reminders: they may have forgotten the server, and an unasked DM can annoy them.
+      sweepUnverifiedJoinedWithinDays: 90,
     },
   };
 }
@@ -98,6 +107,10 @@ const FIELD_SPECS = [
   num("Knowledge tips", "signals.evergreen.cooldownDays", "Same article again after (days)", 1, 365),
 
   bool("DM reminders", "dmReminders.enabled", "Send DM reminders"),
+  bool("DM reminders", "dmReminders.renewalEnabled", "Remind members to renew", "1 December to end of February: members paid for last year, not for the coming one, without automatic renewal."),
+  bool("DM reminders", "dmReminders.sweepEnabled", "Daily round for members who only read", "Once a day, reminders also go to members who are not active on the server, spaced out and within the daily cap."),
+  num("DM reminders", "dmReminders.sweepHour", "Daily round at (hour)", 0, 23),
+  num("DM reminders", "dmReminders.sweepUnverifiedJoinedWithinDays", "Daily round: Zwift ID reminders only for members who joined within (days)", 1, 3650, "Unpaid members without a linked Zwift ID who joined earlier are reminded only when active."),
   num("DM reminders", "dmReminders.minDaysSinceLastDm", "Days after any bot DM", 0, 60),
   num("DM reminders", "dmReminders.perMemberDays", "Days between reminders to one member", 1, 90),
   num("DM reminders", "dmReminders.maxPerStep", "Reminders per step at most", 1, 10),

@@ -14,6 +14,7 @@ const STEP_LABELS = {
   club_role_pending: "Klubrolle afventer",
   connect_intervals: "DZR Coach",
   join_companion: "Companion-klub",
+  renew_membership: "Forny medlemskab",
   intro: "Intro",
   join: "Velkomst",
 };

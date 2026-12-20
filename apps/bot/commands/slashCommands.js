@@ -265,7 +265,8 @@ const commands = [
           { name: "Link Zwift ID (not paid)", value: "link_zwift_id_channel" },
           { name: "Link Zwift ID (paid on /join)", value: "link_zwift_id_join" },
           { name: "Connect intervals.icu for DZR Coach", value: "connect_intervals" },
-          { name: "Join DZR in Zwift Companion", value: "join_companion" }
+          { name: "Join DZR in Zwift Companion", value: "join_companion" },
+          { name: "Renew club membership", value: "renew_membership" }
         )
     )
     .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),

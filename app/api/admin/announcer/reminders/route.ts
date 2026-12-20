@@ -11,7 +11,10 @@ const routes = textTemplateRoutes({
   prefix: 'dmReminders',
   maxChars: MAX_REMINDER_CHARS,
   defaults: () => defaultReminderTexts({ siteOrigin: SITE_ORIGIN, zwiftIdChannelId: sharedConstants.discord.channels.zwiftId }),
-  specs: Object.fromEntries(Object.entries(REMINDER_STEP_LABELS).map(([key, label]) => [key, { label }])),
+  specs: Object.fromEntries(Object.entries(REMINDER_STEP_LABELS).map(([key, label]) => [
+    key,
+    key === 'renew_membership' ? { label, placeholders: { year: 'The membership year being renewed, e.g. 2027' } } : { label },
+  ])),
   enabled: (data) => data.dmReminders?.enabled !== false,
 })
 
