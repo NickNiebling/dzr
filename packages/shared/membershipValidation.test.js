@@ -11,22 +11,27 @@ function compile(file) {
   }).outputText;
 }
 
-const options = loadCommonJs(compile('lib/membershipPaymentOptions'), {});
+const options = loadCommonJs(compile('lib/membershipOffer'), {});
 const validator = compile('api/membership/validateMembershipPayment');
 const routes = {
   join: compile('api/onboarding/payment/create/route'),
   renewal: compile('api/membership/vipps-checkout/route'),
   subscription: compile('api/membership/subscription/route'),
 };
-const year = options.membershipYear();
+const year = 2026;
+const both = [year, year + 1];
+const next = [year + 1];
+const coverage = compile('api/membership/coverage');
+const adminSettings = compile('api/admin/membership/settings/route');
+const publicSettings = compile('api/membership/settings/route');
+const amount = loadCommonJs(compile('lib/membershipAmount'), {});
 
-function fixture(route) {
+function fixture(route, today = '2026-12-01') {
   const membership = {
     minAmountDkk: 20, maxAmountDkk: 200,
-    paymentOptions: [
-      { id: 'next', coversYears: [year + 1] },
-      { id: 'both', coversYears: [year, year + 1] },
-    ],
+    defaultAmountDkk: 90,
+    // Legacy values must never override the calendar.
+    paymentOptions: [{ id: 'legacy', coversYears: [2024] }],
   };
   const writes = [];
   const charges = [];
@@ -39,7 +44,8 @@ function fixture(route) {
       return {
         doc(id) {
           return {
-            get: async () => ({ data: () => name === 'system_settings' ? { membership } : sub }),
+            get: async () => ({ exists: true, data: () => name === 'system_settings' ? { membership } : sub }),
+            update: async patch => writes.push(patch),
             set: async data => writes.push({ name, id, ...data }),
           };
         },
@@ -54,7 +60,7 @@ function fixture(route) {
     },
   };
   const deps = {
-    'next/server': { NextResponse: { json: (body, { status }) => ({ body, status }) } },
+    'next/server': { NextResponse: { json: (body, { status = 200 } = {}) => ({ body, status }) } },
     'next-auth/jwt': { getToken: async () => ({ discordId: userId }) },
     '@/app/api/onboarding/_lib/session': {
       getOnboardingSessionFromRequest: async () => ({
@@ -64,7 +70,10 @@ function fixture(route) {
     '@/app/utils/firebaseAdminConfig': { adminDb },
     '@/app/lib/sharedSecret': { vippsCallbackToken: () => 'test' },
     '@/packages/shared/recurringError': { reportRecurringError: () => {} },
-    '@/app/lib/membershipPaymentOptions': options,
+    '@/app/lib/membershipOffer': { ...options, membershipDate: () => today },
+    '@/app/lib/membershipAmount': amount,
+    '@/app/lib/sharedConstants': { COLLECTIONS: { systemSettings: 'system_settings' } },
+    '@/app/api/admin/_lib/auth': { requireAdmin: async () => ({}) },
     '@/app/lib/membershipSubscription': {
       SUBSCRIPTIONS: 'membership_subscriptions',
       replaceBlocker: async () => null,
@@ -77,41 +86,42 @@ function fixture(route) {
       },
     },
   };
+  deps['./coverage'] = loadCommonJs(coverage, deps);
   deps['@/app/api/membership/validateMembershipPayment'] = loadCommonJs(validator, deps);
   const { POST } = loadCommonJs(routes[route], deps, { console: { log() {} }, process: { env: {} } });
-  const start = (selectedOptionId, overrides = {}) => POST({
+  const start = (expectedYears, overrides = {}) => POST({
     url: 'https://test.invalid',
-    json: async () => ({ fullName: 'Test Member', amountDkk: 20, selectedOptionId, ...overrides }),
+    json: async () => ({ fullName: 'Test Member', amountDkk: 20, expectedYears, ...overrides }),
   });
-  return { start, charges, writes, membership, payments, sub };
+  return { start, charges, writes, membership, payments, sub, deps };
 }
 
 for (const route of Object.keys(routes)) {
   test(route + ' rejects invalid requests before opening a payment', async () => {
     const { start, writes, charges, membership, payments } = fixture(route);
     for (const amountDkk of [undefined, null, 0, -1, 19.99, 20.001, 201, NaN, Infinity, '20', [20]]) {
-      assert.equal((await start('both', { amountDkk })).status, 400);
+      assert.equal((await start(both, { amountDkk })).status, 400);
     }
-    assert.equal((await start('unknown')).status, 400);
-    assert.equal((await start('both', { fullName: '  ' })).status, 400);
-    assert.equal((await start('')).status, 400);
+    assert.equal((await start(undefined)).status, 409);
+    assert.equal((await start(both, { fullName: '  ' })).status, 400);
+    assert.equal((await start([])).status, 409);
     payments.push({ userId: 'other', status: 'succeeded', coversYears: [year] },
       { userId: 'member', status: 'failed', coversYears: [year] });
-    assert.equal((await start('next', { coveredYears: [year], userId: 'other' })).status, 400);
+    assert.equal((await start(next, { coveredYears: [year], userId: 'other' })).status, 409);
     payments.push({ userId: 'member', status: 'succeeded', coveredThroughYear: year, paymentProvider: 'manual' });
-    assert.equal((await start('both')).status, 409);
+    assert.equal((await start(both)).status, 409);
     delete membership.minAmountDkk;
-    assert.equal((await start('next')).status, 503);
+    assert.equal((await start(next)).status, 503);
     assert.deepEqual(charges, []);
     assert.deepEqual(writes, []);
   });
 
-  test(route + ' uses saved years and amount limits for signup and renewal', async () => {
+  test(route + ' uses calendar years and amount limits for signup and renewal', async () => {
     for (const id of ['both', 'next']) {
       const { start, payments, charges, writes } = fixture(route);
       if (id === 'next') payments.push({ userId: 'member', status: 'succeeded', coversYears: [year] });
       const expected = id === 'next' ? [year + 1] : [year, year + 1];
-      const result = await start(id, { coversYears: [1999], amountDkk: id === 'next' ? 200 : 20 });
+      const result = await start(expected, { coversYears: [1999], amountDkk: id === 'next' ? 200 : 20 });
       assert.equal(result.status, 200);
       assert.equal(charges.length, 1);
       assert.deepEqual(route === 'subscription' ? charges[0].initialYears : writes[0].coversYears, expected);
@@ -122,9 +132,9 @@ for (const route of Object.keys(routes)) {
 test('only a currently covered subscriber may skip the initial payment', async () => {
   const { payments, start, charges } = fixture('subscription');
   payments.push({ userId: 'member', status: 'succeeded', coversYears: [year + 1] });
-  assert.equal((await start('')).status, 400);
+  assert.equal((await start([])).status, 409);
   payments.push({ userId: 'member', status: 'succeeded', coversYears: [year] });
-  assert.equal((await start('')).status, 200);
+  assert.equal((await start([])).status, 200);
   assert.deepEqual(charges[0].initialYears, []);
   assert.equal(charges[0].coveredThroughYear, year + 1);
 });
@@ -134,8 +144,47 @@ test('both checkout routes respect an existing or pending subscription', async (
     const { start, sub, charges } = fixture(route);
     for (const status of ['active', 'pending', 'stopped']) {
       Object.assign(sub, { status, stopRequested: status === 'stopped' });
-      assert.equal((await start('both')).status, 409);
+      assert.equal((await start(both)).status, 409);
     }
     assert.deepEqual(charges, []);
   }
+});
+
+test('checkout rejects a stale quote after a cutoff change, with no writes or Vipps requests', async () => {
+  const { start, membership, charges, writes } = fixture('join', '2026-11-15');
+  assert.equal((await start(both)).status, 409);
+  membership.renewalDate = '11-15';
+  assert.equal((await start([year])).status, 409);
+  assert.deepEqual(charges, []);
+  assert.deepEqual(writes, []);
+  assert.equal((await start(both)).status, 200);
+  assert.deepEqual(writes[0].coversYears, both);
+  assert.equal(writes[0].coveredThroughYear, year + 1);
+  assert.equal(charges[0].transaction.amount.value, 2000);
+});
+
+test('before the cutoff a covered member can subscribe without paying but cannot buy next year', async () => {
+  for (const route of Object.keys(routes)) {
+    const { payments, start, charges } = fixture(route, '2026-11-30');
+    payments.push({ userId: 'member', status: 'succeeded', coversYears: [year] });
+    assert.equal((await start(next)).status, 409);
+    assert.equal((await start([])).status, route === 'subscription' ? 200 : 409);
+    assert.equal(charges.length, route === 'subscription' ? 1 : 0);
+  }
+});
+
+test('admin validates and persists only a recurring date, public settings derive bot coverage', async () => {
+  const { deps, membership, writes } = fixture('join', '2026-11-15');
+  const admin = loadCommonJs(adminSettings, deps);
+  const settings = loadCommonJs(publicSettings, deps);
+  assert.equal((await admin.GET({})).body.renewalDate, '12-01');
+  assert.deepEqual((await settings.GET()).body.paymentOptions[0].coversYears, [year]);
+  const save = renewalDate => admin.POST({ json: async () => ({ ...membership, renewalDate }) });
+  assert.equal((await save('02-29')).status, 400);
+  assert.equal(writes.length, 0);
+  assert.equal((await save('11-15')).status, 200);
+  assert.equal(writes[0]['membership.renewalDate'], '11-15');
+  assert.equal('membership.paymentOptions' in writes[0], false);
+  membership.renewalDate = writes[0]['membership.renewalDate'];
+  assert.deepEqual((await settings.GET()).body.paymentOptions[0].coversYears, both);
 });

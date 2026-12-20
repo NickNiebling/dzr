@@ -1,4 +1,4 @@
-import { paymentCoverage } from '@/app/lib/membershipPaymentOptions'
+import { paymentCoverage } from '@/app/lib/membershipOffer'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
