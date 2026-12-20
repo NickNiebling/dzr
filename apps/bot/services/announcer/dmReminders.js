@@ -158,7 +158,8 @@ function defaultDeps(client) {
     renewalCandidates: (year) => require("../membershipRenewal").listRenewalCandidates(db, year),
     listMembers: async () => {
       const guild = client.guilds.cache.get(shared.discord.guildId) || (await client.guilds.fetch(shared.discord.guildId));
-      const members = await guild.members.fetch();
+      const cached = guild.members.cache;
+      const members = cached.size === guild.memberCount ? cached : await guild.members.fetch();
       return [...members.values()].filter((m) => !m.user.bot).map((m) => ({ id: m.id, joinedAt: m.joinedTimestamp || 0 }));
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -270,6 +271,28 @@ async function processDue(client, { deps } = {}) {
 }
 
 let sweeping = false;
+let membersBlockedUntil = 0;
+
+// Only retry the read, before claiming the day or sending any DMs.
+async function loadSweepMembers(d) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await d.listMembers();
+    } catch (error) {
+      const seconds = error?.data?.retry_after;
+      if (error?.data?.opcode !== 8 || !Number.isFinite(seconds) || seconds <= 0) throw error;
+      const delay = Math.ceil(seconds * 1000);
+      membersBlockedUntil = d.now().getTime() + delay;
+      // Leave longer waits and repeated limits to the minute tick.
+      if (attempt || delay >= 60000) {
+        console.warn("Reminder sweep deferred by Discord for", seconds, "seconds");
+        return null;
+      }
+      await d.sleep(delay);
+      membersBlockedUntil = 0;
+    }
+  }
+}
 
 async function isPaused(db) {
   const snap = await db.collection("bot_state").doc("announcer").get();
@@ -314,7 +337,7 @@ async function runReminderSweep(client, { deps } = {}) {
     if (!cfg.enabled || !cfg.sweepEnabled) return null;
     const now = d.now();
     const local = localParts(now, settings.tz);
-    if (local.hour !== cfg.sweepHour) return null;
+    if (now.getTime() < membersBlockedUntil || local.hour !== cfg.sweepHour) return null;
     if (await isPaused(d.db)) return null;
     const sweepDone = await d.db.collection("bot_state").doc(SWEEP_STATE).get();
     if (sweepDone.exists && sweepDone.data()?.lastRunDate === local.dateKey) return null;
@@ -322,7 +345,9 @@ async function runReminderSweep(client, { deps } = {}) {
     // Load before claiming: a failed load leaves the day unclaimed, so the next tick retries.
     const season = cfg.renewalEnabled ? renewalSeason(now, settings.tz) : null;
     const renewing = new Set(season != null ? await d.renewalCandidates(season) : []);
-    const members = (await d.listMembers()).sort((a, b) =>
+    const members = await loadSweepMembers(d);
+    if (!members) return null;
+    members.sort((a, b) =>
       Number(renewing.has(b.id)) - Number(renewing.has(a.id)) || b.joinedAt - a.joinedAt);
     const recentJoinMs = now.getTime() - cfg.sweepUnverifiedJoinedWithinDays * DAY_MS;
     if (!(await claimSweep(d.db, local.dateKey))) return null;
@@ -381,6 +406,7 @@ function isReminderInteraction(interaction) {
 
 /** For tests: forget the in-memory schedule. */
 function resetSchedule() {
+  membersBlockedUntil = 0;
   lastActivity.clear();
   lastLooked.clear();
   due.clear();
