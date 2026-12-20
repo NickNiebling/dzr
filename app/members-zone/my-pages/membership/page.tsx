@@ -18,7 +18,6 @@ import {
   useToast,
   SimpleGrid,
   Accordion,
-  Checkbox,
   AccordionItem,
   AccordionButton,
   AccordionPanel,
@@ -42,11 +41,12 @@ function MembershipContent() {
   const today = useMembershipDate(settings?.serverTime)
   const coveredYears = new Set(summary?.coveredYears)
   const isActiveClub = coveredYears.has(Number(today.slice(0, 4)))
-  const [autoRenew, setAutoRenew] = useState(false)
+  const [savedFirstName, ...surname] = (summary?.fullName ?? '').trim().split(/\s+/)
+  const savedLastName = surname.join(' ')
   const subscriptionOffer = settings && summary
     ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, 'subscription')
     : null
-  const offer = autoRenew ? subscriptionOffer : settings && summary
+  const offer = settings && summary
     ? resolveMembershipOffer(today, settings.renewalDate, coveredYears)
     : null
   const canPay = Boolean(offer?.coversYears.length)
@@ -54,7 +54,7 @@ function MembershipContent() {
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
-  const [loading, setLoading] = useState<boolean>(false)
+  const [loading, setLoading] = useState<'stop' | 'subscription' | 'payment' | null>(null)
   const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null; nextChargeYear: number | null } | null>(null)
 
   const hasSubscription = subscription && subscription.status !== 'stopped'
@@ -104,11 +104,6 @@ function MembershipContent() {
       if (!res.ok) return
       const b = await res.json()
       setSummary(b)
-      if (b?.fullName) {
-        const parts = String(b.fullName).trim().split(/\s+/)
-        setFirstName(parts[0] || '')
-        setLastName(parts.slice(1).join(' ') || '')
-      }
     } catch {}
   }
 
@@ -189,11 +184,6 @@ function MembershipContent() {
           if (summaryResponse.ok) {
             const b = await summaryResponse.json()
             setSummary(b)
-            if (b?.fullName) {
-              const parts = String(b.fullName).trim().split(/\s+/)
-              setFirstName(parts[0] || '')
-              setLastName(parts.slice(1).join(' ') || '')
-            }
           }
         }
       } catch {
@@ -241,7 +231,7 @@ function MembershipContent() {
   async function stopRenewal() {
     if (!window.confirm('Stop automatisk fornyelse? Dit nuværende medlemskab gælder stadig perioden ud.')) return
     try {
-      setLoading(true)
+      setLoading('stop')
       const res = await fetch('/api/membership/subscription', { method: 'DELETE' })
       const data = await res.json().catch(() => ({} as any))
       if (!res.ok) throw new Error(data?.error || 'Kunne ikke stoppe abonnement')
@@ -250,16 +240,19 @@ function MembershipContent() {
     } catch (err: any) {
       toast({ title: 'Fejl', description: err?.message, status: 'error' })
     } finally {
-      setLoading(false)
+      setLoading(null)
     }
   }
 
-  async function startCheckout() {
-    if (loadingSettings || amount == null || !offer || (!canPay && !autoRenew)) return
+  async function startCheckout(autoRenew: boolean) {
+    const checkoutOffer = autoRenew ? subscriptionOffer : offer
+    if (loadingSettings || amount == null || !checkoutOffer || (!checkoutOffer.coversYears.length && !(autoRenew && isActiveClub))) return
     try {
-      setLoading(true)
-      const fullName = `${firstName || ''} ${lastName || ''}`.trim()
-      if (!firstName || !lastName) {
+      setLoading(autoRenew ? 'subscription' : 'payment')
+      const first = savedFirstName || firstName.trim()
+      const last = savedLastName || lastName.trim()
+      const fullName = `${first} ${last}`
+      if (!first || !last) {
         throw new Error('Please enter first and last name')
       }
       const url = autoRenew ? '/api/membership/subscription' : '/api/membership/vipps-checkout'
@@ -267,8 +260,8 @@ function MembershipContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amountDkk: amount, fullName, expectedYears: offer.coversYears,
-          expectedRenewalYear: autoRenew ? offer.firstRenewalYear : undefined,
+          amountDkk: amount, fullName, expectedYears: checkoutOffer.coversYears,
+          expectedRenewalYear: autoRenew ? checkoutOffer.firstRenewalYear : undefined,
         }),
       })
       const data = await res.json()
@@ -280,7 +273,7 @@ function MembershipContent() {
       window.location.assign(data.url)
     } catch (err: any) {
       toast({ title: 'Error', description: err?.message || 'Checkout failed', status: 'error' })
-      setLoading(false)
+      setLoading(null)
     }
   }
 
@@ -351,16 +344,18 @@ function MembershipContent() {
         <Box borderWidth={'1px'} borderColor={'white'} borderRadius={'md'} p={4}>
           <Heading size="sm" color={'white'} mb={4}>Betal kontingent</Heading>
           {!loadingSettings && !summary && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
-          {offer && !hasSubscription && (!autoRenew || canPay) && (
+          {offer && !hasSubscription && (
             <Text color="white" mb={4} aria-live="polite">{offerText(offer)}</Text>
           )}
           <Stack spacing={4} maxW={{ base: '100%', md: '720px' }}>
-            {!hasSubscription && (canPay || autoRenew) && (
+            {!hasSubscription && subscriptionOffer && !savedLastName && (
               <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-                <FormControl>
-                  <FormLabel color={'white'}>Fornavn</FormLabel>
-                  <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
-                </FormControl>
+                {!savedFirstName && (
+                  <FormControl>
+                    <FormLabel color={'white'}>Fornavn</FormLabel>
+                    <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
+                  </FormControl>
+                )}
                 <FormControl>
                   <FormLabel color={'white'}>Efternavn</FormLabel>
                   <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
@@ -381,29 +376,40 @@ function MembershipContent() {
                 ) : (
                   <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>
                 )}
-                <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading}>Stop abonnement</Button>
+                <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading === 'stop'}>Stop abonnement</Button>
               </Box>
             ) : subscriptionOffer && amount != null ? (
-              <Stack spacing={2} borderWidth="1px" borderColor="whiteAlpha.400" borderRadius="md" p={3}>
-                <Text fontWeight="bold" color="white">Hvis du vælger automatisk fornyelse via MobilePay</Text>
+              <Stack spacing={2} borderWidth="2px" borderColor="red.500" borderRadius="md" p={3}>
+                <Text fontWeight="bold" color="white">Slip for at huske kontingentet</Text>
                 <Text id="renewal-details" color="white" aria-live="polite" aria-atomic="true">
                   {renewalText(subscriptionOffer, amount)}
                 </Text>
-                <Checkbox colorScheme="red" color="white" aria-describedby="renewal-details"
-                  isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
-                  Forny automatisk hvert år
-                </Checkbox>
+                <Button
+                  colorScheme="red"
+                  aria-describedby="renewal-details renewal-note"
+                  onClick={() => startCheckout(true)}
+                  isDisabled={loading !== null || loadingSettings || (!subscriptionOffer.coversYears.length && !isActiveClub)}
+                  isLoading={loading === 'subscription'}
+                  whiteSpace="normal"
+                  height="auto"
+                  py={3}
+                >
+                  Tilmeld automatisk betaling med MobilePay
+                </Button>
+                <Text id="renewal-note" color="whiteAlpha.700" fontSize="sm">
+                  Godkend i MobilePay. Du kan stoppe aftalen når som helst.
+                </Text>
               </Stack>
             ) : null}
-            {!hasSubscription && offer && (canPay || autoRenew) && (
+            {!hasSubscription && canPay && (
               <HStack>
                 <Button
-                  onClick={startCheckout}
-                  isDisabled={loadingSettings || amount == null || (!canPay && !(autoRenew && isActiveClub))}
-                  isLoading={loading}
+                  onClick={() => startCheckout(false)}
+                  isDisabled={loading !== null || loadingSettings || amount == null}
+                  isLoading={loading === 'payment'}
                   colorScheme="red"
                 >
-                  {autoRenew ? (canPay ? 'Betal og forny automatisk' : 'Start automatisk fornyelse') : 'Betal'}
+                  Betal
                 </Button>
               </HStack>
             )}

@@ -82,8 +82,8 @@ test('the welcome is specific to multi-year coverage and renewal copy follows th
   assert.doesNotMatch(offerText(offer('2026-10-01', 2026)), /velkommen/)
   const preview = (years: number[], amount: number) =>
     renewalText(resolveMembershipOffer('2026-10-01', '10-01', new Set(years), 'subscription'), amount)
-  assert.match(preview([], 90), /90 kr. nu.*januar 2028.*90 kr. for medlemsåret 2028/)
-  assert.match(preview([2026], 125), /ikke noget ved tilmelding.*januar 2027.*125 kr. for medlemsåret 2027/)
-  assert.match(preview([2026, 2027], 125), /januar 2028.*125 kr. for medlemsåret 2028/)
+  assert.equal(preview([], 90), '90 kr. i dag. Næste betaling på 90 kr. i januar 2028, derefter 90 kr. hver januar.')
+  assert.equal(preview([2026], 125), '0 kr. i dag. Første betaling på 125 kr. i januar 2027, derefter 125 kr. hver januar.')
+  assert.equal(preview([2026, 2027], 90), '0 kr. i dag. Første betaling på 90 kr. i januar 2028, derefter 90 kr. hver januar.')
   assert.doesNotMatch(preview([], 125), /90 kr|1\. januar/)
 })
