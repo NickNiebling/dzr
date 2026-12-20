@@ -178,12 +178,7 @@ Stil
             "Content-Type": "application/json"
         }
 
-        try:
-            response = requests.post(api_url, json=payload, headers=headers)
-            response.raise_for_status()
-            return response.json()
-        except requests.RequestException as e:
-            print("Error sending to Discord API:", e)
-            print("Response:", getattr(e.response, 'text', 'No response'))
-            return None
+        response = requests.post(api_url, json=payload, headers=headers)
+        response.raise_for_status()
+        return response.json()
 

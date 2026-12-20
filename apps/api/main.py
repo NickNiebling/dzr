@@ -1219,20 +1219,33 @@ def ladder_page():
         logging.warning("Ladder page request failed (%s)", type(error).__name__)
         return jsonify({"error": "Could not fetch the Ladder page"}), 502
 
+def _report_post_failure(stage, exc):
+    # Provider exceptions may contain credentials, generated text or request URLs.
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    details = {"job": request.endpoint, "stage": stage, "error_type": type(exc).__name__}
+    if isinstance(status, int):
+        details["upstream_status"] = status
+    safe = RuntimeError(f"{request.endpoint} failed during {stage} ({type(exc).__name__})")
+    capture_handled_exception(safe.with_traceback(exc.__traceback__), 500, contexts={"scheduled_post": details})
+
+
 @app.route('/generate_and_post_commentary/<int:club_id>', methods=['POST'])
 def generate_and_post_commentary(club_id):
     """Generate weekly commentary on team results and post to Discord"""
+    stage = "authorization"
     try:
         unauthorized = require_api_or_401()
         if unauthorized:
             return unauthorized
         print(f"[DEBUG] Starting commentary generation for club ID: {club_id}")
 
+        stage = "zwiftpower_login"
         session = get_authenticated_session()
         print("[DEBUG] Authenticated session established")
 
         zp = ZwiftPower(ZWIFT_USERNAME, ZWIFT_PASSWORD)
         zp.session = session
+        stage = "data"
         allowed_zwids = _get_club_member_zwift_ids()
         results = zp.get_team_results(club_id, allowed_zwids=allowed_zwids)
 
@@ -1242,11 +1255,13 @@ def generate_and_post_commentary(club_id):
             return jsonify({"message": "No eligible results found."}), 200
 
         results_summary = zp.analyze_team_results(results)
+        stage = "generation"
         commentator = ZwiftCommentator(api_key=OPENAI_KEY)
         commentary = commentator.generate_commentary(results_summary)
 
         print("[DEBUG] Commentary generated:\n", commentary)
 
+        stage = "discord"
         response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=commentary,
@@ -1258,15 +1273,17 @@ def generate_and_post_commentary(club_id):
         if response and response.get("success"):
             return jsonify({"success": True, "message": commentary})
         else:
+            _report_post_failure(stage, RuntimeError("Discord rejected post"))
             return jsonify({"error": "Failed to send to Discord", "details": response}), 500
 
     except Exception as e:
-        print("[ERROR] Exception occurred:", e)
-        return jsonify({"error": str(e)}), 500
+        _report_post_failure(stage, e)
+        return jsonify({"error": "Scheduled post failed", "stage": stage}), 500
     
 @app.route('/generate_and_post_upgrades', methods=['POST'])
 def generate_and_post_upgrades():
     """Generate commentary on upgrades and post to Discord"""
+    stage = "authorization"
     try:
         unauthorized = require_api_or_401()
         if unauthorized:
@@ -1278,6 +1295,7 @@ def generate_and_post_upgrades():
 
         # Use firebase.compare_rider_categories instead of external API
         print(f"[DEBUG] Comparing rider categories between {today} and {yesterday}")
+        stage = "data"
         allowed_zwids = _get_club_member_zwift_ids()
         upgrade_data = firebase.compare_rider_categories(today, yesterday, allowed_rider_ids=allowed_zwids)
 
@@ -1292,10 +1310,12 @@ def generate_and_post_upgrades():
             return jsonify({"message": "No upgrades today."}), 200
 
         # Generate upgrade comment
+        stage = "generation"
         commentator = ZwiftCommentator(api_key=OPENAI_KEY)
         comment = commentator.generate_upgrade_comment(upgrade_data)
 
         # Post comment to Discord
+        stage = "discord"
         discord_response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=comment,
@@ -1305,11 +1325,12 @@ def generate_and_post_upgrades():
         if discord_response and discord_response.get("success"):
             return jsonify({"success": True, "message": comment})
         else:
+            _report_post_failure(stage, RuntimeError("Discord rejected post"))
             return jsonify({"error": "Failed to send to Discord", "details": discord_response}), 500
 
     except Exception as e:
-        print("[ERROR] Exception occurred:", e)
-        return jsonify({"error": str(e)}), 500
+        _report_post_failure(stage, e)
+        return jsonify({"error": "Scheduled post failed", "stage": stage}), 500
 
 @app.route('/users', methods=['GET'])
 @app.route('/discord_users', methods=['GET'])  # Keep old route for backwards compatibility

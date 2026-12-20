@@ -297,6 +297,34 @@ class ObservabilityTest(unittest.TestCase):
         self.assertEqual([event["logger"] for event in self.events], ["ZwiftAPI", "ZwiftAPI"])
         self.assertNotIn("private upstream response", str(self.events))
 
+    def test_scheduled_posts_capture_one_safe_event_per_failure_without_resending(self):
+        main = self.load_api()
+        client = main.app.test_client()
+        with (
+            patch.object(main, "require_api_or_401", return_value=None),
+            patch.object(main, "get_authenticated_session", side_effect=ValueError("private-login")),
+            patch.object(main, "_get_club_member_zwift_ids", return_value={"1"}),
+            patch.object(main.firebase, "compare_rider_categories", return_value={"upgradedZPCategory": [1]}),
+            patch.object(main, "ZwiftCommentator") as factory,
+        ):
+            bot = factory.return_value
+            bot.generate_upgrade_comment.side_effect = [ValueError("private-text"), "ok", "ok"]
+            bot.send_to_discord_api.side_effect = [
+                requests.HTTPError("private-url", response=Mock(status_code=429)), {"success": False},
+            ]
+            for stage in ["zwiftpower_login", "generation", "discord", "discord"]:
+                job = "commentary/42" if stage == "zwiftpower_login" else "upgrades"
+                response = client.post("/generate_and_post_" + job)
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(len(self.events), 1)
+                event = self.events.pop()
+                details = event["contexts"]["scheduled_post"]
+                self.assertEqual(details["stage"], stage)
+                if details["error_type"] == "HTTPError":
+                    self.assertEqual(details["upstream_status"], 429)
+                self.assertNotIn("private-", str(event))
+            self.assertEqual(bot.send_to_discord_api.call_count, 2)
+
     def test_missing_dsn_disables_delivery(self):
         sentry_sdk.get_client().close()
         with patch.dict(os.environ, {"SENTRY_DSN": ""}):
