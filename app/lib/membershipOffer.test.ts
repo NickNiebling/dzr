@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  isRenewalDate, membershipDate, nextMidnight, offerText, paymentCoverage, resolveMembershipOffer,
+  isRenewalDate, membershipDate, nextMidnight, offerText, renewalText, paymentCoverage, resolveMembershipOffer,
 } from './membershipOffer.ts'
 
 const offer = (today: string, ...covered: number[]) =>
@@ -63,4 +63,15 @@ test('automatic renewal shows the first unpaid year and charges only when this y
   assert.deepEqual(auto(2026, 2027).coversYears, [])
   assert.equal(auto(2026, 2027).firstRenewalYear, 2028)
   assert.deepEqual(auto(2027).coversYears, [2026])
+})
+
+test('the welcome is specific to multi-year coverage and renewal copy follows the slider', () => {
+  assert.match(offerText(offer('2026-10-01')), /2026.*2027.*velkommen i klubben/)
+  assert.doesNotMatch(offerText(offer('2026-10-01', 2026)), /velkommen/)
+  const preview = (years: number[], amount: number) =>
+    renewalText(resolveMembershipOffer('2026-10-01', '10-01', new Set(years), 'subscription'), amount)
+  assert.match(preview([], 90), /90 kr. nu.*januar 2028.*90 kr. for medlemsåret 2028/)
+  assert.match(preview([2026], 125), /ikke noget ved tilmelding.*januar 2027.*125 kr. for medlemsåret 2027/)
+  assert.match(preview([2026, 2027], 125), /januar 2028.*125 kr. for medlemsåret 2028/)
+  assert.doesNotMatch(preview([], 125), /90 kr|1\. januar/)
 })

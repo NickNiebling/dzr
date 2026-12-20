@@ -26,7 +26,7 @@ import {
   List,
   ListItem,
 } from '@chakra-ui/react'
-import { resolveMembershipOffer, offerText } from '@/app/lib/membershipOffer'
+import { resolveMembershipOffer, offerText, renewalText } from '@/app/lib/membershipOffer'
 import { useMembershipDate, fetchMembershipSettings, type MembershipSettings } from '@/app/lib/useMembershipDate'
 import LoadingSpinnerMemb from '@/components/LoadingSpinnerMemb'
 
@@ -43,8 +43,11 @@ function MembershipContent() {
   const coveredYears = new Set(summary?.coveredYears)
   const isActiveClub = coveredYears.has(Number(today.slice(0, 4)))
   const [autoRenew, setAutoRenew] = useState(false)
-  const offer = settings && summary
-    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, autoRenew ? 'subscription' : 'checkout')
+  const subscriptionOffer = settings && summary
+    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, 'subscription')
+    : null
+  const offer = autoRenew ? subscriptionOffer : settings && summary
+    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears)
     : null
   const canPay = Boolean(offer?.coversYears.length)
   const [chosenAmount, setAmount] = useState<number | null>(null)
@@ -310,7 +313,7 @@ function MembershipContent() {
                     • Som klubmedlem har du stemmeret på generalforsamlinger
                   </ListItem>
                   <ListItem>
-                    • Vælger du automatisk fornyelse, trækkes det valgte beløb via MobilePay hvert år 1. januar, indtil du stopper aftalen her eller i MobilePay
+                    • Vælger du automatisk fornyelse, trækkes det valgte beløb via MobilePay hver januar, indtil du stopper aftalen her eller i MobilePay
                   </ListItem>
                 </List>
               </AccordionPanel>
@@ -325,47 +328,46 @@ function MembershipContent() {
             <Text color="white" mb={4} aria-live="polite">{offerText(offer)}</Text>
           )}
           <Stack spacing={4} maxW={{ base: '100%', md: '720px' }}>
-            {!hasSubscription && (canPay || autoRenew || !offer) && (
-              <>
-                <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-                  <FormControl>
-                    <FormLabel color={'white'}>Fornavn</FormLabel>
-                    <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
-                  </FormControl>
-                  <FormControl>
-                    <FormLabel color={'white'}>Efternavn</FormLabel>
-                    <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
-                  </FormControl>
-                </SimpleGrid>
-
-                <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
-              </>
+            {!hasSubscription && (canPay || autoRenew) && (
+              <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                <FormControl>
+                  <FormLabel color={'white'}>Fornavn</FormLabel>
+                  <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
+                </FormControl>
+                <FormControl>
+                  <FormLabel color={'white'}>Efternavn</FormLabel>
+                  <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
+                </FormControl>
+              </SimpleGrid>
+            )}
+            {!hasSubscription && (
+              <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
             )}
             {hasSubscription ? (
               <Box borderWidth="1px" borderColor="whiteAlpha.500" borderRadius="md" p={3}>
                 <Text color="white" fontWeight="bold" mb={1}>Automatisk fornyelse</Text>
                 {subscription.status === 'active' ? (
                   <Text color="white" mb={2}>
-                    Aktiv: {subscription.amountDkk} DKK om året.
-                    {subscription.nextChargeDate ? ` Næste træk for ${subscription.nextChargeYear} den ${subscription.nextChargeDate.split('-').reverse().join('.')}.` : ''}
+                    Du betaler {subscription.amountDkk} kr. om året.
+                    {subscription.nextChargeDate ? ` Næste træk for medlemsåret ${subscription.nextChargeYear} er i ${new Date(subscription.nextChargeDate).toLocaleDateString('da-DK', { month: 'long', year: 'numeric', timeZone: 'Europe/Copenhagen' })}.` : ''}
                   </Text>
                 ) : (
                   <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>
                 )}
                 <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading}>Stop abonnement</Button>
               </Box>
-            ) : (
-              <Checkbox colorScheme="red" color="white" isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
-                Forny automatisk hvert år (trækkes 1. januar via MobilePay)
-              </Checkbox>
-            )}
-
-            {autoRenew && !hasSubscription && offer && amount != null && (
-              <Text color="white" aria-live="polite">
-                {canPay ? `Du betaler ${amount} kr. nu. ` : 'Der trækkes ingen penge ved tilmelding. '}
-                Første automatiske træk er på {amount} kr. for {offer.firstRenewalYear}. Derefter {amount} kr. årligt.
-              </Text>
-            )}
+            ) : subscriptionOffer && amount != null ? (
+              <Stack spacing={2} borderWidth="1px" borderColor="whiteAlpha.400" borderRadius="md" p={3}>
+                <Text fontWeight="bold" color="white">Hvis du vælger automatisk fornyelse via MobilePay</Text>
+                <Text id="renewal-details" color="white" aria-live="polite" aria-atomic="true">
+                  {renewalText(subscriptionOffer, amount)}
+                </Text>
+                <Checkbox colorScheme="red" color="white" aria-describedby="renewal-details"
+                  isChecked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)}>
+                  Forny automatisk hvert år
+                </Checkbox>
+              </Stack>
+            ) : null}
             {!hasSubscription && offer && (canPay || autoRenew) && (
               <HStack>
                 <Button

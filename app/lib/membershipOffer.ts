@@ -70,6 +70,12 @@ export function offerText(offer: ReturnType<typeof resolveMembershipOffer>) {
     const date = new Date(nextRenewalDate + 'T12:00:00Z').toLocaleDateString('da-DK', { dateStyle: 'long', timeZone: 'Europe/Copenhagen' })
     return `Du kan forny dit medlemskab fra ${date}.`
   }
-  if (coversYears.length === 2) return `Én betaling dækker resten af ${year} og hele ${year + 1}.`
+  if (coversYears.length === 2) return `Én betaling dækker resten af ${year} og hele ${year + 1}. Det er vores måde at byde dig velkommen i klubben på.`
   return coversYears[0] === year ? `Betalingen dækker resten af ${year}.` : `Betalingen dækker hele ${year + 1}.`
+}
+
+export function renewalText(subscription: ReturnType<typeof resolveMembershipOffer>, amount: number) {
+  const { coversYears, firstRenewalYear } = subscription
+  const initial = coversYears.length ? `Du betaler ${amount} kr. nu.` : 'Du betaler ikke noget ved tilmelding.'
+  return `${initial} I januar ${firstRenewalYear} trækker vi automatisk ${amount} kr. for medlemsåret ${firstRenewalYear}. Derefter trækker vi samme beløb hver januar.`
 }
