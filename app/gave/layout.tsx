@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/gave' },
   openGraph: {
     title: 'Giv et DZR-medlemskab i gave',
-    description: 'Et år i Danish Zwift Racers: DCU E-Serien, ZRL, Club Ladder og et stærkt fællesskab.',
+    description: 'Klubmedlemskab af DZR: adgang til DCU E-Serien, en gratis DCU basislicens og klippekort til DCU-licensløb, og støtte til fællesskabet.',
     url: '/gave',
     locale: 'da_DK',
     type: 'website',
