@@ -1,34 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  isRenewalDate, membershipDate, nextMidnight, offerText, paymentCoverage, renewalDateOrDefault, resolveMembershipOffer,
+  isRenewalDate, membershipDate, nextMidnight, offerText, paymentCoverage, resolveMembershipOffer,
 } from './membershipOffer.ts'
 
 const offer = (today: string, ...covered: number[]) =>
-  resolveMembershipOffer(today, renewalDateOrDefault(undefined), new Set(covered))
+  resolveMembershipOffer(today, '10-01', new Set(covered))
 
-test('annual cutoff must exist every year and defaults to 1 December', () => {
+test('annual cutoff must exist every year', () => {
   for (const date of ['02-29', '04-31', '00-01', '01-00', '13-01', '1-1', '2026-10-01', null]) {
     assert.equal(isRenewalDate(date), false)
-    assert.equal(renewalDateOrDefault(date), '12-01')
   }
-  for (const date of ['01-01', '02-28', '10-31', '12-31']) assert.equal(renewalDateOrDefault(date), date)
+  for (const date of ['01-01', '02-28', '10-31', '12-31']) assert.equal(isRenewalDate(date), true)
 })
 
 test('one payment covers exactly the missing years before, on and after the cutoff', () => {
-  assert.deepEqual(offer('2026-11-30').coversYears, [2026])
-  assert.deepEqual(offer('2026-11-30', 2026).coversYears, [])
-  assert.equal(offer('2026-11-30', 2026).nextRenewalDate, '2026-12-01')
-  assert.deepEqual(offer('2026-12-01').coversYears, [2026, 2027])
+  assert.deepEqual(offer('2026-09-30').coversYears, [2026])
+  assert.deepEqual(offer('2026-09-30', 2026).coversYears, [])
+  assert.equal(offer('2026-09-30', 2026).nextRenewalDate, '2026-10-01')
+  assert.deepEqual(offer('2026-10-01').coversYears, [2026, 2027])
   assert.deepEqual(offer('2026-12-31', 2026).coversYears, [2027])
   assert.deepEqual(offer('2026-12-31', 2027).coversYears, [2026])
   assert.deepEqual(offer('2026-12-31', 2026, 2027).coversYears, [])
-  assert.equal(offer('2026-12-31', 2026, 2027).nextRenewalDate, '2027-12-01')
+  assert.equal(offer('2026-12-31', 2026, 2027).nextRenewalDate, '2027-10-01')
   assert.deepEqual(offer('2027-01-01', 2026).coversYears, [2027])
   assert.deepEqual(offer('2027-01-01', 2027).coversYears, [])
-  assert.deepEqual(offer('2027-12-01', 2027).coversYears, [2028])
-  assert.match(offerText(offer('2026-12-01')), /2026.*2027/)
-  assert.match(offerText(offer('2026-12-01', 2026, 2027)), /1\. december 2027/)
+  assert.deepEqual(offer('2027-10-01', 2027).coversYears, [2028])
+  assert.match(offerText(offer('2026-10-01')), /2026.*2027/)
+  assert.match(offerText(offer('2026-10-01', 2026, 2027)), /1\. oktober 2027/)
 })
 
 test('custom summer cutoff, New Year and DST switches follow Copenhagen midnight', () => {
@@ -53,4 +52,15 @@ test('legacy coverage is exact and never fills in gaps', () => {
   assert.deepEqual(coverage.coveredYears, new Set([2025, 2027]))
   assert.equal(coverage.coveredThroughYear, 2027)
   assert.equal(paymentCoverage([]).coveredThroughYear, null)
+})
+
+test('automatic renewal shows the first unpaid year and charges only when this year is missing', () => {
+  const auto = (...years: number[]) => resolveMembershipOffer('2026-10-01', '10-01', new Set(years), 'subscription')
+  assert.deepEqual(auto().coversYears, [2026, 2027])
+  assert.equal(auto().firstRenewalYear, 2028)
+  assert.deepEqual(auto(2026).coversYears, [])
+  assert.equal(auto(2026).firstRenewalYear, 2027)
+  assert.deepEqual(auto(2026, 2027).coversYears, [])
+  assert.equal(auto(2026, 2027).firstRenewalYear, 2028)
+  assert.deepEqual(auto(2027).coversYears, [2026])
 })

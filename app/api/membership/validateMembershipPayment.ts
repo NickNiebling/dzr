@@ -1,7 +1,8 @@
+import { readMembershipSettings } from '@/app/api/membership/membershipSettings'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { readMembershipCoverage } from './coverage'
 import { replaceBlocker, SUBSCRIPTIONS } from '@/app/lib/membershipSubscription'
-import { membershipDate, renewalDateOrDefault, resolveMembershipOffer } from '@/app/lib/membershipOffer'
+import { membershipDate, resolveMembershipOffer } from '@/app/lib/membershipOffer'
 
 type ValidationResult =
   | { error: string; status: number }
@@ -19,7 +20,7 @@ async function checkoutBlocker(userId: string) {
 /** Use the authenticated Discord ID and saved settings. Never take coverage from the request. */
 export async function validateMembershipPayment(
   userId: string,
-  body: { amountDkk?: unknown; fullName?: unknown; expectedYears?: unknown } | null,
+  body: { amountDkk?: unknown; fullName?: unknown; expectedYears?: unknown; expectedRenewalYear?: unknown } | null,
   mode: 'checkout' | 'subscription',
 ): Promise<ValidationResult> {
   const fullName = typeof body?.fullName === 'string' ? body.fullName.trim() : ''
@@ -32,7 +33,7 @@ export async function validateMembershipPayment(
     return { error: 'Invalid amount', status: 400 }
   }
 
-  const settings = (await adminDb.collection('system_settings').doc('global').get()).data()?.membership
+  const settings = await readMembershipSettings()
   const min = settings?.minAmountDkk
   const max = settings?.maxAmountDkk
   if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || min > max) {
@@ -46,10 +47,11 @@ export async function validateMembershipPayment(
   const blocker = mode === 'subscription' ? await replaceBlocker(userId) : await checkoutBlocker(userId)
   if (blocker) return { error: blocker, status: 409 }
   const { coveredYears, coveredThroughYear } = await readMembershipCoverage(userId)
-  const { coversYears, year } = resolveMembershipOffer(membershipDate(), renewalDateOrDefault(settings.renewalDate), coveredYears)
+  const { coversYears, year, firstRenewalYear } = resolveMembershipOffer(membershipDate(), settings.renewalDate, coveredYears, mode)
 
   // The client echoes what the member saw. Never charge for different years without a new confirmation.
-  if (!Array.isArray(expectedYears) || expectedYears.length !== coversYears.length ||
+  if ((mode === 'subscription' && body?.expectedRenewalYear !== firstRenewalYear) ||
+      !Array.isArray(expectedYears) || expectedYears.length !== coversYears.length ||
       coversYears.some((y, index) => y !== expectedYears[index])) {
     return { error: 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.', status: 409 }
   }

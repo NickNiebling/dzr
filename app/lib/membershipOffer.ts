@@ -1,5 +1,3 @@
-export const DEFAULT_RENEWAL_DATE = '12-01'
-
 const calendar = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit',
 })
@@ -27,10 +25,6 @@ export function isRenewalDate(value: unknown): value is string {
   return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(month)
 }
 
-export function renewalDateOrDefault(value: unknown) {
-  return isRenewalDate(value) ? value : DEFAULT_RENEWAL_DATE
-}
-
 /** Only explicit years count. A legacy record can identify just its final year. */
 export function paymentCoverage(payments: { coversYears?: unknown; coveredThroughYear?: unknown }[]) {
   const coveredYears = new Set<number>()
@@ -46,11 +40,18 @@ export function paymentCoverage(payments: { coversYears?: unknown; coveredThroug
 }
 
 /** ISO calendar dates in Denmark. Offer only the missing part of the current window. */
-export function resolveMembershipOffer(today: string, renewalDate: string, coveredYears: ReadonlySet<number>) {
+export function resolveMembershipOffer(
+  today: string,
+  renewalDate: string,
+  coveredYears: ReadonlySet<number>,
+  mode: 'checkout' | 'subscription' = 'checkout',
+) {
   const year = Number(today.slice(0, 4))
   const renewalOpen = today.slice(5) >= renewalDate
   const availableYears = renewalOpen ? [year, year + 1] : [year]
-  const coversYears = availableYears.filter(y => !coveredYears.has(y))
+  // Members covered this year can authorize future charges even when early renewal is open.
+  const deferCharge = mode === 'subscription' && coveredYears.has(year)
+  const coversYears = deferCharge ? [] : availableYears.filter(y => !coveredYears.has(y))
   // Skip years already paid in advance, including historical multi-year grants.
   let through = year
   while (coveredYears.has(through + 1)) through++
@@ -58,6 +59,7 @@ export function resolveMembershipOffer(today: string, renewalDate: string, cover
     year,
     coversYears,
     renewalOpen,
+    firstRenewalYear: Math.max(through, ...coversYears, ...coveredYears) + 1,
     nextRenewalDate: coversYears.length ? null : `${through}-${renewalDate}`,
   }
 }

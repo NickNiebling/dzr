@@ -1,17 +1,15 @@
+import { readMembershipSettings } from '@/app/api/membership/membershipSettings'
 import { resolveDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { NextResponse } from 'next/server'
-import { membershipDate, renewalDateOrDefault, resolveMembershipOffer } from '@/app/lib/membershipOffer'
-import { adminDb } from '@/app/utils/firebaseAdminConfig'
+import { membershipDate, resolveMembershipOffer } from '@/app/lib/membershipOffer'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
   try {
-    const doc = await adminDb.collection('system_settings').doc('global').get()
-    const base = (doc.exists ? doc.data() : {}) as any
-    const membership = base?.membership || {}
+    const membership = await readMembershipSettings()
+    const { renewalDate } = membership
     const now = new Date()
-    const renewalDate = renewalDateOrDefault(membership.renewalDate)
     const { coversYears } = resolveMembershipOffer(membershipDate(now), renewalDate, new Set())
     const out = {
       minAmountDkk: Number(membership?.minAmountDkk ?? 10),

@@ -42,15 +42,17 @@ function MembershipContent() {
   const today = useMembershipDate(settings?.serverTime)
   const coveredYears = new Set(summary?.coveredYears)
   const isActiveClub = coveredYears.has(Number(today.slice(0, 4)))
-  const offer = settings && summary ? resolveMembershipOffer(today, settings.renewalDate, coveredYears) : null
+  const [autoRenew, setAutoRenew] = useState(false)
+  const offer = settings && summary
+    ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, autoRenew ? 'subscription' : 'checkout')
+    : null
   const canPay = Boolean(offer?.coversYears.length)
   const [chosenAmount, setAmount] = useState<number | null>(null)
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
-  const [autoRenew, setAutoRenew] = useState(false)
-  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null } | null>(null)
+  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null; nextChargeYear: number | null } | null>(null)
 
   const hasSubscription = subscription && subscription.status !== 'stopped'
 
@@ -234,7 +236,10 @@ function MembershipContent() {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountDkk: amount, fullName, expectedYears: offer.coversYears }),
+        body: JSON.stringify({
+          amountDkk: amount, fullName, expectedYears: offer.coversYears,
+          expectedRenewalYear: autoRenew ? offer.firstRenewalYear : undefined,
+        }),
       })
       const data = await res.json()
       if (res.status === 409) {
@@ -316,7 +321,7 @@ function MembershipContent() {
         <Box borderWidth={'1px'} borderColor={'white'} borderRadius={'md'} p={4}>
           <Heading size="sm" color={'white'} mb={4}>Betal kontingent</Heading>
           {!loadingSettings && !summary && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
-          {offer && !hasSubscription && (
+          {offer && !hasSubscription && (!autoRenew || canPay) && (
             <Text color="white" mb={4} aria-live="polite">{offerText(offer)}</Text>
           )}
           <Stack spacing={4} maxW={{ base: '100%', md: '720px' }}>
@@ -342,7 +347,7 @@ function MembershipContent() {
                 {subscription.status === 'active' ? (
                   <Text color="white" mb={2}>
                     Aktiv: {subscription.amountDkk} DKK om året.
-                    {subscription.nextChargeDate ? ` Næste træk ${subscription.nextChargeDate.split('-').reverse().join('.')}.` : ''}
+                    {subscription.nextChargeDate ? ` Næste træk for ${subscription.nextChargeYear} den ${subscription.nextChargeDate.split('-').reverse().join('.')}.` : ''}
                   </Text>
                 ) : (
                   <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>
@@ -355,6 +360,12 @@ function MembershipContent() {
               </Checkbox>
             )}
 
+            {autoRenew && !hasSubscription && offer && amount != null && (
+              <Text color="white" aria-live="polite">
+                {canPay ? `Du betaler ${amount} kr. nu. ` : 'Der trækkes ingen penge ved tilmelding. '}
+                Første automatiske træk er på {amount} kr. for {offer.firstRenewalYear}. Derefter {amount} kr. årligt.
+              </Text>
+            )}
             {!hasSubscription && offer && (canPay || autoRenew) && (
               <HStack>
                 <Button

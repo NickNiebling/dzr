@@ -35,7 +35,7 @@ export type SubscriptionEvent = {
   due?: string
 }
 
-type ChargeRecord = { years: number[]; status?: string; granted?: boolean; failureReason?: string | null }
+type ChargeRecord = { years: number[]; due?: string; status?: string; granted?: boolean; failureReason?: string | null }
 
 export type SubscriptionDoc = {
   userId: string
@@ -176,6 +176,7 @@ export async function syncSubscription(userId: string, now = new Date(), events:
     for (const charge of listed) {
       const years = chargeYears(sub, charge)
       const record: ChargeRecord = { ...sub.charges[charge.id], years, status: charge.status }
+      if (charge.due && charge.type !== 'INITIAL') record.due = charge.due
       // Reserved counts as paid. Capture it so the money is not left waiting in the portal.
       if (charge.status === 'RESERVED') {
         try {
@@ -217,7 +218,7 @@ export async function syncSubscription(userId: string, now = new Date(), events:
         attempt,
       })
       // Never overwrite a known charge, so a replayed answer cannot turn a failed charge back into pending.
-      if (chargeId && !sub.charges[chargeId]) sub.charges[chargeId] = { years: [year], status: 'PENDING' }
+      if (chargeId && !sub.charges[chargeId]) sub.charges[chargeId] = { years: [year], status: 'PENDING', due: plan.due }
       note({ kind: 'chargeCreated', year, amountDkk: sub.amountDkk, due: plan.due })
     }
   }
@@ -335,12 +336,16 @@ export async function stopSubscription(userId: string): Promise<void> {
 /** What the member's page shows. */
 export function describeSubscription(sub: SubscriptionDoc | null, now = new Date()) {
   if (!sub || sub.status === 'expired') return null
-  const year = nextChargeYear(sub, now)
+  // A scheduled January charge is still the next debit the member will see.
+  const scheduled = Object.values(sub.charges ?? {})
+    .filter(c => c.due && !c.granted && ['PENDING', 'DUE', 'PROCESSING'].includes(String(c.status)))
+    .sort((a, b) => String(a.due).localeCompare(String(b.due)))[0]
+  const year = scheduled?.years[0] ?? nextChargeYear(sub, now)
   return {
     status: sub.status,
     amountDkk: sub.amountDkk,
     nextChargeYear: sub.status === 'active' ? year : null,
-    nextChargeDate: sub.status === 'active' ? `${year}-01-01` : null,
+    nextChargeDate: sub.status === 'active' ? scheduled?.due ?? `${year}-01-01` : null,
   }
 }
 

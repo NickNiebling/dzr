@@ -59,7 +59,10 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
         (vipps.keys ||= new Map()).set(key, chargeId);
         return { chargeId };
       },
-      vippsCreateAgreement: async () => ({ agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: 'chr_initial' }),
+      vippsCreateAgreement: async input => {
+        vipps.request = input;
+        return { agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: input.initialCharge ? 'chr_initial' : undefined };
+      },
       vippsStopAgreement: async () => {
         if (vipps.agreement !== 'ACTIVE') throw new Error('Cannot modify an agreement which is not active.');
         vipps.agreement = 'STOPPED';
@@ -270,4 +273,23 @@ test('a failed year is retried with a new charge, reported once, and not looped'
   const charges = db.docs.get('membership_subscriptions/u1').charges;
   assert.equal(charges.chr_2028.status, 'FAILED');
   assert.equal(charges.chr_2028_1.status, 'PENDING');
+});
+
+test('a covered member authorizes the annual amount without an initial or zero payment', async () => {
+  const { db, vipps, mod } = setup();
+  await mod.createSubscription({
+    userId: 'u1', fullName: 'Rider One', userEmail: '', amountDkk: 85, coveredThroughYear: 2027,
+    initialYears: [], initialLabel: '', siteUrl: 'https://site.test',
+  });
+  assert.equal(vipps.request.initialCharge, undefined);
+  assert.equal(vipps.request.amountOre, 8500);
+  await mod.syncSubscription('u1', at('2026-12-19T12:00:00Z'));
+  assert.deepEqual(vipps.created, []);
+  const sub = await mod.syncSubscription('u1', at('2027-12-19T12:00:00Z'));
+  assert.equal(vipps.created.length, 1);
+  assert.equal(vipps.created[0].amountOre, 8500);
+  assert.equal(vipps.created[0].year, 2028);
+  assert.equal(mod.describeSubscription(sub).nextChargeDate, '2028-01-01');
+  assert.equal(mod.describeSubscription(sub).nextChargeYear, 2028);
+  assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
 });

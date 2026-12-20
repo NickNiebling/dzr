@@ -1,21 +1,21 @@
+import { readMembershipSettings } from '@/app/api/membership/membershipSettings'
 import { resolveDefaultAmountDkk } from '@/app/lib/membershipAmount'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
-import { isRenewalDate, renewalDateOrDefault } from '@/app/lib/membershipOffer'
+import { isRenewalDate } from '@/app/lib/membershipOffer'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
 
 export async function GET(req: Request) {
   const auth = await requireAdmin(req)
   if (auth.error) return auth.error
-  const doc = await adminDb.collection(COLLECTIONS.systemSettings).doc('global').get()
-  const membership = (doc.exists ? doc.data()?.membership : {}) || {}
+  const membership = await readMembershipSettings()
   return NextResponse.json({
     minAmountDkk: membership.minAmountDkk ?? null,
     maxAmountDkk: membership.maxAmountDkk ?? null,
     defaultAmountDkk: resolveDefaultAmountDkk(membership),
     clubMemberRoleId: String(membership.clubMemberRoleId || ''),
-    renewalDate: renewalDateOrDefault(membership.renewalDate),
+    renewalDate: membership.renewalDate,
     serverTime: Date.now(),
   })
 }
