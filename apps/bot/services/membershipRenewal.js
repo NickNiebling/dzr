@@ -5,7 +5,7 @@
  * club's time zone. A member is due when their paid coverage ends exactly at Y-1 (they were a
  * member last year, so this reaches people renewing, not long-lapsed ex-members) and no MobilePay
  * subscription may still pay for them (see blocksManualRenewal). Nobody is due until the
- * membership page sells Y: an admin saves the payment options in system_settings/global.
+ * membership page sells Y on its own (see hasRenewalOption), in system_settings/global.
  *
  * Coverage is read the way packages/shared/coach/membership.js reads it: the memberships rollup,
  * then succeeded payments in case the rollup is stale. Read errors are thrown, so a lookup blip
@@ -66,39 +66,51 @@ async function hasAutoRenewal(db, discordId) {
 }
 
 /**
- * The years the membership page sells, as app/lib/membershipPaymentOptions.ts resolves them:
- * the admin's saved options, or only the current UTC year when none are saved.
+ * The membership page's payment options as lists of years, resolved as
+ * app/lib/membershipPaymentOptions.ts does: the admin's saved options, or only the current UTC
+ * year when none are saved.
  */
-function sellableYears(paymentOptions, now) {
-  const years = new Set();
+function optionYears(paymentOptions, now) {
+  const options = [];
   for (const option of Array.isArray(paymentOptions) ? paymentOptions : []) {
     if (!option || typeof option !== "object" || !String(option.id || "").trim()) continue;
-    for (const year of Array.isArray(option.coversYears) ? option.coversYears : []) {
-      const y = Number(year);
-      if (Number.isInteger(y) && y >= 2000 && y <= 2100) years.add(y);
-    }
+    const years = (Array.isArray(option.coversYears) ? option.coversYears : [])
+      .map(Number)
+      .filter((y) => Number.isInteger(y) && y >= 2000 && y <= 2100);
+    if (years.length) options.push(years);
   }
-  if (!years.size) years.add(now.getUTCFullYear());
-  return years;
+  return options.length ? options : [[now.getUTCFullYear()]];
 }
 
-let optionsCache = { at: 0, years: null };
+/**
+ * Whether a member covered through year-1 can renew for year: some option covers year and not
+ * year-1. The page hides, and payment refuses, an option with a year the member already paid,
+ * so "2026 + 2027" alone does not let a 2026 member renew.
+ */
+function hasRenewalOption(options, year) {
+  return options.some((years) => years.includes(year) && !years.includes(year - 1));
+}
 
-/** Whether the membership page sells year. Cached; a read error is thrown. Reported when it does not. */
+let optionsCache = { at: 0, options: null };
+
+/** Whether members can renew for year on the membership page. Cached; a read error is thrown. Reported when not. */
 async function canRenewFor(db, year, now = new Date()) {
-  if (!optionsCache.years || now.getTime() - optionsCache.at >= OPTIONS_CACHE_MS) {
+  if (!optionsCache.options || now.getTime() - optionsCache.at >= OPTIONS_CACHE_MS) {
     const snap = await db.collection(COLLECTIONS.systemSettings).doc("global").get();
-    optionsCache = { at: now.getTime(), years: sellableYears(snap.exists ? snap.data()?.membership?.paymentOptions : null, now) };
-    if (!optionsCache.years.has(year)) {
-      reportRecurringError("renewal.noPaymentOption", `Renewal reminders for ${year} are on hold: no membership payment option covers ${year}. Add one in the admin membership settings.`);
+    optionsCache = { at: now.getTime(), options: optionYears(snap.exists ? snap.data()?.membership?.paymentOptions : null, now) };
+    if (!hasRenewalOption(optionsCache.options, year)) {
+      reportRecurringError(
+        "renewal.noPaymentOption",
+        `Renewal reminders for ${year} are on hold: no membership payment period covers ${year} without ${year - 1}. Tick "Next year (${year})" in the admin membership settings.`,
+      );
     }
   }
-  return optionsCache.years.has(year);
+  return hasRenewalOption(optionsCache.options, year);
 }
 
 /** For tests: forget the cached payment options. */
 function resetOptionsCache() {
-  optionsCache = { at: 0, years: null };
+  optionsCache = { at: 0, options: null };
 }
 
 /**
@@ -134,7 +146,8 @@ module.exports = {
   readCoveredThroughYear,
   blocksManualRenewal,
   hasAutoRenewal,
-  sellableYears,
+  optionYears,
+  hasRenewalOption,
   canRenewFor,
   resetOptionsCache,
   isRenewalDue,

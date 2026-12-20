@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { fakeDb } = require("./announcer/testDb");
-const { renewalSeason, isRenewalDue, listRenewalCandidates, blocksManualRenewal, sellableYears, resetOptionsCache, hasRenewed, SUBSCRIPTIONS } = require("./membershipRenewal");
+const { renewalSeason, isRenewalDue, listRenewalCandidates, blocksManualRenewal, optionYears, hasRenewalOption, resetOptionsCache, hasRenewed, SUBSCRIPTIONS } = require("./membershipRenewal");
 
 const TZ = "Europe/Copenhagen";
 
@@ -57,16 +57,20 @@ test("sweep candidates: coverage ending last year in the rollup or a succeeded p
   assert.deepEqual(await listRenewalCandidates(d, 2027), ["a", "c"]);
 });
 
-test("not due while the membership page cannot sell the year", async () => {
+test("not due while the membership page has no period a 2026 member can buy for 2027", async () => {
   const paid = { membership: { coveredThroughYear: 2026 } };
   assert.equal(await isRenewalDue(db({ ...paid, paymentOptions: [{ id: "current", coversYears: [2026] }] }), "1", 2027), false);
-  assert.equal(await isRenewalDue(db({ ...paid, paymentOptions: [{ id: "both", coversYears: [2026, 2027] }] }), "1", 2027), true);
+  assert.equal(await isRenewalDue(db({ ...paid, paymentOptions: [{ id: "both", coversYears: [2026, 2027] }] }), "1", 2027), false);
+  const both = [{ id: "both", coversYears: [2026, 2027] }, { id: "next", coversYears: [2027] }];
+  assert.equal(await isRenewalDue(db({ ...paid, paymentOptions: both }), "1", 2027), true);
 });
 
-test("sellable years follow the site: saved options, else only the current year", () => {
+test("payment options resolve as on the site: saved options, else only the current year", () => {
   const dec = new Date("2026-12-20T12:00:00Z");
-  assert.deepEqual([...sellableYears(null, dec)], [2026]);
-  assert.deepEqual([...sellableYears([{ id: "", coversYears: [2027] }, { id: "x", coversYears: ["2027", 1999] }], dec)], [2027]);
+  assert.deepEqual(optionYears(null, dec), [[2026]]);
+  assert.deepEqual(optionYears([{ id: "", coversYears: [2027] }, { id: "x", coversYears: ["2027", 1999] }], dec), [[2027]]);
+  assert.equal(hasRenewalOption([[2026, 2027]], 2027), false);
+  assert.equal(hasRenewalOption([[2026, 2027], [2027, 2028]], 2027), true);
 });
 
 test("a subscription blocks the reminder while it renews or may still pay", () => {
