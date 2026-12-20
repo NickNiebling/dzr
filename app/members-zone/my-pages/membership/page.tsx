@@ -378,7 +378,7 @@ function MembershipContent() {
               <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
             )}
             {hasSubscription ? (
-              <Box borderWidth="1px" borderColor="whiteAlpha.500" borderRadius="md" p={3}>
+              <Box borderWidth="1px" borderColor={subscription.status === 'active' ? 'green.400' : 'whiteAlpha.500'} borderRadius="md" p={3}>
                 <Text color="white" fontWeight="bold" mb={1}>Automatisk fornyelse</Text>
                 {subscription.status === 'active' ? (
                   <Text color="white" mb={2}>
