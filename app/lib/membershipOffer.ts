@@ -1,17 +1,9 @@
-const calendar = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit',
-})
-
 export function membershipDate(now = new Date()) {
-  return calendar.format(now)
+  return now.toISOString().slice(0, 10)
 }
 
-// Midnight in Copenhagen falls at 22:00 or 23:00 UTC on the preceding date.
-// Check the local date at 22:00 so DST changes earlier in the day are included.
-export function nextMidnight(now: Date) {
-  const today = membershipDate(now)
-  const summer = Date.parse(today + 'T22:00:00Z')
-  return membershipDate(new Date(summer)) === today ? summer + 3600000 : summer
+export function nextUtcMidnight(now: Date) {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
 }
 
 export function daysInMonth(month: number) {
@@ -39,7 +31,7 @@ export function paymentCoverage(payments: { coversYears?: unknown; coveredThroug
   return { coveredYears, coveredThroughYear: coveredYears.size ? Math.max(...coveredYears) : null }
 }
 
-/** ISO calendar dates in Denmark. Offer only the missing part of the current window. */
+/** UTC calendar dates. Offer only the missing part of the current window. */
 export function resolveMembershipOffer(
   today: string,
   renewalDate: string,
@@ -67,7 +59,7 @@ export function resolveMembershipOffer(
 export function offerText(offer: ReturnType<typeof resolveMembershipOffer>) {
   const { year, coversYears, nextRenewalDate } = offer
   if (nextRenewalDate) {
-    const date = new Date(nextRenewalDate + 'T12:00:00Z').toLocaleDateString('da-DK', { dateStyle: 'long', timeZone: 'Europe/Copenhagen' })
+    const date = new Date(nextRenewalDate).toLocaleDateString('da-DK', { dateStyle: 'long', timeZone: 'UTC' })
     return `Du kan forny dit medlemskab fra ${date}.`
   }
   if (coversYears.length === 2) return `Én betaling dækker resten af ${year} og hele ${year + 1}. Det er vores måde at byde dig velkommen i klubben på.`

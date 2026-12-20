@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  isRenewalDate, membershipDate, nextMidnight, offerText, renewalText, paymentCoverage, resolveMembershipOffer,
+  isRenewalDate, membershipDate, nextUtcMidnight, offerText, renewalText, paymentCoverage, resolveMembershipOffer,
 } from './membershipOffer.ts'
 
 const offer = (today: string, ...covered: number[]) =>
@@ -30,21 +30,20 @@ test('one payment covers exactly the missing years before, on and after the cuto
   assert.match(offerText(offer('2026-10-01', 2026, 2027)), /1\. oktober 2027/)
 })
 
-test('custom summer cutoff, New Year and DST switches follow Copenhagen midnight', () => {
-  for (const [before, after] of [
-    ['2026-06-30T21:59:59.999Z', '2026-07-01'],
-    ['2026-12-31T22:59:59.999Z', '2027-01-01'],
-    ['2026-03-29T21:59:59.999Z', '2026-03-30'],
-    ['2026-10-25T22:59:59.999Z', '2026-10-26'],
-  ]) {
-    const instant = new Date(before)
-    assert.notEqual(membershipDate(instant), after)
-    assert.equal(nextMidnight(instant), instant.getTime() + 1)
-    assert.equal(membershipDate(new Date(nextMidnight(instant))), after)
+test('the cutoff and New Year change coverage at UTC midnight, even after local midnight in Denmark', () => {
+  for (const [localMidnight, utcMidnight, cutoff, before, after] of [
+    ['2026-07-01T00:00:00+02:00', '2026-07-01', '07-01', [2026], [2026, 2027]],
+    ['2026-10-01T00:00:00+02:00', '2026-10-01', '10-01', [2026], [2026, 2027]],
+    ['2027-01-01T00:00:00+01:00', '2027-01-01', '10-01', [2026, 2027], [2027]],
+  ] as const) {
+    const years = (now: Date) => resolveMembershipOffer(membershipDate(now), cutoff, new Set()).coversYears
+    const start = new Date(localMidnight)
+    const change = nextUtcMidnight(start)
+    assert.equal(change, Date.parse(utcMidnight + 'T00:00:00Z'))
+    assert.deepEqual(years(start), before)
+    assert.deepEqual(years(new Date(change - 1)), before)
+    assert.deepEqual(years(new Date(change)), after)
   }
-  const summer = (date: string) => resolveMembershipOffer(membershipDate(new Date(date)), '07-01', new Set())
-  assert.deepEqual(summer('2026-06-30T21:59Z').coversYears, [2026])
-  assert.deepEqual(summer('2026-06-30T22:00Z').coversYears, [2026, 2027])
 })
 
 test('legacy coverage is exact and never fills in gaps', () => {

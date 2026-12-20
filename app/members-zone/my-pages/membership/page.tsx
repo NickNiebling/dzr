@@ -349,7 +349,7 @@ function MembershipContent() {
                 {subscription.status === 'active' ? (
                   <Text color="white" mb={2}>
                     Du betaler {subscription.amountDkk} kr. om året.
-                    {subscription.nextChargeDate ? ` Næste træk for medlemsåret ${subscription.nextChargeYear} er i ${new Date(subscription.nextChargeDate).toLocaleDateString('da-DK', { month: 'long', year: 'numeric', timeZone: 'Europe/Copenhagen' })}.` : ''}
+                    {subscription.nextChargeDate ? ` Næste træk for medlemsåret ${subscription.nextChargeYear} er i ${new Date(subscription.nextChargeDate).toLocaleDateString('da-DK', { month: 'long', year: 'numeric', timeZone: 'UTC' })}.` : ''}
                   </Text>
                 ) : (
                   <Text color="white" mb={2}>Afventer godkendelse i MobilePay.</Text>

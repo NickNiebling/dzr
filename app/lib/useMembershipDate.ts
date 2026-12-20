@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { membershipDate, nextMidnight } from './membershipOffer'
+import { membershipDate, nextUtcMidnight } from './membershipOffer'
 
 // Anchor the browser clock to the settings response. Recheck after a sleeping tab resumes.
 export function useMembershipDate(serverTime?: number) {
@@ -13,7 +13,7 @@ export function useMembershipDate(serverTime?: number) {
       clearTimeout(timer)
       const now = new Date(Date.now() + offset)
       setToday(membershipDate(now))
-      timer = setTimeout(refresh, nextMidnight(now) - now.getTime() + 50)
+      timer = setTimeout(refresh, nextUtcMidnight(now) - now.getTime() + 50)
     }
     refresh()
     document.addEventListener('visibilitychange', refresh)

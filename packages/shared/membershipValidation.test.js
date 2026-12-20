@@ -27,7 +27,7 @@ const adminSettings = compile('api/admin/membership/settings/route');
 const publicSettings = compile('api/membership/settings/route');
 const amount = loadCommonJs(compile('lib/membershipAmount'), {});
 
-function fixture(route, today = '2026-12-01') {
+function fixture(route, now = '2026-12-01') {
   const membership = {
     minAmountDkk: 20, maxAmountDkk: 200,
     defaultAmountDkk: 90,
@@ -80,7 +80,7 @@ function fixture(route, today = '2026-12-01') {
     '@/app/utils/firebaseAdminConfig': { adminDb },
     '@/app/lib/sharedSecret': { vippsCallbackToken: () => 'test' },
     '@/packages/shared/recurringError': { reportRecurringError: () => {} },
-    '@/app/lib/membershipOffer': { ...options, membershipDate: () => today },
+    '@/app/lib/membershipOffer': { ...options, membershipDate: () => options.membershipDate(new Date(now)) },
     '@/app/lib/membershipAmount': amount,
     '@/app/lib/sharedConstants': { COLLECTIONS: { systemSettings: 'system_settings' } },
     '@/app/api/admin/_lib/auth': { requireAdmin: async () => ({}) },
@@ -125,6 +125,21 @@ for (const route of Object.keys(routes)) {
     assert.equal((await start(next)).status, 503);
     assert.deepEqual(charges, []);
     assert.deepEqual(writes, []);
+  });
+
+  test(route + ' rejects stale coverage at the UTC cutoff and New Year before contacting Vipps', async () => {
+    for (const [now, stale, current] of [
+      ['2026-10-01T00:00:00Z', [year], both],
+      ['2027-01-01T00:00:00Z', both, next],
+    ]) {
+      const { start, charges, writes } = fixture(route, now);
+      const preview = { expectedRenewalYear: 2028 };
+      assert.equal((await start(stale, preview)).status, 409);
+      assert.deepEqual(charges, []);
+      assert.deepEqual(writes, []);
+      assert.equal((await start(current, preview)).status, 200);
+      assert.equal(charges.length, 1);
+    }
   });
 
   test(route + ' uses calendar years and amount limits for signup and renewal', async () => {

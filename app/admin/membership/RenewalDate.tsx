@@ -16,7 +16,7 @@ export default function RenewalDate({ value, today, onChange }: {
 
   return (
     <Box mb={4}>
-      <Text fontSize="sm" mb={1}>Annual renewal date (Copenhagen time)</Text>
+      <Text fontSize="sm" mb={1}>Annual renewal date (00:00 UTC)</Text>
       <HStack mb={2}>
         <Select aria-label="Renewal day" w="5rem" bg="gray.900" value={day}
           onChange={e => onChange(`${twoDigits(month)}-${twoDigits(Number(e.target.value))}`)}>
