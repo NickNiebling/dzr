@@ -23,7 +23,7 @@ from zwift import ZwiftAPI, ZwiftAuthError, ZwiftError
 import pytz
 from bisect import bisect_right
 from typing import Optional
-from zwiftpower import ResultsAccessDenied, ZwiftPower, prime_points
+from zwiftpower import GuestSessionError, ResultsAccessDenied, ZwiftPower, prime_points, signed_in
 import ladder
 import ladder_session
 from zwiftcommentator import ZwiftCommentator
@@ -546,29 +546,21 @@ def get_authenticated_session() -> requests.Session:
     """Return a cached, authenticated session if available and still valid; otherwise, log in."""
     global cached_session, cached_session_timestamp
     now = time.time()
-    # If we have a session and it hasn't expired yet, reuse it.
-    if cached_session and cached_session_timestamp and (now - cached_session_timestamp < SESSION_VALIDITY):
-        print("Using cached authenticated session (container is warm).")
+    if (cached_session and cached_session_timestamp and now - cached_session_timestamp < SESSION_VALIDITY
+            and signed_in(cached_session)):
         return cached_session
 
-    # Otherwise, create a new session and log in.
-    print("No valid session found. Logging in again.")
-    new_session = requests.Session()
-    new_session.headers.update({
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 "
-            "Safari/537.36"
-        )
-    })
-
+    # ZwiftPower creates a fresh session with its own browser headers each time.
     zp = ZwiftPower(ZWIFT_USERNAME, ZWIFT_PASSWORD)
-    zp.session = new_session  # Use our new session
-    zp.login()
-    # Update the cache
-    cached_session = new_session
+    try:
+        zp.login()
+    except GuestSessionError:
+        zp.session.close()
+        zp = ZwiftPower(ZWIFT_USERNAME, ZWIFT_PASSWORD)
+        zp.login()
+    cached_session = zp.session
     cached_session_timestamp = now
-    return new_session
+    return zp.session
 
 
 def get_organizer_zwiftpower() -> ZwiftPower:
@@ -1095,8 +1087,10 @@ def zp_rider_search():
         zp.session = get_authenticated_session()
         return jsonify({"riders": zp.search_riders(request.args.get("q", ""))})
     except Exception as exc:
-        print(f"ZwiftPower rider search failed: {exc}")
-        return jsonify({"error": str(exc)}), 502
+        # HTTP exceptions can include a rider's search query or an SSO redirect URL.
+        safe = RuntimeError(f"ZwiftPower rider search failed ({type(exc).__name__})")
+        capture_handled_exception(safe.with_traceback(exc.__traceback__), 502)
+        return jsonify({"error": "ZwiftPower rider search failed"}), 502
 
 
 @app.route('/zp_event_search', methods=['GET'])

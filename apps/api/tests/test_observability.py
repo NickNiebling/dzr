@@ -152,6 +152,51 @@ class ObservabilityTest(unittest.TestCase):
             import main
         return main
 
+    def test_guest_login_retries_once_on_a_new_session_and_reuses_success(self):
+        main = self.load_api()
+        guest = requests.Session()
+        guest.cookies.set("phpbb3_lswlk_u", "1", domain=".zwiftpower.com")
+        sessions = []
+
+        def login(zp):
+            sessions.append(zp.session)
+            if len(sessions) == 1:
+                raise main.GuestSessionError()
+            zp.session.cookies.set("phpbb3_lswlk_u", "42", domain=".zwiftpower.com")
+
+        with (
+            patch.object(main, "cached_session", guest),
+            patch.object(main, "cached_session_timestamp", main.time.time()),
+            patch.object(main.ZwiftPower, "login", autospec=True, side_effect=login),
+        ):
+            self.assertIs(main.get_authenticated_session(), main.get_authenticated_session())
+            self.assertEqual(len(sessions), 2)
+            self.assertIsNot(sessions[0], sessions[1])
+
+    def test_repeated_guest_or_credentials_failure_never_writes_roster(self):
+        main = self.load_api()
+        for error, attempts in [(main.GuestSessionError(), 2), (RuntimeError("credentials"), 1)]:
+            with (
+                patch.object(main, "cached_session", None),
+                patch.object(main, "verify_api_key", return_value=True),
+                patch.object(main, "ZWIFTPOWER_CLUB_ID", "123"),
+                patch.object(main.ZwiftPower, "login", side_effect=error) as login,
+                patch.object(main, "overwrite_zwiftpower_club_members_in_firestore") as save,
+            ):
+                self.assertEqual(main.app.test_client().post("/api/zwiftpower/club/roster/refresh").status_code, 500)
+                self.assertEqual(login.call_count, attempts)
+                save.assert_not_called()
+
+    def test_rider_failure_keeps_traceback_without_search_text(self):
+        main = self.load_api()
+        with (patch.object(main, "require_api_or_401", return_value=None),
+              patch.object(main, "get_authenticated_session", side_effect=requests.HTTPError("private-query"))):
+            response = main.app.test_client().get("/zp_rider_search")
+        self.assertEqual(response.status_code, 502)
+        event, = self.events
+        self.assertIn("HTTPError", event["exception"]["values"][-1]["value"])
+        self.assertNotIn("private-query", str(event))
+
     def test_zwiftpower_failures_capture_one_exception_per_request(self):
         main = self.load_api()
         client = main.app.test_client()
