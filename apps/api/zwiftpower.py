@@ -75,6 +75,15 @@ def event_search_rows(rows: list, query: str, start_after: int = None, start_bef
     return events[:limit]
 
 
+class GuestSessionError(RuntimeError):
+    """SSO completed but ZwiftPower still identifies the session as a guest."""
+
+
+def signed_in(session):
+    user = session.cookies.get("phpbb3_lswlk_u", domain=".zwiftpower.com")
+    return user not in (None, "", "1")
+
+
 class ResultsAccessDenied(RuntimeError):
     """Keep only allowlisted signals from the response, never the request or body."""
 
@@ -176,8 +185,8 @@ class ZwiftPower:
                 f"ZwiftPower final login redirect failed (status={resp4.status_code})"
             )
         # phpBB uses user id 1 for guests. A failed SSO still answers 200.
-        if self.session.cookies.get("phpbb3_lswlk_u", domain=".zwiftpower.com") in (None, "", "1"):
-            raise RuntimeError("ZwiftPower login did not sign in (still a guest)")
+        if not signed_in(self.session):
+            raise GuestSessionError("ZwiftPower login did not sign in (still a guest)")
 
         self.login_completed_at = time.monotonic()
 
