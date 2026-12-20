@@ -8,6 +8,16 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url))
 const sauceFiles = ['./data/sauce/**/*']
 
 const nextConfig = {
+  // Start OAuth on the callback host so the browser sends its host-only state cookie.
+  async redirects() {
+    if (!/^https:\/\/www\.dzrracingseries\.com\/?$/.test(process.env.NEXTAUTH_URL || '')) return []
+    return [{
+      source: '/login',
+      has: [{ type: 'host', value: 'dzrracingseries\\.com' }],
+      destination: 'https://www.dzrracingseries.com/login',
+      permanent: false,
+    }]
+  },
   env: {
     // Keep Vercel previews distinct from production in the browser too.
     NEXT_PUBLIC_SENTRY_ENVIRONMENT: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT
