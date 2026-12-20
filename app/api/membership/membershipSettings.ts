@@ -1,9 +1,6 @@
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS } from '@/app/lib/sharedConstants'
-import { isRenewalDate, membershipDate, resolveMembershipOffer } from '@/app/lib/membershipOffer'
-
-// Seed only missing dates. A concurrent admin save must win over initialization.
-const INITIAL_RENEWAL_DATE = '10-01'
+import { INITIAL_RENEWAL_DATE, isRenewalDate, membershipDate, resolveMembershipOffer } from '@/app/lib/membershipOffer'
 
 export async function readMembershipSettings() {
   const ref = adminDb.collection(COLLECTIONS.systemSettings).doc('global')

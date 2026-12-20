@@ -9,7 +9,10 @@ function compile(file) {
   }).outputText;
 }
 
-const offer = loadCommonJs(compile('lib/membershipOffer'), { '../../packages/shared/paymentYears.js': require('../paymentYears') });
+const offer = loadCommonJs(compile('lib/membershipOffer'), {
+  '../../packages/shared/paymentYears.js': require('../paymentYears'),
+  '../../packages/shared/membershipWindow.js': require('../membershipWindow'),
+});
 const coverage = compile('api/membership/coverage');
 const sync = compile('api/membership/syncPaidMembership');
 

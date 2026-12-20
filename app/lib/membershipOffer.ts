@@ -1,22 +1,9 @@
 import { paymentYears } from '../../packages/shared/paymentYears.js'
-
-export function membershipDate(now = new Date()) {
-  return now.toISOString().slice(0, 10)
-}
+import { membershipWindow } from '../../packages/shared/membershipWindow.js'
+export { INITIAL_RENEWAL_DATE, membershipDate, daysInMonth, isRenewalDate } from '../../packages/shared/membershipWindow.js'
 
 export function nextUtcMidnight(now: Date) {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
-}
-
-export function daysInMonth(month: number) {
-  // A recurring date must exist in non-leap years too.
-  return new Date(Date.UTC(2025, month, 0)).getUTCDate()
-}
-
-export function isRenewalDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{2}-\d{2}$/.test(value)) return false
-  const [month, day] = value.split('-').map(Number)
-  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(month)
 }
 
 /** Only explicit years count. A legacy record can identify just its final year. */
@@ -33,9 +20,7 @@ export function resolveMembershipOffer(
   coveredYears: ReadonlySet<number>,
   mode: 'checkout' | 'subscription' = 'checkout',
 ) {
-  const year = Number(today.slice(0, 4))
-  const renewalOpen = today.slice(5) >= renewalDate
-  const availableYears = renewalOpen ? [year, year + 1] : [year]
+  const { year, renewalOpen, availableYears } = membershipWindow(today, renewalDate)
   // Members covered this year can authorize future charges even when early renewal is open.
   const deferCharge = mode === 'subscription' && coveredYears.has(year)
   const coversYears = deferCharge ? [] : availableYears.filter(y => !coveredYears.has(y))
