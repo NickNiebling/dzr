@@ -50,7 +50,6 @@ function LoginContent() {
       await signIn('discord', { callbackUrl });
     } catch {
       setStartFailed(true);
-    } finally {
       setStarting(false);
     }
   };

@@ -12,9 +12,9 @@ const nextConfig = {
   async redirects() {
     if (!/^https:\/\/www\.dzrracingseries\.com\/?$/.test(process.env.NEXTAUTH_URL || '')) return []
     return [{
-      source: '/login',
+      source: '/:path*',
       has: [{ type: 'host', value: 'dzrracingseries\\.com' }],
-      destination: 'https://www.dzrracingseries.com/login',
+      destination: 'https://www.dzrracingseries.com/:path*',
       permanent: false,
     }]
   },
