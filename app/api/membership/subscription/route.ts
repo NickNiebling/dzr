@@ -28,12 +28,27 @@ export async function GET(req: Request) {
   let sub: SubscriptionDoc | null
   try {
     sub = await syncSubscription(caller.userId)
-  } catch {
-    reportRecurringError('subscription.read', 'Membership subscription lookup failed')
-    const stored = (await adminDb.collection(SUBSCRIPTIONS).doc(caller.userId).get()).data() as SubscriptionDoc | undefined
-    sub = stored ?? null
+  } catch (error) {
+    reportReadFailure('sync', error)
+    try {
+      const stored = (await adminDb.collection(SUBSCRIPTIONS).doc(caller.userId).get()).data() as SubscriptionDoc | undefined
+      sub = stored ?? null
+    } catch (fallbackError) {
+      reportReadFailure('storage', fallbackError)
+      return NextResponse.json({ error: 'Kunne ikke hente abonnement' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
+    }
   }
   return NextResponse.json({ subscription: describeSubscription(sub) }, { headers: { 'Cache-Control': 'private, no-store' } })
+}
+
+// Provider messages may contain payment details. Report only known types and numeric codes.
+function reportReadFailure(stage: 'sync' | 'storage', error: unknown) {
+  const name = error instanceof Error ? error.name : 'Unknown'
+  const type = ['Error', 'FirebaseError', 'TypeError', 'TimeoutError', 'AbortError'].includes(name) ? name : 'Unknown'
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown }
+  const http = typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 'unknown'
+  const grpc = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 16 ? code : 'unknown'
+  reportRecurringError(`subscription.read.${stage}`, `Subscription ${stage} failed type=${type} status=${http} grpc=${grpc}`)
 }
 
 /** Start an annual subscription. The first payment covers the chosen option, if any. */
