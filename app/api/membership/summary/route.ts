@@ -1,3 +1,4 @@
+import { paymentCoverage } from '@/app/lib/membershipPaymentOptions'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
@@ -23,21 +24,12 @@ export async function GET(req: Request) {
       .where('status', '==', 'succeeded')
       .get()
 
-    let maxCoveredThrough: number | null = null
+    const { coveredYears, coveredThroughYear: maxCoveredThrough } = paymentCoverage(paymentsSnap.docs.map(p => p.data()))
     let lastPaymentId: string | null = null
     let latestPaidAt: string | null = null
-    const coveredYearsSet = new Set<number>()
     paymentsSnap.forEach((p) => {
       const d = p.data() || {}
-      const covered = typeof d.coveredThroughYear === 'number' ? d.coveredThroughYear : null
       const paidAt = typeof d.paidAt === 'string' ? d.paidAt : null
-      const coversYears: number[] = Array.isArray(d.coversYears) ? d.coversYears : []
-      for (const y of coversYears) {
-        if (typeof y === 'number') coveredYearsSet.add(y)
-      }
-      if (covered != null && (maxCoveredThrough == null || covered > maxCoveredThrough)) {
-        maxCoveredThrough = covered
-      }
       if (paidAt && (!latestPaidAt || paidAt > latestPaidAt)) {
         latestPaidAt = paidAt
         lastPaymentId = d?.vipps?.reference || p.id
@@ -70,7 +62,7 @@ export async function GET(req: Request) {
       coveredThroughYear: maxCoveredThrough ?? null,
       lastPaymentId: lastPaymentId ?? null,
       fullName: cached?.fullName ?? null,
-      coveredYears: Array.from(coveredYearsSet).sort()
+      coveredYears: Array.from(coveredYears).sort()
     }, { status: 200 })
   } catch (err: any) {
     reportRecurringError('membership.read', 'Membership summary lookup failed')

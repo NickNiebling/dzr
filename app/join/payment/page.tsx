@@ -1,5 +1,6 @@
 'use client'
 
+import { paymentOptionIssue, selectRenewalOption, type PaymentOption } from '@/app/lib/membershipPaymentOptions'
 import MembershipAmount from '@/components/MembershipAmount'
 import React from 'react'
 import {
@@ -26,7 +27,8 @@ import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
-type PaymentOption = { id: string; label?: string; coversYears?: number[] }
+// Members already covered skip this form. The server independently checks payment history.
+const noCoverage = new Set<number>()
 type SettingsResponse = { minAmountDkk: number; maxAmountDkk: number; defaultAmountDkk: number | null; paymentOptions: PaymentOption[] }
 type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean; paymentSucceeded?: boolean } } | null }
 type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredThroughYear?: number | null; zwiftId?: string | null }
@@ -43,7 +45,9 @@ export default function JoinPaymentPage() {
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = React.useState('')
   const [lastName, setLastName] = React.useState('')
-  const [selectedOptionId, setSelectedOptionId] = React.useState('')
+  const [preferredOptionId, setPreferredOptionId] = React.useState('')
+  const options = (settings?.paymentOptions ?? []).filter(option => !paymentOptionIssue(option, noCoverage))
+  const selectedOptionId = selectRenewalOption(options, noCoverage, preferredOptionId)
   const [message, setMessage] = React.useState<string>('')
   const [messageColor, setMessageColor] = React.useState<string>('orange.300')
   const [isPolling, setIsPolling] = React.useState(false)
@@ -68,14 +72,6 @@ export default function JoinPaymentPage() {
     }
     return ''
   }, [settings])
-
-  React.useEffect(() => {
-    if (selectedOptionId) return
-    const firstOptionId = String(settings?.paymentOptions?.[0]?.id || '').trim()
-    if (firstOptionId) {
-      setSelectedOptionId(firstOptionId)
-    }
-  }, [settings, selectedOptionId])
 
   const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -226,7 +222,7 @@ export default function JoinPaymentPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || 'Kunne ikke starte betaling')
-      window.location.href = String(data?.url || '')
+      window.location.assign(String(data?.url || ''))
     } catch (err: any) {
       setMessage(err?.message || 'Kunne ikke starte betaling')
       setMessageColor('red.300')
@@ -299,8 +295,9 @@ export default function JoinPaymentPage() {
               <FormControl>
                 <FormLabel color="white">Betalingsperiode</FormLabel>
                 <HStack wrap="wrap" spacing={3}>
-                  {(settings?.paymentOptions || []).map((opt) => (
-                    <Button key={opt.id} variant={selectedOptionId === opt.id ? 'solid' : 'outline'} onClick={() => setSelectedOptionId(opt.id)} colorScheme="red">
+                  {settings && !options.length && <Text color="orange.300">Ingen betalingsperiode dækker i år. Kontakt DZR.</Text>}
+                  {options.map((opt) => (
+                    <Button key={opt.id} variant={selectedOptionId === opt.id ? 'solid' : 'outline'} onClick={() => setPreferredOptionId(opt.id)} colorScheme="red">
                       {opt.label || opt.id}
                     </Button>
                   ))}

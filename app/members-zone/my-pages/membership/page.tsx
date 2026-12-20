@@ -26,7 +26,7 @@ import {
   List,
   ListItem,
 } from '@chakra-ui/react'
-import { selectRenewalOption, type PaymentOption } from '@/app/lib/membershipPaymentOptions'
+import { membershipYear, paymentOptionIssue, selectRenewalOption, type PaymentOption } from '@/app/lib/membershipPaymentOptions'
 import LoadingSpinnerMemb from '@/components/LoadingSpinnerMemb'
 
 function MembershipContent() {
@@ -40,8 +40,10 @@ function MembershipContent() {
   const [summary, setSummary] = useState<{ currentStatus: string; coveredThroughYear: number | null; fullName: string | null; coveredYears?: number[] } | null>(null)
   const [preferredOptionId, setPreferredOptionId] = useState('')
   const coveredYears = new Set(summary?.coveredYears)
+  const year = membershipYear()
+  const isActiveClub = coveredYears.has(year)
   const selectedOptionId = summary
-    ? selectRenewalOption(settings?.paymentOptions ?? [], coveredYears, preferredOptionId)
+    ? selectRenewalOption(settings?.paymentOptions ?? [], coveredYears, preferredOptionId, year)
     : ''
 
   const [chosenAmount, setAmount] = useState<number | null>(null)
@@ -202,29 +204,23 @@ function MembershipContent() {
     return ''
   }, [settings])
 
-  const isActiveClub = (() => {
-    const y = new Date().getUTCFullYear()
-    return summary?.currentStatus === 'club' && typeof summary?.coveredThroughYear === 'number' && summary.coveredThroughYear >= y
-  })()
-
-  const coverageTextFromSelection = useMemo(() => {
+  const coverageTextFromSelection = (() => {
     if (!selectedOptionId) return 'Vælg år for at se dækning.'
     const opt = (settings?.paymentOptions || []).find(o => String(o?.id || '') === selectedOptionId)
     const years = (opt?.coversYears || []).map((n) => Number(n)).filter((n) => Number.isFinite(n)).sort()
     if (!years.length) return ''
-    const nowY = new Date().getUTCFullYear()
     if (years.length === 1) {
       const y = years[0]
-      if (y === nowY) return `Medlemskab gælder for resten af ${y}`
+      if (y === year) return `Medlemskab gælder for resten af ${y}`
       return `Medlemskab gælder for hele ${y}`
     }
     if (years.length === 2) {
       const [a, b] = years
-      if (a === nowY && b === nowY + 1) return `Medlemskab gælder for resten af ${a} og hele ${b}`
+      if (a === year && b === year + 1) return `Medlemskab gælder for resten af ${a} og hele ${b}`
       return `Medlemskab gælder for ${a} og ${b}`
     }
     return `Medlemskab gælder for ${years.join(' og ')}`
-  }, [selectedOptionId, settings])
+  })()
 
   if (status === 'loading') return <LoadingSpinnerMemb />
   if (!session) {
@@ -269,19 +265,12 @@ function MembershipContent() {
         })
         const data = await res.json().catch(() => ({} as any))
         if (!res.ok) throw new Error(data?.error || 'Kunne ikke oprette abonnement')
-        window.location.href = data.url
+        window.location.assign(data.url)
         return
       }
       if (!selectedOptionId) {
         throw new Error('Vælg venligst år for betaling')
       }
-      // Prevent selecting options that include already covered years
-      const option = (settings?.paymentOptions || []).find(o => String(o?.id || '') === selectedOptionId)
-      const overlaps = option?.coversYears?.some((y) => coveredYears.has(Number(y))) || false
-      if (overlaps) {
-        throw new Error('Du har allerede betalt for det valgte år')
-      }
-      
       const res = await fetch('/api/membership/vipps-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -291,7 +280,7 @@ function MembershipContent() {
       if (!res.ok) {
         throw new Error(data?.error || 'Failed to create checkout')
       }
-      window.location.href = data.url
+      window.location.assign(data.url)
     } catch (err: any) {
       toast({ title: 'Error', description: err?.message || 'Checkout failed', status: 'error' })
       setLoading(false)
@@ -377,8 +366,13 @@ function MembershipContent() {
             <FormControl>
               <FormLabel color={'white'}>Vælg år</FormLabel>
               <HStack wrap="wrap" spacing={3}>
+                {summary && settings && !selectedOptionId && !isActiveClub && (
+                  <Text color="orange.300">Ingen ledig betalingsperiode dækker i år. Kontakt DZR.</Text>
+                )}
                 {(settings?.paymentOptions || []).map((opt) => {
-                  const overlaps = (opt.coversYears || []).some((y) => coveredYears.has(Number(y)))
+                  const issue = paymentOptionIssue(opt, coveredYears, year)
+                  if (issue === 'missing-current') return null
+                  const overlaps = issue === 'covered'
                   const isSelected = selectedOptionId === opt.id
                   return (
                     <Button
@@ -438,7 +432,7 @@ function MembershipContent() {
             <HStack>
               <Button
                 onClick={startCheckout}
-                isDisabled={loadingSettings || amount == null || (autoRenew && !selectedOptionId && !isActiveClub)}
+                isDisabled={loadingSettings || amount == null || (!selectedOptionId && !(autoRenew && isActiveClub))}
                 isLoading={loading}
                 colorScheme="red"
               >

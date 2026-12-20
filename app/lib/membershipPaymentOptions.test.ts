@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizePaymentOptions, resolvePaymentOptions, selectRenewalOption, usesPaymentOptionFallback } from './membershipPaymentOptions.ts'
+import { membershipYear, normalizePaymentOptions, paymentCoverage, paymentOptionIssue, resolvePaymentOptions, selectRenewalOption, usesPaymentOptionFallback } from './membershipPaymentOptions.ts'
 
 test('drops options that cannot be charged', () => {
   const options = normalizePaymentOptions([
@@ -32,14 +32,44 @@ test('saved options are kept as entered', () => {
   ])
 })
 
-test('renewal prefers the longest unpaid period unless the member chooses another', () => {
+test('renewal never selects an ineligible period, even when preferred', () => {
   const options = normalizePaymentOptions([
     { id: 'next', coversYears: [2027] },
     { id: 'both', coversYears: [2026, 2027] },
   ])
-  assert.equal(selectRenewalOption(options, new Set(), ''), 'both')
-  assert.equal(selectRenewalOption(options, new Set(), 'next'), 'next')
-  assert.equal(selectRenewalOption(options, new Set([2026]), ''), 'next')
-  assert.equal(selectRenewalOption(options, new Set([2026]), 'both'), 'next')
-  assert.equal(selectRenewalOption(options, new Set([2027]), ''), '')
+  assert.equal(selectRenewalOption(options, new Set(), '', 2026), 'both')
+  assert.equal(selectRenewalOption(options, new Set(), 'next', 2026), 'both')
+  assert.equal(selectRenewalOption(options, new Set([2026]), '', 2026), 'next')
+  assert.equal(selectRenewalOption(options, new Set([2026]), 'both', 2026), 'next')
+  assert.equal(selectRenewalOption(options, new Set([2027]), '', 2026), '')
+})
+
+test('only allow next year alone when this year is covered', () => {
+  const options = normalizePaymentOptions([
+    { id: 'current', coversYears: [2026] },
+    { id: 'next', coversYears: [2027] },
+    { id: 'both', coversYears: [2026, 2027] },
+  ])
+  const issues = (...years: number[]) => options.map(o => paymentOptionIssue(o, new Set(years), 2026))
+  assert.deepEqual(issues(), [null, 'missing-current', null])
+  assert.deepEqual(issues(2025), [null, 'missing-current', null])
+  assert.deepEqual(issues(2026), ['covered', null, 'covered'])
+  assert.deepEqual(issues(2027), [null, 'covered', 'covered'])
+  assert.deepEqual(issues(2026, 2027), ['covered', 'covered', 'covered'])
+})
+
+test('legacy coverage is exact and never fills in gaps', () => {
+  const coverage = paymentCoverage([{ coveredThroughYear: 2027 }, { coversYears: [2025] }, {}])
+  assert.deepEqual(coverage.coveredYears, new Set([2025, 2027]))
+  assert.equal(coverage.coveredThroughYear, 2027)
+  assert.equal(paymentCoverage([]).coveredThroughYear, null)
+})
+
+test('the fallback and eligibility change at Danish midnight', () => {
+  const before = new Date('2026-12-31T22:59:59Z')
+  const after = new Date('2026-12-31T23:00:00Z')
+  const next = resolvePaymentOptions([], after)[0]
+  assert.deepEqual(next.coversYears, [2027])
+  assert.equal(paymentOptionIssue(next, new Set(), membershipYear(before)), 'missing-current')
+  assert.equal(paymentOptionIssue(next, new Set(), membershipYear(after)), null)
 })

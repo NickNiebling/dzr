@@ -4,9 +4,32 @@ export type PaymentOption = {
   coversYears: number[]
 }
 
-function membershipYear(now: Date): number {
-  const year = now.getUTCFullYear()
-  return Number.isInteger(year) ? year : new Date().getUTCFullYear()
+const danishYear = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Europe/Copenhagen' })
+
+export function membershipYear(now = new Date()): number {
+  return Number(danishYear.format(now))
+}
+
+/** Only explicit years count. A legacy record can identify just its final year. */
+export function paymentCoverage(payments: { coversYears?: unknown; coveredThroughYear?: unknown }[]) {
+  const coveredYears = new Set<number>()
+  for (const payment of payments) {
+    const years = Array.isArray(payment.coversYears) && payment.coversYears.length
+      ? payment.coversYears
+      : [payment.coveredThroughYear]
+    for (const year of years) {
+      if (typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100) coveredYears.add(year)
+    }
+  }
+  return { coveredYears, coveredThroughYear: coveredYears.size ? Math.max(...coveredYears) : null }
+}
+
+export function paymentOptionIssue(option: PaymentOption, coveredYears: ReadonlySet<number>, year = membershipYear()) {
+  if (option.coversYears.some(y => coveredYears.has(y))) return 'covered'
+  if (option.coversYears.includes(year + 1) && !coveredYears.has(year) && !option.coversYears.includes(year)) {
+    return 'missing-current'
+  }
+  return null
 }
 
 export function normalizePaymentOptions(input: unknown): PaymentOption[] {
@@ -28,8 +51,7 @@ export function normalizePaymentOptions(input: unknown): PaymentOption[] {
   return options
 }
 
-// An empty saved list must not stop signup. Every successful 2026 payment
-// covered the current calendar year, so that is the safe fallback.
+// Keep signup available for the current year if no periods are configured.
 export function resolvePaymentOptions(input: unknown, now = new Date()): PaymentOption[] {
   const saved = normalizePaymentOptions(input)
   if (saved.length) return saved
@@ -45,10 +67,11 @@ export function selectRenewalOption(
   options: PaymentOption[],
   coveredYears: Set<number>,
   preferredId: string,
+  year = membershipYear(),
 ): string {
   let best: PaymentOption | undefined
   for (const option of options) {
-    if (option.coversYears.some(year => coveredYears.has(year))) continue
+    if (paymentOptionIssue(option, coveredYears, year)) continue
     if (option.id === preferredId) return option.id
     if (!best || option.coversYears.length > best.coversYears.length) best = option
   }
