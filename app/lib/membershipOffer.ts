@@ -48,6 +48,8 @@ export function offerText(offer: ReturnType<typeof resolveMembershipOffer>) {
 
 export function renewalText(subscription: ReturnType<typeof resolveMembershipOffer>, amount: number) {
   const { coversYears, firstRenewalYear } = subscription
-  const initial = coversYears.length ? `Du betaler ${amount} kr. nu.` : 'Du betaler ikke noget ved tilmelding.'
-  return `${initial} I januar ${firstRenewalYear} trækker vi automatisk ${amount} kr. for medlemsåret ${firstRenewalYear}. Derefter trækker vi samme beløb hver januar.`
+  const firstPayment = coversYears.length
+    ? `${amount} kr. i dag. Næste betaling`
+    : '0 kr. i dag. Første betaling'
+  return `${firstPayment} på ${amount} kr. i januar ${firstRenewalYear}, derefter ${amount} kr. hver januar.`
 }
