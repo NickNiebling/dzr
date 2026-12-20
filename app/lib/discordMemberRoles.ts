@@ -2,13 +2,36 @@ import { ADMIN_ROLE_ID, DISCORD_GUILD_ID_DEFAULT } from '@/app/lib/sharedConstan
 
 const DISCORD_GUILD_ID = (process.env.DISCORD_GUILD_ID || DISCORD_GUILD_ID_DEFAULT) as string
 
+const pending = new Map<string, Promise<string[] | null>>()
+let limitedUntil = 0
+
 /** Guild roles for a member, read with the bot token. [] if not in the guild, null if Discord could not answer. */
 export async function fetchMemberRolesViaBot(discordId: string): Promise<string[] | null> {
   const botToken = String(process.env.DISCORD_BOT_TOKEN || '').trim()
   if (!botToken || !discordId) return null
-  const res = await fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
+  const active = pending.get(discordId)
+  if (active) return active
+  if (Date.now() < limitedUntil) return null
+  const lookup = readRoles(discordId, botToken).finally(() => pending.delete(discordId))
+  pending.set(discordId, lookup)
+  return lookup
+}
+
+async function readRoles(discordId: string, botToken: string): Promise<string[] | null> {
+  const request = () => fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
     headers: { Authorization: `Bot ${botToken}` },
   })
+  let res = await request()
+  for (let attempt = 0; res.status === 429; attempt++) {
+    // All member requests here share one guild and bot. Discord specifies seconds.
+    const seconds = Number(res.headers.get('Retry-After'))
+    const delay = seconds > 0 && Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 1000
+    limitedUntil = Math.max(limitedUntil, Date.now() + delay)
+    if (attempt || delay > 500) break
+    await new Promise(resolve => setTimeout(resolve, delay))
+    if (Date.now() < limitedUntil) break
+    res = await request()
+  }
   if (res.status === 404) return []
   if (!res.ok) {
     console.error(`[auth] bot member lookup failed status=${res.status}`)
