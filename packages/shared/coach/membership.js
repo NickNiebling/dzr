@@ -29,9 +29,9 @@ async function readPaidClubMember(db, collections, discordId) {
   const year = new Date().getUTCFullYear();
   const membershipSnap = await db.collection(collections.memberships).doc(id).get();
   const membership = membershipSnap.exists ? membershipSnap.data() || {} : {};
-  if (Array.isArray(membership.coveredYears)) return membership.coveredYears.includes(year);
+  if (Array.isArray(membership.coveredYears) && membership.coveredYears.includes(year)) return true;
 
-  // Legacy summaries cannot distinguish next-year-only coverage from both years.
+  // A successful payment can be stored before the membership summary is refreshed.
   const paymentsSnap = await db
     .collection(collections.payments)
     .where("userId", "==", id)
