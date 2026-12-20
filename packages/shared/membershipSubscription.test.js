@@ -1,20 +1,39 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadCommonJs } = require('../../apps/bot/services/test-support/verification');
-const { membershipModules, compile } = require('./test-support/membership');
+const { membershipModules, compile, offer } = require('./test-support/membership');
 const source = compile('lib/membershipSubscription');
 
 function fakeDb() {
   const docs = new Map();
-  const snap = (key) => ({ id: key.split('/')[1], exists: docs.has(key), data: () => docs.get(key) });
+  let transaction = Promise.resolve();
+  const snap = (key) => {
+    const data = docs.get(key);
+    return { id: key.split('/')[1], exists: !!data, data: () => data, updateTime: data };
+  };
   return {
     docs,
+    runTransaction(run) {
+      transaction = transaction.then(() => run({
+        get: ref => ref.get(),
+        set: (ref, data) => ref.set(data),
+        update: (ref, data) => ref.update(data),
+      }));
+      return transaction;
+    },
     collection: (name) => ({
       doc: (id) => ({
         get: async () => snap(`${name}/${id}`),
         set: async (data, options) => {
           const key = `${name}/${id}`;
           docs.set(key, options?.merge ? { ...docs.get(key), ...data } : data);
+        },
+        update: async (data, guard) => {
+          const key = `${name}/${id}`;
+          if (guard && guard.lastUpdateTime !== docs.get(key)) throw Object.assign(new Error('Document changed'), { code: 9 });
+          const next = { ...docs.get(key), ...data };
+          docs.set(key, next);
+          return { writeTime: next };
         },
       }),
       where: (field, op, values) => ({
@@ -28,7 +47,7 @@ function fakeDb() {
 
 function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {}) {
   const db = fakeDb();
-  const vipps = { agreement, charges, captures: [], created: [], failures: [], roleSyncs: [] };
+  const vipps = { agreement, charges, captures: [], created: [], failures: [], roleSyncs: [], drafts: 0, old: new Map() };
   const mod = loadCommonJs(source, {
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => vipps.failures.push(args[0]) },
     '@/app/utils/firebaseAdminConfig': { adminDb: db },
@@ -36,7 +55,10 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
       syncClubMemberRole: async args => { vipps.roleSyncs.push(args); return { status: 'ok' }; },
     }),
     '@/app/api/membership/vippsClient': {
-      vippsGetAgreement: async () => ({ status: vipps.agreement }),
+      vippsGetAgreement: async id => {
+        if (vipps.onLookup) await vipps.onLookup(id);
+        return { status: vipps.old.get(id) ?? vipps.agreement, vippsConfirmationUrl: vipps.confirmationUrl };
+      },
       vippsListCharges: async () => vipps.charges,
       vippsCaptureCharge: async (agreementId, chargeId, amount) => {
         vipps.captures.push([chargeId, amount]);
@@ -56,9 +78,11 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
       },
       vippsCreateAgreement: async input => {
         vipps.request = input;
-        return { agreementId: 'agr_1', vippsConfirmationUrl: 'https://vipps.test/confirm', chargeId: input.initialCharge ? 'chr_initial' : undefined };
+        const agreementId = 'agr_' + ++vipps.drafts;
+        return { agreementId, vippsConfirmationUrl: 'https://vipps.test/confirm/' + agreementId, chargeId: input.initialCharge ? 'chr_initial' : undefined };
       },
-      vippsStopAgreement: async () => {
+      vippsStopAgreement: async id => {
+        if (vipps.old.get(id) === 'ACTIVE') return vipps.old.set(id, 'STOPPED');
         if (vipps.agreement !== 'ACTIVE') throw new Error('Cannot modify an agreement which is not active.');
         vipps.agreement = 'STOPPED';
       },
@@ -67,14 +91,169 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
   return { db, vipps, mod };
 }
 
-async function subscribe(mod) {
-  await mod.createSubscription({
+async function subscribe(mod, overrides = {}) {
+  return mod.createSubscription({
     userId: 'u1', fullName: 'Rider One', userEmail: '', amountDkk: 50, coveredThroughYear: null,
     initialYears: [2027], initialLabel: '2027', siteUrl: 'https://site.test',
+    ...overrides,
   });
 }
 
 const at = (iso) => new Date(iso);
+
+test('member API: a prepaid member can resume, stop and immediately sign up again at 200 DKK', async () => {
+  const { db, mod, vipps } = setup({ agreement: 'PENDING' });
+  db.docs.set('payments/paid', { userId: 'u1', status: 'succeeded', coversYears: [2026, 2027] });
+  const deps = {
+    '@/app/utils/firebaseAdminConfig': { adminDb: db },
+    '@/app/lib/membershipSubscription': mod,
+    '@/app/lib/membershipOffer': { ...offer, membershipDate: () => '2026-12-20' },
+    '@/app/api/membership/membershipSettings': {
+      readMembershipSettings: async () => ({ minAmountDkk: 20, maxAmountDkk: 200, renewalDate: '10-01' }),
+    },
+    './coverage': membershipModules(db, db.docs, {})['@/app/api/membership/coverage'],
+  };
+  const route = loadCommonJs(compile('api/membership/subscription/route'), {
+    ...deps,
+    'next/server': { NextResponse: Response },
+    'next-auth/jwt': { getToken: async ({ req }) => req.token },
+    '@/packages/shared/recurringError': { reportRecurringError: assert.fail },
+    '@/app/api/membership/validateMembershipPayment': loadCommonJs(compile('api/membership/validateMembershipPayment'), deps),
+  }, { process: { env: {} } });
+  const req = {
+    token: { discordId: 'u1' },
+    json: async () => ({ fullName: 'Rider One', amountDkk: 200, expectedYears: [], expectedRenewalYear: 2028 }),
+  };
+  const { url } = await (await route.POST(req)).json();
+  assert.ok(url);
+  assert.equal(vipps.request.initialCharge, undefined);
+  assert.equal((await route.GET({})).status, 401);
+  assert.equal((await (await route.GET({ token: { discordId: 'other' } })).json()).subscription, null);
+  const back = await route.GET(req);
+  assert.match(back.headers.get('Cache-Control'), /no-store/);
+  assert.equal((await back.json()).subscription.confirmationUrl, url);
+  assert.equal((await route.POST(req)).status, 409);
+  assert.equal(vipps.drafts, 1);
+  assert.equal((await route.DELETE(req)).status, 200);
+  const retry = await route.POST(req);
+  assert.equal(retry.status, 200);
+  assert.notEqual((await retry.json()).url, url);
+  assert.equal(vipps.drafts, 2);
+});
+
+test('Back resumes the same approval, and no link is exposed after activation or in admin rows', async () => {
+  const { db, vipps, mod } = setup({ agreement: 'PENDING' });
+  const { url } = await subscribe(mod);
+  const pending = await mod.syncSubscription('u1');
+  assert.equal(mod.describeSubscription(pending).confirmationUrl, url);
+  assert.equal(mod.subscriptionAdminRow(pending).confirmationUrl, undefined);
+  assert.equal(vipps.drafts, 1);
+  assert.match(await mod.replaceBlocker('u1'), /afventer/);
+
+  // An older document may have no saved URL. Recover it from the provider when available.
+  delete db.docs.get('membership_subscriptions/u1').confirmationUrl;
+  vipps.confirmationUrl = 'javascript:alert(1)';
+  assert.equal(mod.describeSubscription(await mod.syncSubscription('u1')).confirmationUrl, null);
+  vipps.confirmationUrl = 'https://vipps.test/new-link';
+  assert.equal(mod.describeSubscription(await mod.syncSubscription('u1')).confirmationUrl, vipps.confirmationUrl);
+
+  vipps.agreement = 'ACTIVE';
+  const active = await mod.syncSubscription('u1', at('2026-12-19'));
+  assert.equal(mod.describeSubscription(active).confirmationUrl, null);
+  assert.equal(active.confirmationUrl, null);
+  assert.match(await mod.replaceBlocker('u1', at('2026-12-19')), /aktivt/);
+});
+
+for (const initialYears of [[], [2027]]) {
+  test('stop and immediately retry ' + (initialYears.length ? 'with' : 'without') + ' an initial charge', async () => {
+    const { db, vipps, mod } = setup({ agreement: 'PENDING' });
+    const terms = { initialYears, coveredThroughYear: initialYears.length ? null : 2027, amountDkk: 200 };
+    const first = await subscribe(mod, terms);
+    await mod.stopSubscription('u1');
+    assert.equal(mod.describeSubscription(db.docs.get('membership_subscriptions/u1')).confirmationUrl, null);
+    assert.equal(await mod.replaceBlocker('u1'), null);
+    const retry = await subscribe(mod, { ...terms, amountDkk: 85 });
+    assert.ok(retry.url && retry.url !== first.url);
+    assert.equal(vipps.request.amountOre, 8500);
+
+    vipps.old.set('agr_1', 'PENDING');
+    const pending = await mod.syncSubscription('u1');
+    assert.equal(mod.describeSubscription(pending).confirmationUrl, retry.url);
+    assert.deepEqual(pending.supersededAgreementIds, ['agr_1']);
+
+    vipps.old.set('agr_1', 'ACTIVE');
+    vipps.charges = [{ id: 'old_reservation', status: 'RESERVED', amount: 20000, type: 'INITIAL' }];
+    await mod.syncAllSubscriptions();
+    assert.equal(vipps.old.get('agr_1'), 'STOPPED');
+    assert.deepEqual(vipps.captures, []);
+    assert.deepEqual(vipps.created, []);
+    assert.equal(db.docs.has('payments/recurring_old_reservation'), false);
+    const saved = db.docs.get('membership_subscriptions/u1');
+    assert.equal(saved.agreementId, 'agr_2');
+    assert.equal(saved.status, 'pending');
+    assert.deepEqual(saved.supersededAgreementIds, []);
+    assert.deepEqual(saved.charges, pending.charges);
+  });
+}
+
+test('old drafts survive repeated retries, a failed lookup and expiry of the newest draft', async () => {
+  const { db, vipps, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  for (const id of ['agr_1', 'agr_2']) {
+    await mod.stopSubscription('u1');
+    assert.equal(await mod.replaceBlocker('u1'), null);
+    vipps.old.set(id, 'PENDING');
+    await subscribe(mod);
+  }
+  vipps.agreement = 'EXPIRED';
+  vipps.old.set('agr_1', 'EXPIRED');
+  vipps.onLookup = id => { if (id === 'agr_2') throw new Error('Offline'); };
+  assert.equal(mod.describeSubscription(await mod.syncSubscription('u1')), null);
+  assert.deepEqual(db.docs.get('membership_subscriptions/u1').supersededAgreementIds, ['agr_2']);
+  vipps.onLookup = null;
+  vipps.old.set('agr_2', 'ACTIVE');
+  assert.equal((await mod.syncAllSubscriptions()).synced, 1);
+  assert.equal(vipps.old.get('agr_2'), 'STOPPED');
+  assert.equal((await mod.syncAllSubscriptions()).synced, 0);
+});
+
+test('a late sync cannot save a stopped draft over a new signup or capture its reservation', async () => {
+  const { db, vipps, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  await mod.stopSubscription('u1');
+  vipps.onLookup = async () => {
+    vipps.onLookup = null;
+    await subscribe(mod);
+    vipps.old.set('agr_1', 'ACTIVE');
+    vipps.charges = [{ id: 'chr_initial', status: 'RESERVED', amount: 5000 }];
+  };
+  assert.match(await mod.replaceBlocker('u1'), /ændret/);
+  assert.equal(db.docs.get('membership_subscriptions/u1').agreementId, 'agr_2');
+  assert.deepEqual(vipps.captures, []);
+});
+
+test('two tabs starting after stop get one approval link and both unused drafts stay tracked', async () => {
+  const { db, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  await mod.stopSubscription('u1');
+  const [first, second] = await Promise.all([subscribe(mod), subscribe(mod)]);
+  assert.equal(first.url, 'https://vipps.test/confirm/agr_2');
+  assert.match(second.error, /afventer/);
+  const saved = db.docs.get('membership_subscriptions/u1');
+  assert.equal(saved.confirmationUrl, first.url);
+  assert.deepEqual(saved.supersededAgreementIds, ['agr_1', 'agr_3']);
+});
+
+test('an actual unsettled charge still blocks a new subscription', async () => {
+  const { db, mod } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  await mod.stopSubscription('u1');
+  db.docs.get('membership_subscriptions/u1').charges.another = { status: 'PENDING', years: [2028] };
+  assert.match(await mod.replaceBlocker('u1'), /ikke er afsluttet/);
+  delete db.docs.get('membership_subscriptions/u1').charges.another;
+  db.docs.get('membership_subscriptions/u1').charges.chr_initial.status = 'PROCESSING';
+  assert.match(await mod.replaceBlocker('u1'), /ikke er afsluttet/);
+});
 
 test('charges are created from early December, due 1 January, and late runs still charge', () => {
   const { mod } = setup();

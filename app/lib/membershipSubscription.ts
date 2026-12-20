@@ -43,6 +43,10 @@ export type SubscriptionDoc = {
   userEmail: string
   amountDkk: number
   agreementId: string
+  /** Private approval link, only used while this agreement is pending. */
+  confirmationUrl?: string | null
+  /** Replaced drafts can still be approved in an old tab. Never charge them. */
+  supersededAgreementIds?: string[]
   status: SubscriptionStatus
   /** Coverage the member already had when subscribing; charges continue after it. */
   coveredThroughYear: number | null
@@ -68,6 +72,34 @@ function isoDate(d: Date): string {
 }
 
 const SETTLED_UNPAID = new Set(['FAILED', 'CANCELLED'])
+
+function approvalUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !URL.canParse(value)) return null
+  return new URL(value).protocol === 'https:' ? value : null
+}
+
+function agreementStatus(value: unknown): SubscriptionStatus {
+  const status = String(value).toLowerCase()
+  if (status === 'pending' || status === 'active' || status === 'stopped' || status === 'expired') return status
+  throw new Error('Invalid MobilePay agreement status')
+}
+
+// Vipps only accepts STOPPED for active agreements. Stopping also releases any
+// initial RESERVE_CAPTURE reservation. Never run the normal charge sync on old drafts.
+async function syncSupersededAgreements(sub: SubscriptionDoc) {
+  const pending: string[] = []
+  for (const id of sub.supersededAgreementIds ?? []) {
+    try {
+      const status = agreementStatus((await vippsGetAgreement(id)).status)
+      if (status === 'active') await vippsStopAgreement(id)
+      else if (status === 'pending') pending.push(id)
+    } catch {
+      reportRecurringError('subscription.superseded', 'Could not stop a replaced MobilePay agreement')
+      pending.push(id)
+    }
+  }
+  sub.supersededAgreementIds = pending
+}
 
 /**
  * The year the next charge pays for: the year after everything paid or still being charged.
@@ -129,12 +161,19 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   const ref = adminDb.collection(SUBSCRIPTIONS).doc(userId)
   const snap = await ref.get()
   if (!snap.exists) return null
-  const sub = { ...(snap.data() as SubscriptionDoc), charges: { ...((snap.data() as SubscriptionDoc).charges || {}) } }
+  const original = snap.data() as SubscriptionDoc
+  const sub = { ...original, charges: { ...original.charges } }
+  if (sub.supersededAgreementIds?.length) {
+    await syncSupersededAgreements(sub)
+    if (sub.status === 'expired') {
+      await ref.update({ supersededAgreementIds: sub.supersededAgreementIds, updatedAt: now.toISOString() }, { lastUpdateTime: snap.updateTime })
+    }
+  }
   if (sub.status === 'expired') return sub
   const note = (event: Omit<SubscriptionEvent, 'userId' | 'fullName'>) => events.push({ userId: sub.userId, fullName: sub.fullName, ...event })
 
   const agreement = await vippsGetAgreement(sub.agreementId)
-  let status = String(agreement.status || '').toLowerCase() as SubscriptionStatus
+  let status = agreementStatus(agreement.status)
   if (sub.stopRequested) {
     // Approved after the member stopped it: stop it now. Still pending: keep it stopped here.
     if (status === 'active') {
@@ -144,14 +183,25 @@ export async function syncSubscription(userId: string, now = new Date(), events:
     if (status === 'pending') status = 'stopped'
     else sub.stopRequested = false
   }
-  if (status && status !== sub.status) {
+  if (status !== sub.status) {
     sub.status = status
     if (status === 'active' && !sub.activatedAt) sub.activatedAt = now.toISOString()
     if (status === 'stopped' && !sub.stoppedAt) sub.stoppedAt = now.toISOString()
     if (status === 'active' || status === 'stopped' || status === 'expired') note({ kind: status === 'active' ? 'activated' : status, amountDkk: sub.amountDkk })
   }
 
-  if (sub.status === 'active' || sub.status === 'stopped') {
+  sub.confirmationUrl = sub.status === 'pending'
+    ? approvalUrl(agreement.vippsConfirmationUrl) ?? approvalUrl(sub.confirmationUrl)
+    : null
+
+  let version = snap.updateTime
+  if (sub.status === 'active' || (sub.status === 'stopped' && !sub.stopRequested)) {
+    // A GET or cron run may still be in flight when the member stops and retries.
+    // Claim a new approval before capturing anything, only if this draft is still current.
+    if (original.status === 'pending' || original.stopRequested) {
+      const result = await ref.update(sub, { lastUpdateTime: version })
+      version = result.writeTime
+    }
     const listed = await vippsListCharges(sub.agreementId)
     if (sub.status === 'stopped') {
       const ids = new Set(listed.map(c => c.id))
@@ -210,7 +260,7 @@ export async function syncSubscription(userId: string, now = new Date(), events:
   }
 
   sub.updatedAt = now.toISOString()
-  await ref.set(sub, { merge: true })
+  await ref.update(sub, { lastUpdateTime: version })
   return sub
 }
 
@@ -222,13 +272,15 @@ export async function syncSubscription(userId: string, now = new Date(), events:
 export async function syncAllSubscriptions(now = new Date(), budgetMs = 40_000) {
   const started = Date.now()
   const events: SubscriptionEvent[] = []
-  const snap = await adminDb.collection(SUBSCRIPTIONS).where('status', 'in', ['pending', 'active', 'stopped']).get()
+  const snap = await adminDb.collection(SUBSCRIPTIONS).where('status', 'in', ['pending', 'active', 'stopped', 'expired']).get()
   let synced = 0
   let failed = 0
   let remaining = 0
   const docs = snap.docs
     .filter((doc) => {
       const data = doc.data() as SubscriptionDoc
+      if (data.supersededAgreementIds?.length) return true
+      if (data.status === 'expired') return false
       // A stopped agreement only needs checking until its last charge settles.
       return !(data.status === 'stopped' && !data.stopRequested && Object.values(data.charges || {}).every(c => c.granted || SETTLED_UNPAID.has(String(c.status))))
     })
@@ -249,18 +301,30 @@ export async function syncAllSubscriptions(now = new Date(), budgetMs = 40_000) 
   return { synced, failed, remaining, events }
 }
 
-/**
- * Why a new subscription cannot replace the member's current one yet, or null if it can.
- * Replacing the document would orphan the old agreement, so it must be settled first: Vipps
- * expires an unapproved agreement on its own after a short while.
- */
-export async function replaceBlocker(userId: string, now = new Date()): Promise<string | null> {
-  const sub = await syncSubscription(userId, now)
+function replacementError(sub: SubscriptionDoc | null | undefined): string | null {
   if (!sub || sub.status === 'expired') return null
   if (sub.status === 'active') return 'Du har allerede et aktivt abonnement'
-  if (sub.status === 'pending' || sub.stopRequested) return 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.'
-  const unsettled = Object.values(sub.charges || {}).some(c => !c.granted && !SETTLED_UNPAID.has(String(c.status)))
-  return unsettled ? 'Et tidligere abonnement har en betaling, der ikke er afsluttet. Prøv igen om lidt.' : null
+  if (sub.status === 'pending') return 'Din tilmelding afventer godkendelse. Fortsæt i MobilePay, eller stop tilmeldingen først.'
+  const unsettled = Object.values(sub.charges || {}).filter(c => !c.granted && !SETTLED_UNPAID.has(String(c.status)))
+  // The initial charge ID returned at creation is a placeholder until approval.
+  const [initial] = unsettled
+  if (sub.stopRequested && !sub.activatedAt && unsettled.length === 1 && initial.status === 'PENDING' &&
+      !initial.due && sub.initialYears?.length && initial.years.length === sub.initialYears.length &&
+      sub.initialYears.every((year, index) => year === initial.years[index])) return null
+  return unsettled.length ? 'Et tidligere abonnement har en betaling, der ikke er afsluttet. Prøv igen om lidt.' : null
+}
+
+export async function replaceBlocker(userId: string, now = new Date()): Promise<string | null> {
+  try {
+    return replacementError(await syncSubscription(userId, now))
+  } catch (error) {
+    // Firestore FAILED_PRECONDITION: another tab changed the document during sync.
+    // Return a conflict so the form reloads the winning agreement.
+    if (error instanceof Error && 'code' in error && error.code === 9) {
+      return 'Din tilmelding er ændret. Tjek den aktuelle status, før du fortsætter.'
+    }
+    throw error
+  }
 }
 
 export async function createSubscription(input: {
@@ -273,7 +337,7 @@ export async function createSubscription(input: {
   initialYears: number[]
   initialLabel: string
   siteUrl: string
-}): Promise<{ url: string }> {
+}): Promise<{ url: string } | { error: string }> {
   const amountOre = Math.round(input.amountDkk * 100)
   const pageUrl = `${input.siteUrl}/members-zone/my-pages?tab=1`
   const agreement = await vippsCreateAgreement({
@@ -285,6 +349,8 @@ export async function createSubscription(input: {
       ? { amountOre, description: `DZR Membership ${input.initialLabel}` }
       : undefined,
   })
+  const url = approvalUrl(agreement.vippsConfirmationUrl)
+  if (!agreement.agreementId || !url) throw new Error('Missing MobilePay agreement or approval URL')
   const now = new Date().toISOString()
   const doc: SubscriptionDoc = {
     userId: input.userId,
@@ -292,6 +358,7 @@ export async function createSubscription(input: {
     userEmail: input.userEmail,
     amountDkk: input.amountDkk,
     agreementId: agreement.agreementId,
+    confirmationUrl: url,
     status: 'pending',
     coveredThroughYear: input.coveredThroughYear,
     initialYears: input.initialYears,
@@ -301,8 +368,23 @@ export async function createSubscription(input: {
     createdAt: now,
     updatedAt: now,
   }
-  await adminDb.collection(SUBSCRIPTIONS).doc(input.userId).set(doc)
-  return { url: agreement.vippsConfirmationUrl }
+  const ref = adminDb.collection(SUBSCRIPTIONS).doc(input.userId)
+  return adminDb.runTransaction(async tx => {
+    const current = (await tx.get(ref)).data() as SubscriptionDoc | undefined
+    const supersededAgreementIds = [...(current?.supersededAgreementIds ?? [])]
+    // Another tab may have started or paid while Vipps was creating this draft.
+    const error = replacementError(current)
+    const alreadyPaid = Object.values(current?.charges ?? {}).some(c => c.granted && c.years.some(year => input.initialYears.includes(year)))
+    if (current && (error || alreadyPaid)) {
+      if (current.agreementId !== doc.agreementId) {
+        tx.update(ref, { supersededAgreementIds: [...supersededAgreementIds, doc.agreementId] })
+      }
+      return { error: error ?? 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
+    }
+    if (current?.stopRequested) supersededAgreementIds.push(current.agreementId)
+    tx.set(ref, { ...doc, supersededAgreementIds })
+    return { url }
+  })
 }
 
 export async function stopSubscription(userId: string): Promise<void> {
@@ -311,12 +393,15 @@ export async function stopSubscription(userId: string): Promise<void> {
   if (!sub || sub.status === 'stopped' || sub.status === 'expired') return
   // Vipps can only stop an active agreement; a pending one is stopped by the sync if approved later.
   // One already stopped or expired in Vipps (e.g. in the app) just needs recording.
-  const agreement = await vippsGetAgreement(sub.agreementId)
-  const vippsStatus = String(agreement.status || '').toUpperCase()
-  if (vippsStatus === 'ACTIVE') await vippsStopAgreement(sub.agreementId)
+  const vippsStatus = agreementStatus((await vippsGetAgreement(sub.agreementId)).status)
+  if (vippsStatus === 'active') await vippsStopAgreement(sub.agreementId)
   const now = new Date().toISOString()
-  const status: SubscriptionStatus = vippsStatus === 'EXPIRED' ? 'expired' : 'stopped'
-  await ref.set({ status, stoppedAt: now, updatedAt: now, stopRequested: vippsStatus === 'PENDING' }, { merge: true })
+  const status: SubscriptionStatus = vippsStatus === 'expired' ? 'expired' : 'stopped'
+  await adminDb.runTransaction(async tx => {
+    const current = (await tx.get(ref)).data() as SubscriptionDoc | undefined
+    if (current?.agreementId !== sub.agreementId || current.status === 'stopped' || current.status === 'expired') return
+    tx.update(ref, { status, stoppedAt: now, updatedAt: now, stopRequested: vippsStatus === 'pending', confirmationUrl: null })
+  })
 }
 
 /** What the member's page shows. */
@@ -329,6 +414,7 @@ export function describeSubscription(sub: SubscriptionDoc | null, now = new Date
   const year = scheduled?.years[0] ?? nextChargeYear(sub, now)
   return {
     status: sub.status,
+    confirmationUrl: sub.status === 'pending' && !sub.stopRequested ? approvalUrl(sub.confirmationUrl) : null,
     amountDkk: sub.amountDkk,
     nextChargeYear: sub.status === 'active' ? year : null,
     nextChargeDate: sub.status === 'active' ? scheduled?.due ?? `${year}-01-01` : null,
