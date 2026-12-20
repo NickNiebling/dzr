@@ -28,7 +28,7 @@ function loginErrorMessage(error: string) {
     return 'Discord godkendte dig, men den konto er ikke registreret som betalende medlem i år. Brug samme Discord-konto som på /join.';
   }
   if (error === 'OAuthCallback') {
-    return 'Dit Discord-login mislykkedes. Prøv igen herfra i samme browser. Tjek, at cookies er tilladt, hvis det sker igen.';
+    return 'Dit Discord-login kunne ikke afsluttes. Luk andre loginfaner, tillad cookies og start igen her i samme browser.';
   }
   return 'Login mislykkedes. Prøv igen om lidt.';
 }
@@ -39,8 +39,19 @@ function LoginContent() {
   const callbackUrl = searchParams?.get('callbackUrl') || '/members-zone';
   const [isRoleModalOpen, setRoleModalOpen] = useState(false);
 
+  const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState(false);
+
   const handleSignInDiscord = async () => {
-    await signIn('discord', { callbackUrl });
+    if (starting) return;
+    setStarting(true);
+    setStartFailed(false);
+    try {
+      await signIn('discord', { callbackUrl });
+    } catch {
+      setStartFailed(true);
+      setStarting(false);
+    }
   };
 
   const showMissingRole = urlError === 'AccessDenied';
@@ -69,12 +80,12 @@ function LoginContent() {
           <Text color="white" width='xs' textAlign='left'>
             Log ind med den Discord-konto, der er brugt til kontingent. Betalende klubmedlemmer kommer ind, også selvom Discord-rollen ikke er opdateret endnu.
           </Text>
-          <Button onClick={handleSignInDiscord} leftIcon={<FaDiscord />} background="rgba(88, 101, 242, 0.95)" color={'white'} width='xs'>
-            Sign in with Discord
+          <Button isLoading={starting} onClick={handleSignInDiscord} leftIcon={<FaDiscord />} background="rgba(88, 101, 242, 0.95)" color={'white'} width='xs'>
+            {urlError === 'OAuthCallback' ? 'Start Discord-login igen' : 'Sign in with Discord'}
           </Button>
-          {urlError ? (
+          {startFailed || urlError ? (
             <Text role="alert" color="orange.200" width="xs" textAlign="left">
-              {loginErrorMessage(urlError)}
+              {loginErrorMessage(startFailed ? '' : urlError || '')}
             </Text>
           ) : null}
           <Text color="white" width='xs' textAlign='left'>Not a member yet? Click the button below to join the DZR Discord server.</Text>
