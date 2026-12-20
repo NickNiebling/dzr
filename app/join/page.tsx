@@ -87,6 +87,12 @@ export default function JoinIndexPage() {
   const [kontingentText, setKontingentText] = React.useState<string>('Valgfrit beløb')
   const [kontingentRange, setKontingentRange] = React.useState<string | null>(null)
 
+  // Keep a code from a gift card link (/join?gave=...) until step 2, past the Discord login.
+  React.useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('gave')
+    if (code) window.sessionStorage.setItem('dzrGiftCode', code)
+  }, [])
+
   React.useEffect(() => {
     let ignore = false
 
@@ -187,6 +193,10 @@ export default function JoinIndexPage() {
             </Text>
             <Text color="gray.600" fontSize="xs" textAlign="center">
               Betaling håndteres sikkert via MobilePay
+            </Text>
+            <Text color="gray.400" fontSize="sm" textAlign="center">
+              Har du fået et gavekort? Start indmeldelsen, og skriv koden i trin 2.{' '}
+              <Text as="a" href="/gave" color="red.300" textDecoration="underline">Giv et medlemskab i gave</Text>
             </Text>
           </Stack>
         </Box>

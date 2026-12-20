@@ -51,6 +51,33 @@ function MembershipContent() {
   const [loading, setLoading] = useState<boolean>(false)
   const [autoRenew, setAutoRenew] = useState(false)
   const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; nextChargeDate: string | null } | null>(null)
+  const [giftCode, setGiftCode] = useState('')
+  const [redeeming, setRedeeming] = useState(false)
+
+  async function redeemGiftCode() {
+    if (!giftCode.trim()) {
+      toast({ title: 'Skriv koden fra gavekortet', status: 'warning' })
+      return
+    }
+    setRedeeming(true)
+    try {
+      const res = await fetch('/api/membership/gift/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: giftCode }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'Kunne ikke indløse gavekortet')
+      setGiftCode('')
+      toast({ title: 'Gavekortet er indløst', description: `Dit medlemskab gælder til og med ${data.coveredThroughYear}.`, status: 'success' })
+      const s = await fetch('/api/membership/summary', { cache: 'no-store' })
+      if (s.ok) setSummary(await s.json())
+    } catch (err: any) {
+      toast({ title: 'Gavekort', description: err?.message || 'Kunne ikke indløse gavekortet', status: 'error', duration: 8000 })
+    } finally {
+      setRedeeming(false)
+    }
+  }
 
   async function refreshSubscription() {
     try {
@@ -447,6 +474,25 @@ function MembershipContent() {
             </HStack>
             )}
           </Stack>
+        </Box>
+
+        <Box borderWidth={'1px'} borderColor={'white'} borderRadius={'md'} p={4}>
+          <Heading size="sm" color={'white'} mb={2}>Indløs gavekort</Heading>
+          <Text color={'white'} mb={4}>Har du fået et DZR-medlemskab i gave? Skriv koden fra gavekortet her.</Text>
+          <HStack align="start" wrap="wrap" spacing={3}>
+            <Input
+              value={giftCode}
+              onChange={(e) => setGiftCode(e.target.value)}
+              placeholder="DZR-XXXX-XXXX"
+              aria-label="Kode fra gavekortet"
+              autoCapitalize="characters"
+              fontFamily="mono"
+              bg="white"
+              color="black"
+              maxW="260px"
+            />
+            <Button colorScheme="red" onClick={redeemGiftCode} isLoading={redeeming}>Indløs</Button>
+          </HStack>
         </Box>
       </Stack>
     </Container>
