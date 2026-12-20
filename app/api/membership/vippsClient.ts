@@ -295,6 +295,7 @@ export type VippsChargeStatus =
 
 export type VippsAgreement = {
   status?: VippsAgreementStatus
+  vippsConfirmationUrl?: string | null
   pricing?: { type?: string; amount?: number; currency?: string }
   start?: string | null
   stop?: string | null

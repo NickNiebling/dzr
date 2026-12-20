@@ -25,14 +25,15 @@ async function callerId(req: Request): Promise<{ userId: string; email: string }
 export async function GET(req: Request) {
   const caller = await callerId(req)
   if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  let sub: SubscriptionDoc | null
   try {
-    const sub = await syncSubscription(caller.userId)
-    return NextResponse.json({ subscription: describeSubscription(sub) }, { status: 200 })
+    sub = await syncSubscription(caller.userId)
   } catch {
     reportRecurringError('subscription.read', 'Membership subscription lookup failed')
     const stored = (await adminDb.collection(SUBSCRIPTIONS).doc(caller.userId).get()).data() as SubscriptionDoc | undefined
-    return NextResponse.json({ subscription: describeSubscription(stored ?? null) }, { status: 200 })
+    sub = stored ?? null
   }
+  return NextResponse.json({ subscription: describeSubscription(sub) }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 /** Start an annual subscription. The first payment covers the chosen option, if any. */
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
     // Vipps Recurring only accepts https return addresses. Locally that means https://localhost,
     // which the browser cannot open after approval: switch the address back to http by hand.
     const siteUrl = (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '').replace(/^http:\/\/localhost\b/, 'https://localhost')
-    const { url } = await createSubscription({
+    const result = await createSubscription({
       userId: caller.userId,
       fullName,
       userEmail: caller.email,
@@ -58,7 +59,7 @@ export async function POST(req: Request) {
       initialLabel: optionLabel,
       siteUrl,
     })
-    return NextResponse.json({ url }, { status: 200 })
+    return NextResponse.json(result, { status: 'error' in result ? 409 : 200 })
   } catch {
     reportRecurringError('subscription.create', 'Membership subscription create failed')
     return NextResponse.json({ error: 'Kunne ikke oprette abonnement' }, { status: 500 })
