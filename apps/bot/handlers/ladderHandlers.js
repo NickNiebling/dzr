@@ -8,6 +8,9 @@ const ladderClient = require("../services/ladder/ladderClient");
 const { buildLadderOptaktMessage, buildLadderScoutMessage } = require("../services/ladder/ladderEmbed");
 const { buildLadderAnalysisMessage } = require("../services/ladder/ladderAnalysis");
 const { buildLadderAiMessage } = require("../services/ladder/ladderAi");
+const { createLadderPoll, CANNOT_RIDE } = require("../services/ladder/ladderPoll");
+const pollWatcher = require("../services/pollWatcher");
+const { roles } = require("../constants.json").discord;
 const config = require("../config/config");
 const { ephemeralReplyWithPublish } = require("../utils/ephemeralStore");
 const { componentsV2Reply, editComponentsV2, editTextReply } = require("../utils/interactionReply");
@@ -58,6 +61,40 @@ async function replyError(interaction, name, error, options) {
 
 function canManageLadderTeams(interaction) {
   return interaction.guildId === config.discord.guildId && interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator);
+}
+
+function canCreateLadderPoll({ guildId, member }) {
+  return guildId === config.discord.guildId && [roles.holdkaptajn, roles.admin].some(id =>
+    member?.roles?.cache?.has(id) || member?.roles?.includes?.(id));
+}
+
+async function handleLadderPoll(interaction) {
+  if (!canCreateLadderPoll(interaction)) {
+    return editTextReply(interaction, "Kun holdkaptajner og administratorer på DZR-serveren kan oprette en Ladder-afstemning.");
+  }
+  const { client, user, guildId, member, options } = interaction;
+  const threshold = options.getInteger("antal") ?? 5;
+  let result;
+  try {
+    result = await createLadderPoll(client, options.getString("team", true), { member, week: options.getInteger("uge") });
+  } catch (error) {
+    return replyError(interaction, "ladder_poll", error);
+  }
+  if (result.error) return editTextReply(interaction, result.error);
+  if (result.duplicate) {
+    const status = result.url ? `Afstemningen findes allerede: ${result.url}` : "Holdet har allerede reserveret denne uge.";
+    return editTextReply(interaction, `${status} Din overvågning er uændret.`);
+  }
+
+  let watch;
+  try {
+    watch = await pollWatcher.addPollWatch(client, user, guildId, result.url, threshold, CANNOT_RIDE);
+  } catch (error) {
+    console.error("[ladder_poll] poll_watch:", error);
+    watch = "⚠️ Kunne ikke starte overvågning. Prøv igen med /poll_watch.";
+  }
+  const content = [`✅ Afstemning oprettet: ${result.url}`, result.warning, `Overvågning: ${watch}`].filter(Boolean).join("\n");
+  return interaction.editReply({ content, allowedMentions: { parse: [] } });
 }
 
 function ladderTeamButtonKey(team) {
@@ -288,6 +325,8 @@ async function handleLadderScout(interaction) {
 }
 
 module.exports = {
+  canCreateLadderPoll,
+  handleLadderPoll,
   handleLadderTeams,
   isLadderTeamsButton,
   handleLadderTeamsButton,

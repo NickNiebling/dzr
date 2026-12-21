@@ -888,6 +888,16 @@ const commands = [
         .setRequired(false)
     ),
   new SlashCommandBuilder()
+    .setName("ladder_poll")
+    .setDescription("Opret en afstemning om løbsdage i holdets kanal")
+    .setDMPermission(false)
+    .addStringOption(option => option.setName("team").setDescription("Vælg et Ladder-hold med en tilknyttet kanal")
+      .setRequired(true).setAutocomplete(true))
+    .addIntegerOption(option => option.setName("uge").setDescription("ISO-uge (standard er næste uge)")
+      .setMinValue(1).setMaxValue(53))
+    .addIntegerOption(option => option.setName("antal").setDescription("Giv besked ved så mange stemmer på en dag (standard er 5)")
+      .setMinValue(1)),
+  new SlashCommandBuilder()
     .setName("poll_watch")
     .setDescription("Få en privat besked, når en mulighed i en afstemning når et antal stemmer")
     .setDMPermission(false)

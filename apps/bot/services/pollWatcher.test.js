@@ -95,6 +95,22 @@ test("the member is told once when an answer reaches the threshold, once when it
   assert.equal(state.dms.length, 4);
 });
 
+test("an excluded answer stays silent after restart and threshold changes, only for that watch", async () => {
+  const { state, client, user, watcher, restart } = setup({ votes: { 1: ["100"], 2: ["101"] } });
+  await watcher.add(client, user, "1", LINK, 5, "Nej");
+  const resumed = restart();
+  await resumed.add(client, user, "1", LINK, 1);
+  await resumed.add(client, { id: "8" }, "1", LINK, 1);
+  state.dms = [];
+  await resumed.check(client);
+  state.votes = {};
+  await resumed.check(client);
+  const alerts = id => state.dms.filter(dm => dm.to === id).map(dm => dm.content);
+  assert.equal(alerts(user.id).length, 2);
+  assert.ok(alerts(user.id).every(text => text.includes("**Ja**")));
+  assert.equal(alerts("8").length, 4);
+});
+
 test("a restart does not repeat a message, and Firestore is read once", async () => {
   const { state, client, user, watcher, restart } = setup({ votes: { 1: ["100"] } });
   await watcher.add(client, user, "1", LINK, 1);
