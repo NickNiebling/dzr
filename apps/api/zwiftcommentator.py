@@ -1,9 +1,26 @@
-import openai
+import sentry_sdk
 import json
 from discord_api import DiscordAPI
 from openai import OpenAI
 import firebase as fb
 import re
+
+DISCORD_LIMIT = 2000
+LENGTH_INSTRUCTION = "Skriv højst 1750 tegn inklusive mellemrum og ZwiftID’er. Prioritér højdepunkterne."
+
+
+def _fit_discord_message(text: str) -> str:
+    """Budget UTF-16 units before and after replacing rider IDs with mentions."""
+    encoded = text.encode("utf-16-le")
+    if len(encoded) <= DISCORD_LIMIT * 2:
+        return text
+    # Reserve one unit for the ellipsis. Drop a partial surrogate or rider reference.
+    prefix = encoded[:(DISCORD_LIMIT - 1) * 2].decode("utf-16-le", errors="ignore")
+    prefix = re.sub(r"<@[^>]*$|\(ZwiftID:[^)]*$", "", prefix, flags=re.IGNORECASE)
+    prefix = re.sub(r"\s\S{0,80}$", "", prefix)
+    sentry_sdk.capture_message("Discord highlight shortened to fit one message", level="warning")
+    return prefix.rstrip() + "…"
+
 
 class ZwiftCommentator:
     def __init__(self, api_key: str, model: str = "gpt-4o"):
@@ -12,6 +29,7 @@ class ZwiftCommentator:
 
     def generate_commentary(self, data: dict) -> str:
         prompt = f"""
+    {LENGTH_INSTRUCTION}
     Du er en dansk sports-kommentator, der dækker Zwift-løb for klubben DZR.
 
     Med afsæt i data fra den seneste uge skal du skrive en kort, engagerende og dramatisk Discord-kommentar med overblik over:
@@ -71,10 +89,11 @@ Kommentar:
             max_tokens=1000
         )
 
-        return response.choices[0].message.content
+        return _fit_discord_message(response.choices[0].message.content)
     
     def generate_upgrade_comment(self, data: dict) -> str:
         prompt = f"""
+    {LENGTH_INSTRUCTION}
     Du er Jørgen Leth – cykelkommentator, poet og filmskaber.
 
 Opgave  
@@ -113,7 +132,7 @@ Stil
             max_tokens=750
         )
 
-        return response.choices[0].message.content
+        return _fit_discord_message(response.choices[0].message.content)
     
     def tag_discord_users(self, message: str) -> str:
         """
@@ -157,6 +176,6 @@ Stil
 
     def send_to_discord_api(self, channel_id: str, message: str, guild_id: str):
         """Post once using the same authenticated client as API alerts."""
-        tagged_message = self.tag_discord_users(message)
+        tagged_message = _fit_discord_message(self.tag_discord_users(message))
         DiscordAPI(guild_id=guild_id).send_channel_message(channel_id, tagged_message)
         return {"success": True}

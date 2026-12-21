@@ -217,6 +217,35 @@ class HighlightFilterTests(unittest.TestCase):
 
 
 class DiscordPostTests(unittest.TestCase):
+    @patch("zwiftcommentator.sentry_sdk.capture_message")
+    def test_both_generators_bound_output_even_when_the_model_ignores_the_prompt(self, warning):
+        with patch("zwiftcommentator.OpenAI"):
+            commentator = main.ZwiftCommentator("test")
+        create = commentator.client.chat.completions.create
+        for generate in (commentator.generate_commentary, commentator.generate_upgrade_comment):
+            create.return_value.choices[0].message.content = "a" * 2000
+            self.assertEqual(generate({}), "a" * 2000)
+            create.return_value.choices[0].message.content = "a" * 1998 + "🚴more"
+            self.assertEqual(generate({}), "a" * 1998 + "…")
+        self.assertEqual(warning.call_count, 2)
+
+    def test_tagging_can_push_a_single_post_over_the_discord_limit(self):
+        commentator = main.ZwiftCommentator.__new__(main.ZwiftCommentator)
+        prefix = "🚴" + "a" * 1978 + " "
+        message = prefix + "(ZwiftID: 1)"
+        with (
+            patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "test-token"}),
+            patch.object(firebase, "get_collection", return_value=[{"zwiftId": 1, "discordId": "123456789012345678"}]),
+            patch("discord_api.requests.post") as post,
+            patch("zwiftcommentator.sentry_sdk.capture_message") as warning,
+        ):
+            commentator.send_to_discord_api("123", message, "guild")
+            post.assert_called_once()
+            content = post.call_args.kwargs["json"]["content"]
+            self.assertLessEqual(len(content.encode("utf-16-le")) // 2, 2000)
+            self.assertEqual(content, prefix.rstrip() + "…")
+            warning.assert_called_once_with("Discord highlight shortened to fit one message", level="warning")
+
     def test_commentator_uses_bot_auth_and_never_resends_on_failure(self):
         import requests
         commentator = main.ZwiftCommentator.__new__(main.ZwiftCommentator)
