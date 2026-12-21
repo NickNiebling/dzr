@@ -24,13 +24,24 @@ async function readRoles(discordId: string, botToken: string): Promise<string[] 
   let res = await request()
   for (let attempt = 0; res.status === 429; attempt++) {
     // All member requests here share one guild and bot. Discord specifies seconds.
-    const seconds = Number(res.headers.get('Retry-After'))
+    let seconds = Number(res.headers.get('Retry-After'))
+    if (!(seconds > 0)) {
+      const body = await res.json().catch(() => null)
+      seconds = Number(body?.retry_after)
+    }
     const delay = seconds > 0 && Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 1000
     limitedUntil = Math.max(limitedUntil, Date.now() + delay)
-    if (attempt || delay > 500) break
+    if (attempt || delay > 1500) break
     await new Promise(resolve => setTimeout(resolve, delay))
     if (Date.now() < limitedUntil) break
     res = await request()
+  }
+  // The final successful request in a bucket also tells us when it resets.
+  if (res.headers.get('X-RateLimit-Remaining') === '0') {
+    const reset = Number(res.headers.get('X-RateLimit-Reset-After'))
+    if (Number.isFinite(reset) && reset > 0) {
+      limitedUntil = Math.max(limitedUntil, Date.now() + Math.ceil(reset * 1000))
+    }
   }
   if (res.status === 404) return []
   if (!res.ok) {

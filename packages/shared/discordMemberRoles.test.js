@@ -39,3 +39,23 @@ test('long or repeated limits pause the guild and never elevate non-admins', asy
     assert.equal(calls.length, expected);
   }
 });
+
+test('honours fractional Discord JSON retry_after when the header is absent', async () => {
+  const { fetchMemberRolesViaBot: read, calls } = setup([
+    Response.json({ retry_after: 1.25 }, { status: 429 }),
+    Response.json({ roles: ['member'] }),
+  ]);
+  assert.deepEqual(await read('1'), ['member']);
+  assert.deepEqual(calls, [100, 1350]);
+});
+
+test('exhausting a bucket prevents a second request before reset', async () => {
+  const { fetchMemberRolesViaBot: read, calls } = setup([
+    Response.json({ roles: [] }, { headers: {
+      'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset-After': '1.2',
+    } }),
+  ]);
+  assert.deepEqual(await read('1'), []);
+  assert.equal(await read('2'), null);
+  assert.deepEqual(calls, [100]);
+});
