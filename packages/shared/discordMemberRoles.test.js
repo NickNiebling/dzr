@@ -6,16 +6,18 @@ const { compile } = require('./test-support/membership');
 function setup(responses) {
   let now = 100;
   const calls = [];
+  const events = [];
   const roles = loadCommonJs(compile('lib/discordMemberRoles'), {
+    '@sentry/nextjs': { captureMessage: (message, options) => events.push({ message, ...options }) },
     '@/app/lib/sharedConstants': { ADMIN_ROLE_ID: 'admin', DISCORD_GUILD_ID_DEFAULT: 'guild' },
   }, {
     process: { env: { DISCORD_BOT_TOKEN: 'test' } },
     Date: { now: () => now },
     setTimeout: (resolve, ms) => { now += ms; resolve(); },
     fetch: async () => { calls.push(now); return responses.shift(); },
-    console: { error() {} },
+    console: { error: message => events.push({ level: 'error', message }) },
   });
-  return { ...roles, calls };
+  return { ...roles, calls, events, advance: ms => { now += ms; } };
 }
 
 const limited = seconds => new Response(null, { status: 429, headers: { 'Retry-After': String(seconds) } });
@@ -41,12 +43,15 @@ test('long or repeated limits pause the guild and never elevate non-admins', asy
 });
 
 test('honours fractional Discord JSON retry_after when the header is absent', async () => {
-  const { fetchMemberRolesViaBot: read, calls } = setup([
-    Response.json({ retry_after: 1.25 }, { status: 429 }),
+  const { fetchMemberRolesViaBot: read, calls, events } = setup([
+    Response.json({ retry_after: 1.25, message: 'private-body' }, { status: 429 }),
     Response.json({ roles: ['member'] }),
   ]);
   assert.deepEqual(await read('1'), ['member']);
   assert.deepEqual(calls, [100, 1350]);
+  assert.deepEqual(events.map(e => e.level), ['warning']);
+  assert.equal(events[0].extra.retryAfterMs, 1250);
+  assert.doesNotMatch(JSON.stringify(events), /private-body|Bot test/);
 });
 
 test('exhausting a bucket prevents a second request before reset', async () => {
@@ -54,8 +59,32 @@ test('exhausting a bucket prevents a second request before reset', async () => {
     Response.json({ roles: [] }, { headers: {
       'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset-After': '1.2',
     } }),
+    Response.json({ roles: ['member'] }),
   ]);
   assert.deepEqual(await read('1'), []);
-  assert.equal(await read('2'), null);
-  assert.deepEqual(calls, [100]);
+  assert.deepEqual(await read('2'), ['member']);
+  assert.deepEqual(calls, [100, 1300]);
+});
+
+test('rate limiting cannot restore a revoked admin role after the cache expires', async () => {
+  const { isAdminNow, advance, events } = setup([Response.json({ roles: [] }), limited(20)]);
+  const token = { isAdmin: true, discordId: 'private-id' };
+  assert.equal(await isAdminNow(token), false);
+  advance(301000);
+  assert.equal(await isAdminNow(token), false);
+  assert.equal(events[0].level, 'warning');
+  assert.equal(events[0].extra.action, 'defer');
+  assert.doesNotMatch(JSON.stringify(events), /private-id/);
+});
+
+test('bot credential failures remain actionable without logging the response', async () => {
+  const { fetchMemberRolesViaBot: read, events } = setup([new Response('private', { status: 401 })]);
+  assert.equal(await read('1'), null);
+  assert.deepEqual(events, [{ level: 'error', message: '[auth] bot member lookup failed status=401' }]);
+});
+
+test('malformed Discord responses report an error without the body', async () => {
+  const { fetchMemberRolesViaBot: read, events } = setup([new Response('private')]);
+  assert.equal(await read('1'), null);
+  assert.deepEqual(events, [{ message: 'Discord member lookup failed', level: 'error', extra: { kind: 'invalid-json' } }]);
 });

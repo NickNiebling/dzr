@@ -1,9 +1,12 @@
+import { captureMessage } from '@sentry/nextjs'
 import { ADMIN_ROLE_ID, DISCORD_GUILD_ID_DEFAULT } from '@/app/lib/sharedConstants'
 
 const DISCORD_GUILD_ID = (process.env.DISCORD_GUILD_ID || DISCORD_GUILD_ID_DEFAULT) as string
 
 const pending = new Map<string, Promise<string[] | null>>()
 let limitedUntil = 0
+let bucketReset = 0
+const MAX_WAIT_MS = 1500
 
 /** Guild roles for a member, read with the bot token. [] if not in the guild, null if Discord could not answer. */
 export async function fetchMemberRolesViaBot(discordId: string): Promise<string[] | null> {
@@ -12,13 +15,27 @@ export async function fetchMemberRolesViaBot(discordId: string): Promise<string[
   const active = pending.get(discordId)
   if (active) return active
   if (Date.now() < limitedUntil) return null
-  const lookup = readRoles(discordId, botToken).finally(() => pending.delete(discordId))
+  const lookup = readRoles(discordId, botToken).catch(error => {
+    const timeout = error?.name === 'TimeoutError'
+    const kind = timeout ? 'timeout' : error instanceof SyntaxError ? 'invalid-json' : 'request'
+    captureMessage('Discord member lookup failed', { level: timeout ? 'warning' : 'error', extra: { kind } })
+    return null
+  }).finally(() => pending.delete(discordId))
   pending.set(discordId, lookup)
   return lookup
 }
 
 async function readRoles(discordId: string, botToken: string): Promise<string[] | null> {
+  const deadline = Date.now() + MAX_WAIT_MS
+  const wait = bucketReset - Date.now()
+  if (wait > MAX_WAIT_MS) return null
+  if (wait > 0) {
+    await new Promise(resolve => setTimeout(resolve, wait))
+    if (Date.now() < Math.max(bucketReset, limitedUntil)) return null
+  }
   const request = () => fetch(`https://discord.com/api/v10/guilds/${DISCORD_GUILD_ID}/members/${discordId}`, {
+    // An explicit signal opts out of Next's request memoization on retry.
+    signal: AbortSignal.timeout(5000), cache: 'no-store',
     headers: { Authorization: `Bot ${botToken}` },
   })
   let res = await request()
@@ -29,19 +46,22 @@ async function readRoles(discordId: string, botToken: string): Promise<string[] 
       const body = await res.json().catch(() => null)
       seconds = Number(body?.retry_after)
     }
-    const delay = seconds > 0 && Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 1000
+    const delay = seconds > 0 && seconds <= 86400 ? Math.ceil(seconds * 1000) : 1000
     limitedUntil = Math.max(limitedUntil, Date.now() + delay)
-    if (attempt || delay > 1500) break
+    const retry = attempt === 0 && limitedUntil <= deadline
+    captureMessage('Discord member lookup rate limited', {
+      level: 'warning',
+      extra: { status: 429, attempt: attempt + 1, retryAfterMs: delay, action: retry ? 'wait' : 'defer' },
+    })
+    if (!retry) return null
     await new Promise(resolve => setTimeout(resolve, delay))
-    if (Date.now() < limitedUntil) break
+    if (Date.now() < Math.max(bucketReset, limitedUntil)) return null
     res = await request()
   }
   // The final successful request in a bucket also tells us when it resets.
-  if (res.headers.get('X-RateLimit-Remaining') === '0') {
+  if (res.ok && res.headers.get('X-RateLimit-Remaining') === '0') {
     const reset = Number(res.headers.get('X-RateLimit-Reset-After'))
-    if (Number.isFinite(reset) && reset > 0) {
-      limitedUntil = Math.max(limitedUntil, Date.now() + Math.ceil(reset * 1000))
-    }
+    if (reset > 0 && reset <= 86400) bucketReset = Math.max(bucketReset, Date.now() + Math.ceil(reset * 1000))
   }
   if (res.status === 404) return []
   if (!res.ok) {
@@ -58,7 +78,7 @@ const adminChecks = new Map<string, { admin: boolean; at: number }>()
 /**
  * The login token sets isAdmin once, and the session lasts up to 30 days.
  * This rechecks the Admin role on Discord (cached 5 minutes), so removing the role takes effect quickly.
- * If Discord cannot be reached, the token decides, so a Discord outage does not lock admins out.
+ * On outage, keep the last confirmed decision if available. A stale token must not restore a revoked role.
  */
 export async function isAdminNow(token: unknown): Promise<boolean> {
   const t = (token || {}) as { isAdmin?: unknown; discordId?: unknown }
@@ -70,7 +90,7 @@ export async function isAdminNow(token: unknown): Promise<boolean> {
   if (cached && Date.now() - cached.at < ADMIN_CHECK_TTL_MS) return cached.admin
 
   const roles = await fetchMemberRolesViaBot(discordId).catch(() => null)
-  if (roles === null) return true
+  if (roles === null) return cached?.admin ?? true
   const admin = roles.includes(ADMIN_ROLE_ID)
   adminChecks.set(discordId, { admin, at: Date.now() })
   return admin
