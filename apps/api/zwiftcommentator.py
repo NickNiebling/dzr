@@ -1,6 +1,6 @@
 import openai
 import json
-import requests
+from discord_api import DiscordAPI
 from openai import OpenAI
 import firebase as fb
 import re
@@ -153,32 +153,8 @@ Stil
         
         return modified_message
 
-    def send_to_discord_api(self, channel_id: str, message: str, api_url: str):
-        """
-        Send a message to a Discord channel using the Discord API.
-        
-        Args:
-            channel_id (str): The ID of the Discord channel to send the message to
-            message (str): The message content to send
-            api_url (str): The URL of the Discord API
-            
-        Returns:
-            dict: The response from the Discord API
-        """
-        
-        # Tag Discord users in the message
+    def send_to_discord_api(self, channel_id: str, message: str, guild_id: str):
+        """Post once using the same authenticated client as API alerts."""
         tagged_message = self.tag_discord_users(message)
-                
-        payload = {
-            "channelId": channel_id,
-            "messageContent": tagged_message
-        }
-
-        headers = {
-            "Content-Type": "application/json"
-        }
-
-        response = requests.post(api_url, json=payload, headers=headers)
-        response.raise_for_status()
-        return response.json()
-
+        DiscordAPI(guild_id=guild_id).send_channel_message(channel_id, tagged_message)
+        return {"success": True}

@@ -90,7 +90,6 @@ organizer_zwift_api = ZwiftAPI(ZWIFT_ORGANIZER_USERNAME, ZWIFT_ORGANIZER_PASSWOR
 OPENAI_KEY = os.getenv("OPENAI_KEY", "your_openai_key")
 
 DISCORD_GOSSIP_ID = os.getenv("DISCORD_GOSSIP_ID", "your_discord_gossip_id")
-DISCORD_BOT_URL = os.getenv("DISCORD_BOT_URL", "your_discord_bot_url")
 DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "your_discord_bot_token")
 DISCORD_GUILD_ID = os.getenv("DISCORD_GUILD_ID", _SHARED_GUILD)
 
@@ -1259,7 +1258,7 @@ def generate_and_post_commentary(club_id):
         response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=commentary,
-            api_url=DISCORD_BOT_URL
+            guild_id=DISCORD_GUILD_ID
         )
 
         print("[DEBUG] Discord response:", response)
@@ -1313,7 +1312,7 @@ def generate_and_post_upgrades():
         discord_response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=comment,
-            api_url=DISCORD_BOT_URL
+            guild_id=DISCORD_GUILD_ID
         )
 
         if discord_response and discord_response.get("success"):

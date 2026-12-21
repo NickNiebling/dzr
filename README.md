@@ -98,7 +98,7 @@ Binds `0.0.0.0:$PORT` (`8080` locally). Firebase uses Application Default Creden
 
 Cloud Run deploys `apps/api` from this repo. The service name stays `zwiftpower`. Health check is `GET /` and returns `{"service":"dzr-api",...}`. Admin UI is on the Next site, not this service.
 
-Required API env names: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `CONTENT_API_KEY`, `ZWIFT_USERNAME`, `ZWIFT_PASSWORD`, `ZWIFTPOWER_CLUB_ID`, `FLASK_SECRET_KEY`. Legacy commentary jobs use `DISCORD_BOT_URL`, but Render has no general-purpose posting route; [the posting path is unresolved in this checkout](docs/architecture/findings.md#incomplete-and-legacy-paths).
+Required API env names: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `CONTENT_API_KEY`, `ZWIFT_USERNAME`, `ZWIFT_PASSWORD`, `ZWIFTPOWER_CLUB_ID`, `FLASK_SECRET_KEY`. Scheduled commentary and upgrades use the bot token to post directly to `DISCORD_GOSSIP_ID`. Grant the bot permission to send messages in that channel.
 
 ### Ladder session administration
 
