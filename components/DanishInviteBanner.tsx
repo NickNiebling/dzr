@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Alert, AlertDescription, AlertIcon, AlertTitle, Box, Button, CloseButton, Flex, Link } from "@chakra-ui/react";
 
 function getBrowserLanguage(): string | null {
@@ -18,7 +19,12 @@ function shouldShowForDanish(): boolean {
 
 const DISMISS_KEY = "dzr.dk_invite_dismissed_v1";
 
+// The banner is fixed to the bottom of the screen, where it covers the MobilePay button on phones.
+const PAYMENT_PATHS = ["/gave", "/join"];
+
 export default function DanishInviteBanner() {
+  const pathname = usePathname() || "";
+  const onPaymentPath = PAYMENT_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -43,7 +49,7 @@ export default function DanishInviteBanner() {
     setVisible(false);
   };
 
-  if (!visible) return null;
+  if (!visible || onPaymentPath) return null;
 
   return (
     <Box
