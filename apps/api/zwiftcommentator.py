@@ -143,7 +143,9 @@ Stil
         # Replace (ZwiftID: <ZwiftID>) with Discord mentions in the message
         for zwiftid,discord_id in zwiftid_to_discord.items():
             
-            pattern = '(ZwiftID: ' + zwiftid + ')'
+            if not str(zwiftid).isdigit() or not str(discord_id).isdigit():
+                continue
+            pattern = rf'\(ZwiftID: {zwiftid}\)'
             
             # Replace with Discord mention format: <@DISCORD_ID>
             modified_message = re.sub(pattern, f"<@{discord_id}>", modified_message, flags=re.IGNORECASE)

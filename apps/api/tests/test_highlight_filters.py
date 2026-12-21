@@ -216,17 +216,16 @@ class HighlightFilterTests(unittest.TestCase):
         self.commentator.assert_not_called()
 
 
-
 class DiscordPostTests(unittest.TestCase):
     def test_commentator_uses_bot_auth_and_never_resends_on_failure(self):
         import requests
         commentator = main.ZwiftCommentator.__new__(main.ZwiftCommentator)
-        commentator.tag_discord_users = Mock(return_value="<@42> @everyone")
         with (
             patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "test-token"}),
+            patch.object(firebase, "get_collection", return_value=[{"zwiftId": 1234, "discordId": "42"}]),
             patch("discord_api.requests.post") as post,
         ):
-            self.assertTrue(commentator.send_to_discord_api("123", "text", "guild")["success"])
+            self.assertTrue(commentator.send_to_discord_api("123", "(ZwiftID: 1234) @everyone", "guild")["success"])
             post.assert_called_once()
             self.assertEqual(post.call_args.args[0], "https://discord.com/api/v10/channels/123/messages")
             self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bot test-token")

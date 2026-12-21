@@ -354,8 +354,10 @@ class ObservabilityTest(unittest.TestCase):
         ):
             bot = factory.return_value
             bot.generate_upgrade_comment.side_effect = [ValueError("private-text"), "ok", "ok"]
+            refused = Mock(status_code=429)
+            refused.json.return_value = {"code": 20028, "retry_after": 2.5, "message": "private-body"}
             bot.send_to_discord_api.side_effect = [
-                requests.HTTPError("private-url", response=Mock(status_code=429)), {"success": False},
+                requests.HTTPError("private-url", response=refused), {"success": False},
             ]
             for stage in ["zwiftpower_login", "generation", "discord", "discord"]:
                 job = "commentary/42" if stage == "zwiftpower_login" else "upgrades"
@@ -367,6 +369,9 @@ class ObservabilityTest(unittest.TestCase):
                 self.assertEqual(details["stage"], stage)
                 if details["error_type"] == "HTTPError":
                     self.assertEqual(details["upstream_status"], 429)
+                    self.assertEqual(details["discord_code"], 20028)
+                    self.assertEqual(details["retry_after_seconds"], 2.5)
+                self.assertEqual(event["level"], "error")  # The scheduled post was not delivered.
                 self.assertNotIn("private-", str(event))
             self.assertEqual(bot.send_to_discord_api.call_count, 2)
 
