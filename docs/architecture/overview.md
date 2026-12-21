@@ -146,7 +146,7 @@ The website contains public pages, `/join`, `/members-zone`, `/admin` and `/api/
 
 The bot keeps Discord gateway connections open and owns a minute scheduler. Coach is an optional second Discord client, not a fourth deployed service. The Flask API brokers credentialed race integrations, content scheduling and roster jobs. Its former human admin pages return `410`; administration is on the website.
 
-The reverse bot → website arrow is specifically weekly race automation. There is no implemented general-purpose Flask → Render message API. The bot HTTP server exposes health and the separately authenticated [OBS streaming callback](streaming.md); the latter verifies streams before posting. See [findings](findings.md#incomplete-and-legacy-paths) before relying on older commentary instructions.
+The reverse bot → website arrow is specifically weekly race automation. There is no implemented general-purpose Flask → Render message API. The bot HTTP server exposes health and the separately authenticated [OBS streaming callback](streaming.md); the latter verifies streams before posting. For weekly commentary and rider upgrades, Flask sends one message directly to `DISCORD_GOSSIP_ID` using the [Discord REST client](../../apps/api/discord_api.py) authenticated with `DISCORD_BOT_TOKEN`.
 
 Implementation: [Next routes](../../app/api/), [bot entry point](../../apps/bot/bot.js), [Flask routes and guards](../../apps/api/main.py), [bot health server](../../apps/bot/services/server.js), [Render definition](../../render.yaml).
 

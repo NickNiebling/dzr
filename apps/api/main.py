@@ -90,7 +90,6 @@ organizer_zwift_api = ZwiftAPI(ZWIFT_ORGANIZER_USERNAME, ZWIFT_ORGANIZER_PASSWOR
 OPENAI_KEY = os.getenv("OPENAI_KEY", "your_openai_key")
 
 DISCORD_GOSSIP_ID = os.getenv("DISCORD_GOSSIP_ID", "your_discord_gossip_id")
-DISCORD_BOT_URL = os.getenv("DISCORD_BOT_URL", "your_discord_bot_url")
 DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "your_discord_bot_token")
 DISCORD_GUILD_ID = os.getenv("DISCORD_GUILD_ID", _SHARED_GUILD)
 
@@ -1219,6 +1218,17 @@ def _report_post_failure(stage, exc):
     details = {"job": request.endpoint, "stage": stage, "error_type": type(exc).__name__}
     if isinstance(status, int):
         details["upstream_status"] = status
+    if stage == "discord" and isinstance(exc, requests.HTTPError) and exc.response is not None:
+        # Keep Discord's diagnostic codes, never its response text or request payload.
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            if type(body.get("code")) is int and 0 <= body["code"] <= 999999:
+                details["discord_code"] = body["code"]
+            if type(body.get("retry_after")) in (int, float) and 0 <= body["retry_after"] <= 86400:
+                details["retry_after_seconds"] = body["retry_after"]
     safe = RuntimeError(f"{request.endpoint} failed during {stage} ({type(exc).__name__})")
     capture_handled_exception(safe.with_traceback(exc.__traceback__), 500, contexts={"scheduled_post": details})
 
@@ -1243,8 +1253,6 @@ def generate_and_post_commentary(club_id):
         allowed_zwids = _get_club_member_zwift_ids()
         results = zp.get_team_results(club_id, allowed_zwids=allowed_zwids)
 
-        print("[DEBUG] Team results fetched:", results)
-
         if not results or not results.get("data"):
             return jsonify({"message": "No eligible results found."}), 200
 
@@ -1253,16 +1261,12 @@ def generate_and_post_commentary(club_id):
         commentator = ZwiftCommentator(api_key=OPENAI_KEY)
         commentary = commentator.generate_commentary(results_summary)
 
-        print("[DEBUG] Commentary generated:\n", commentary)
-
         stage = "discord"
         response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=commentary,
-            api_url=DISCORD_BOT_URL
+            guild_id=DISCORD_GUILD_ID
         )
-
-        print("[DEBUG] Discord response:", response)
 
         if response and response.get("success"):
             return jsonify({"success": True, "message": commentary})
@@ -1313,7 +1317,7 @@ def generate_and_post_upgrades():
         discord_response = commentator.send_to_discord_api(
             channel_id=DISCORD_GOSSIP_ID,
             message=comment,
-            api_url=DISCORD_BOT_URL
+            guild_id=DISCORD_GUILD_ID
         )
 
         if discord_response and discord_response.get("success"):

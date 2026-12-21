@@ -18,7 +18,6 @@ These findings are grounded in upstream `d7546b0`, inspected on 2026-10-26. They
 
 ## Incomplete and legacy paths
 
-- **Flask → bot posting:** [commentary jobs](../../apps/api/main.py) call `DISCORD_BOT_URL` through [zwiftcommentator](../../apps/api/zwiftcommentator.py), but the Render [HTTP server](../../apps/bot/services/server.js) has no matching general-purpose message-ingestion route. Its newer [OBS callback](streaming.md) is independently authenticated and verifies public streams; it is not a replacement for that legacy posting route. Whether deployment supplies an alternate URL or adapter is unknown.
 - **Deferred role delivery:** [website role synchronization](../../app/utils/discordRoleSync.ts) writes failures to `role_updates`; repository search found producers and no consumer. This is recorded as unresolved, not drawn as a working bot queue. Direct synchronization, bot event verification and admin reconciliation are distinct existing paths.
 - **Route guards differ:** several legacy effectful website routes lack explicit authentication, and the two payment callback families differ. See the concrete [security limitations](security.md#existing-boundaries-and-limitations). Application behavior was not changed as part of documenting them.
 - **Legacy rider-score queue:** Flask still exposes initialization/processing routes, but its comments say the queue is no longer needed for the Discord member view. Current snapshots use ZwiftRacing `zrs.score`; do not read remaining queue code as the primary ingestion design.
