@@ -18,7 +18,7 @@ export async function fetchMemberRolesViaBot(discordId: string): Promise<string[
   const lookup = readRoles(discordId, botToken).catch(error => {
     const timeout = error?.name === 'TimeoutError'
     const kind = timeout ? 'timeout' : error instanceof SyntaxError ? 'invalid-json' : 'request'
-    captureMessage('Discord member lookup failed', { level: timeout ? 'warning' : 'error', extra: { kind } })
+    captureMessage(timeout ? 'Discord member lookup timed out' : 'Discord member lookup failed', { level: timeout ? 'warning' : 'error', extra: { kind } })
     return null
   }).finally(() => pending.delete(discordId))
   pending.set(discordId, lookup)
@@ -46,7 +46,7 @@ async function readRoles(discordId: string, botToken: string): Promise<string[] 
       const body = await res.json().catch(() => null)
       seconds = Number(body?.retry_after)
     }
-    const delay = seconds > 0 && seconds <= 86400 ? Math.ceil(seconds * 1000) : 1000
+    const delay = seconds > 0 && Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 1000
     limitedUntil = Math.max(limitedUntil, Date.now() + delay)
     const retry = attempt === 0 && limitedUntil <= deadline
     captureMessage('Discord member lookup rate limited', {
