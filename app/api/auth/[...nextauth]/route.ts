@@ -116,6 +116,7 @@ const handler = NextAuth({
 						tags: { lookup: "login", outcome: access.paid ? "paid_fallback" : "blocked" },
 					});
 				}
+				if (!access.allow && access.unavailable) return "/login?error=DiscordUnavailable";
 				if (access.allow) loginDecisions.set(account, { discordId, access });
 				return access.allow;
 			} catch (err) {

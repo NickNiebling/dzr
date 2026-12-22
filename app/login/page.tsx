@@ -24,6 +24,9 @@ import { signIn } from 'next-auth/react';
 import { FaDiscord } from 'react-icons/fa';
 
 function loginErrorMessage(error: string) {
+  if (error === 'DiscordUnavailable') {
+    return 'Vi kunne ikke tjekke dine Discord-roller lige nu. Vent et øjeblik, og prøv at logge ind igen.';
+  }
   if (error === 'AccessDenied') {
     return 'Discord godkendte dig, men den konto er ikke registreret som betalende medlem i år. Brug samme Discord-konto som på /join.';
   }
@@ -81,7 +84,7 @@ function LoginContent() {
             Log ind med den Discord-konto, der er brugt til kontingent. Betalende klubmedlemmer kommer ind, også selvom Discord-rollen ikke er opdateret endnu.
           </Text>
           <Button isLoading={starting} onClick={handleSignInDiscord} leftIcon={<FaDiscord />} background="rgba(88, 101, 242, 0.95)" color={'white'} width='xs'>
-            {urlError === 'OAuthCallback' ? 'Start Discord-login igen' : 'Sign in with Discord'}
+            {urlError === 'OAuthCallback' || urlError === 'DiscordUnavailable' ? 'Start Discord-login igen' : 'Sign in with Discord'}
           </Button>
           {startFailed || urlError ? (
             <Text role="alert" color="orange.200" width="xs" textAlign="left">
