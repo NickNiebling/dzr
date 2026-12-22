@@ -1,4 +1,4 @@
-const { ChannelType, RESTJSONErrorCodes } = require("discord.js");
+const { ChannelType, RESTJSONErrorCodes, ThreadAutoArchiveDuration } = require("discord.js");
 const config = require("../../config/config");
 const { ladderDocument } = require("./ladderStore");
 const ladderTeams = require("./ladderTeams");
@@ -160,7 +160,11 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     }
     if (expired()) return timedOut;
     const recovered = Boolean(thread);
-    if (!thread) thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    if (!thread) thread = await channel.threads.create({
+      name, type: ChannelType.PublicThread,
+      // Votes do not keep a thread active, and the channel default can be one day. One week is the longest Discord allows.
+      autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek,
+    });
     if (expired()) return timedOut;
     if (thread.id !== claim.threadId) await ref.update({ threadId: thread.id });
 

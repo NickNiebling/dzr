@@ -106,7 +106,7 @@ test("Copenhagen Monday in ISO week 53 defaults to week 01, a native poll and a 
   const { interaction, reply, channel, thread, watch, docs } = setup(t);
   await handleInteractions(interaction);
   assert.deepEqual(interaction.deferReply.mock.calls[0].arguments[0], { flags: MessageFlags.Ephemeral });
-  assert.deepEqual(channel.threads.create.mock.calls[0].arguments[0], { name: "🪜Uge 01", type: ChannelType.PublicThread });
+  assert.deepEqual(channel.threads.create.mock.calls[0].arguments[0], { name: "🪜Uge 01", type: ChannelType.PublicThread, autoArchiveDuration: 10080 });
   assert.ok(docs.has("ladder_bot/poll-2027-W01-dzr"));
   const { poll } = thread.send.mock.calls[0].arguments[0];
   assert.deepEqual(poll.answers.map(a => a.text), ["4/1 Mandag", "5/1 Tirsdag", "6/1 Onsdag", "7/1 Torsdag", "8/1 Fredag", "9/1 Lørdag", "10/1 Søndag", "Kan ikke"]);
