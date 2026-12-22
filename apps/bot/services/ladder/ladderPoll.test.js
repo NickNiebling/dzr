@@ -33,7 +33,7 @@ function setup(t, overrides = {}) {
   const team = { name: "DZR", channelId: "10" };
   t.mock.method(ladderTeams, "getTeam", async name => name.trim().toLowerCase() === "dzr" ? team : null);
   const watch = t.mock.method(pollWatcher, "addPollWatch", async () => "✅ Aktiv");
-  const thread = { id: "20", parentId: team.channelId, send: t.mock.fn(async () => ({ url })) };
+  const thread = { id: "20", parentId: team.channelId, messages: { fetch: async () => [] }, send: t.mock.fn(async () => ({ url })) };
   const bot = { id: "99" };
   const channel = {
     id: team.channelId, type: ChannelType.GuildText, guild: { id: guildId, members: { me: bot } },
@@ -150,7 +150,7 @@ test("concurrent calls reserve one poll per team and ISO week, including across 
 });
 
 test("a failed reservation stops the post, a failed link write preserves the poll and its watch", async t => {
-  const { interaction, reply, channel, watch } = setup(t);
+  const { interaction, reply, channel, thread, docs, watch } = setup(t);
   t.mock.method(console, "error", () => {});
   const offline = async () => { throw new Error("offline"); };
   t.mock.method(db, "runTransaction", offline, { times: 1 });
@@ -158,17 +158,44 @@ test("a failed reservation stops the post, a failed link write preserves the pol
   assert.equal(channel.threads.create.mock.callCount(), 0);
 
   const ref = db.collection("ladder_bot").doc("test");
-  ref.update = offline;
+  t.mock.method(ref, "update").mock.mockImplementationOnce(offline, 1);
+  watch.mock.mockImplementationOnce(offline);
   db.collection = () => ({ doc: () => ref });
   await handleLadderPoll(interaction);
   assert.ok(reply().includes(url) && reply().includes("kunne ikke gemmes"));
+  assert.equal(docs.get(ref.id).threadId, thread.id);
+  const poll = thread.send.mock.calls[0].arguments[0].poll;
+  interaction.client.user = { id: "99" };
+  thread.messages = { fetch: async () => [
+    { author: interaction.user, poll, url: "wrong" },
+    { author: interaction.client.user, poll, url },
+  ] };
   await handleLadderPoll(interaction);
+  assert.ok(reply().includes(url) && reply().includes("Aktiv"));
+  assert.equal(docs.get(ref.id).url, url);
+  assert.deepEqual(watch.mock.calls[1].arguments.slice(3), [url, 5, "Kan ikke"]);
+
+  interaction.user = { id: "8" };
+  delete thread.messages;
+  await handleLadderPoll(interaction);
+  assert.equal(watch.mock.calls[2].arguments[1].id, "8");
   assert.equal(channel.threads.create.mock.callCount(), 1);
-  assert.equal(watch.mock.callCount(), 1);
+  assert.equal(thread.send.mock.callCount(), 1);
+});
+
+test("a timeout on the first send retains the thread without resending", async t => {
+  const { interaction, docs, thread, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].threadId, thread.id);
+  await handleLadderPoll(interaction);
+  assert.equal(thread.send.mock.callCount(), 1);
+  assert.equal(watch.mock.callCount(), 0);
 });
 
 test("Discord rejection allows retry in the same thread, an ambiguous send prevents a duplicate", async t => {
-  const { interaction, reply, channel, thread, watch } = setup(t);
+  const { interaction, reply, channel, thread, watch, docs } = setup(t);
   t.mock.method(console, "error", () => {});
   thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error("denied"), { status: 403 }); });
   await handleLadderPoll(interaction);
@@ -176,6 +203,7 @@ test("Discord rejection allows retry in the same thread, an ambiguous send preve
   thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
   await handleLadderPoll(interaction);
   assert.match(reply(), /Kunne ikke bekræfte/);
+  assert.equal([...docs.values()][0].threadId, thread.id);
   await handleLadderPoll(interaction);
   assert.equal(channel.threads.create.mock.callCount(), 1);
   assert.equal(thread.send.mock.callCount(), 2);

@@ -51,22 +51,24 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   }
 
   const number = String(target.week).padStart(2, "0");
+  const question = `Hvilke dage kan du køre Ladder i uge ${number}?`;
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
   // Claim the week across bot processes. Never call Discord inside a retried Firestore transaction.
   const claim = await ref.firestore.runTransaction(async (tx) => {
     const saved = (await tx.get(ref)).data();
     if (saved && saved.status !== "retry") {
-      return { duplicate: true, url: saved.channelId === channel.id ? saved.url : null };
+      return saved.channelId === channel.id ? { duplicate: true, url: saved.url, threadId: saved.threadId } : { duplicate: true };
     }
     const threadId = saved?.channelId === channel.id ? saved.threadId : null;
     tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: now });
     return { threadId };
   });
-  if (claim.duplicate) return claim;
+  if (claim.duplicate && (claim.url || !claim.threadId)) return claim;
 
   let thread;
   let message;
+  let sending = false;
   try {
     if (claim.threadId) {
       const previous = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
@@ -76,22 +78,34 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
       if (previous && previous.parentId !== channel.id) throw new Error("Misplaced Ladder thread");
       thread = previous;
     }
-    if (!thread) {
-      thread = await channel.threads.create({ name: `🪜Uge ${number}`, type: ChannelType.PublicThread });
+    if (claim.duplicate) {
+      // A send may have succeeded before the receipt was saved. Never resend on this path.
+      if (!thread) return claim;
+      const first = await thread.messages.fetch({ after: "0", limit: 100 });
+      message = first.find(m => m.author.id === client.user.id && m.poll?.question.text === question);
+      if (!message) return claim;
+    } else {
+      if (!thread) {
+        thread = await channel.threads.create({ name: `🪜Uge ${number}`, type: ChannelType.PublicThread });
+        await ref.update({ threadId: thread.id });
+      }
+      sending = true;
+      message = await thread.send({
+        poll: {
+          question: { text: question },
+          answers: ANSWERS.map(text => ({ text })),
+          duration: 24,
+          allowMultiselect: true,
+        },
+      });
     }
-    message = await thread.send({
-      poll: {
-        question: { text: `Hvilke dage kan du køre Ladder i uge ${number}?` },
-        answers: ANSWERS.map(text => ({ text })),
-        duration: 24,
-        allowMultiselect: true,
-      },
-    });
   } catch (error) {
-    console.error("[ladder_poll] Discord:", error);
+    console.error("[ladder_poll] Delivery:", error);
+    if (claim.duplicate) return { error: "Kunne ikke hente afstemningen. Prøv igen senere." };
     // Reuse the thread on a definite rejection. A timeout may mean Discord accepted the poll.
-    if (!thread || (error.status >= 400 && error.status < 500)) {
+    if (!sending || (error.status >= 400 && error.status < 500)) {
       await ref.update({ status: "retry", threadId: thread?.id ?? claim.threadId });
+      if (thread && !sending) return { error: `Kunne ikke gemme tråden <#${thread.id}>. Prøv igen senere.` };
       return { error: thread
         ? `Tråden <#${thread.id}> er oprettet, men Discord afviste afstemningen. Prøv igen i samme tråd med /ladder_poll.`
         : "Kunne ikke oprette eller hente tråden. Prøv igen senere." };
@@ -99,13 +113,14 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
     return { error: `Kunne ikke bekræfte afstemningen i <#${thread.id}>. Tjek tråden, og kontakt en administrator.` };
   }
 
+  const result = { url: message.url, duplicate: claim.duplicate };
   try {
-    await ref.update({ status: "posted", threadId: thread.id, url: message.url });
+    await ref.update({ status: "posted", url: message.url });
   } catch (error) {
     console.error("[ladder_poll] Could not save poll link:", error);
-    return { url: message.url, warning: "⚠️ Linket kunne ikke gemmes i Ladder." };
+    result.warning = "⚠️ Linket kunne ikke gemmes i Ladder.";
   }
-  return { url: message.url };
+  return result;
 }
 
 module.exports = { createLadderPoll, CANNOT_RIDE };
