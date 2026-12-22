@@ -33,7 +33,7 @@ function setup(t, overrides = {}) {
   const team = { name: "DZR", channelId: "10" };
   t.mock.method(ladderTeams, "getTeam", async name => name.trim().toLowerCase() === "dzr" ? team : null);
   const watch = t.mock.method(pollWatcher, "addPollWatch", async () => "✅ Aktiv");
-  const thread = { id: "20", parentId: team.channelId, messages: { fetch: async () => [] }, send: t.mock.fn(async () => ({ url })) };
+  const thread = { id: "20", parentId: team.channelId, messages: { fetch: async () => [] }, send: t.mock.fn(async ({ poll }) => ({ url, poll })) };
   const bot = { id: "99" };
   const channel = {
     id: team.channelId, type: ChannelType.GuildText, guild: { id: guildId, members: { me: bot } },
@@ -188,13 +188,13 @@ test("another caller cannot send while the first Discord request is pending", as
   const { interaction, thread, reply, watch } = setup(t);
   const started = Promise.withResolvers();
   const pending = Promise.withResolvers();
-  thread.send.mock.mockImplementationOnce(() => { started.resolve(); return pending.promise; });
+  thread.send.mock.mockImplementationOnce(({ poll }) => { started.resolve(); return pending.promise.then(() => ({ url, poll })); });
   const first = handleLadderPoll(interaction);
   await started.promise;
   await handleLadderPoll(interaction);
   assert.match(reply(), /ved at blive oprettet/);
   assert.equal(watch.mock.callCount(), 0);
-  pending.resolve({ url });
+  pending.resolve();
   await first;
   assert.equal(thread.send.mock.callCount(), 1);
 });
@@ -273,7 +273,7 @@ test("a deleted retry thread is replaced, but a permission error never creates a
   await handleLadderPoll(interaction);
   assert.equal(channel.threads.create.mock.callCount(), 1);
   code = 10003; // Unknown Channel
-  const replacement = { id: "21", send: async () => ({ url: url.replace("/20/", "/21/") }) };
+  const replacement = { id: "21", send: async ({ poll }) => ({ url: url.replace("/20/", "/21/"), poll }) };
   channel.threads.create.mock.mockImplementationOnce(async () => replacement);
   await handleLadderPoll(interaction);
   assert.equal(channel.threads.create.mock.callCount(), 2);
@@ -376,4 +376,82 @@ test("new times are used when nothing was posted the first time", async t => {
   assert.match((await createLadderPoll(client, "DZR", { now, slots: ["19-20"] })).error, /blev ikke sendt/);
   await createLadderPoll(client, "DZR", { now, slots: ["17-18"] });
   assert.match(messages[0].poll.answers[0].text, /17:00-18:00$/);
+});
+
+for (const [name, retry, warned] of [["other times", { tid1: "17-18" }, true], ["no times", {}, false]]) {
+  test(`a rejected send whose poll is already in the thread keeps it when repeated with ${name}`, async t => {
+    const { interaction, reply, thread, bot, docs } = setup(t, { tid1: "19-20" });
+    t.mock.method(console, "error", () => {});
+    const messages = storePolls(thread, bot);
+    const readThread = thread.messages.fetch;
+    // Discord stores the poll, rejects the client's internal retry, and the check afterwards fails.
+    thread.send.mock.mockImplementationOnce(async payload => {
+      messages.push({ author: bot, poll: payload.poll, url });
+      throw Object.assign(new Error(), { status: 400 });
+    });
+    thread.messages.fetch = async () => { throw new Error("offline"); };
+    await handleLadderPoll(interaction);
+    const saved = [...docs.values()][0];
+    assert.deepEqual([saved.status, saved.slots], ["creating", ["19:00-20:00"]]);
+
+    thread.messages.fetch = readThread;
+    interaction.options.getString = key => ({ team: "DZR", ...retry })[key] ?? null;
+    await handleLadderPoll(interaction);
+    assert.ok(reply().includes(url));
+    assert.equal(/ikke brugt/.test(reply()), warned);
+    assert.equal(messages.length, 1);
+    assert.deepEqual([...docs.values()][0].slots, ["19:00-20:00"]);
+  });
+}
+
+test("a rejected send whose poll can be read is adopted at once", async t => {
+  const { interaction: { client }, thread, bot } = setup(t);
+  const messages = storePolls(thread, bot);
+  thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+    messages.push({ author: bot, poll, url });
+    throw Object.assign(new Error(), { status: 400 });
+  });
+  const result = await createLadderPoll(client, "DZR", { slots: ["19-20"] });
+  assert.equal(result.url, url);
+  assert.equal(thread.send.mock.callCount(), 1);
+});
+
+for (const retry of [["17-18"], []]) {
+  test(`a poll the first check missed decides the times of a retry with ${retry.length} slots`, async t => {
+    const { interaction: { client }, thread, bot, docs } = setup(t);
+    t.mock.method(console, "error", () => {});
+    const messages = storePolls(thread, bot);
+    const now = new Date();
+    let late;
+    thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+      late = { author: bot, poll, url };
+      throw new Error("timeout");
+    });
+    assert.match((await createLadderPoll(client, "DZR", { now, slots: ["19-20"] })).error, /blev ikke sendt/);
+    messages.push(late);
+    const result = await createLadderPoll(client, "DZR", { now, slots: retry });
+    assert.deepEqual([result.url, result.slots], [url, ["19:00-20:00"]]);
+    assert.equal(thread.send.mock.callCount(), 1);
+    assert.deepEqual([...docs.values()][0].slots, ["19:00-20:00"]);
+  });
+}
+
+test("a nonce replay of a poll with other times is not reported as the new one", async t => {
+  const { interaction: { client }, thread, bot, docs } = setup(t);
+  t.mock.method(console, "error", () => {});
+  const messages = storePolls(thread, bot);
+  const now = new Date();
+  let first;
+  thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+    first = { author: bot, poll, url };
+    throw new Error("timeout");
+  });
+  await createLadderPoll(client, "DZR", { now, slots: ["19-20"] });
+  thread.send.mock.mockImplementationOnce(async () => first);
+  assert.match((await createLadderPoll(client, "DZR", { now, slots: ["17-18"] })).error, /Kunne ikke bekræfte/);
+  assert.deepEqual([...docs.values()][0].slots, ["19:00-20:00"]);
+  messages.push(first);
+  const result = await createLadderPoll(client, "DZR", { now, slots: ["17-18"] });
+  assert.deepEqual([result.url, result.slots], [url, ["19:00-20:00"]]);
+  assert.equal(thread.send.mock.callCount(), 2);
 });
