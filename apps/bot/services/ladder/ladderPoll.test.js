@@ -330,15 +330,15 @@ test("two slots split the week into two watched polls within Discord's limits", 
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
-  assert.deepEqual([first.length, first.at(-1)], [9, "Kan ikke"]);
+  assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [
-    "1/1 Fredag 19:00-20:00", "1/1 Fredag 20:00-20:30", "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
-    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Kan ikke",
+    "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
+    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Springer over",
   ]);
   assert.ok([...first, ...second].every(text => text.length <= 55));
   const nonces = thread.send.mock.calls.map(c => c.arguments[0].nonce);
   assert.equal(new Set(nonces).size, 2);
-  assert.deepEqual(watch.mock.calls.map(c => c.arguments[3]), messages.map(m => m.url));
+  assert.deepEqual(watch.mock.calls.map(c => [c.arguments[3], c.arguments[5]]), messages.map(m => [m.url, "Springer over"]));
   assert.ok(messages.every(m => reply().includes(m.url)));
 
   // Repeating the command finds both polls and says so when the times differ.

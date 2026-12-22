@@ -4,6 +4,7 @@ const { ladderDocument } = require("./ladderStore");
 const ladderTeams = require("./ladderTeams");
 
 const CANNOT_RIDE = "Kan ikke";
+const SKIPS_WEEK = "Springer over";
 const DAYS = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
@@ -38,7 +39,11 @@ function parseSlot(input) {
   return start < end ? `${start}-${end}` : null;
 }
 
+// The answer that is not a time to ride, which watches must ignore.
+const skipAnswer = slots => slots.length === 2 ? SKIPS_WEEK : CANNOT_RIDE;
+
 // Discord allows 10 answers per poll. Two slots a day need 14, so that week is split in two polls.
+// Five weekdays fill the first one, so the skip answer for the whole week is in the weekend poll.
 function buildPolls({ year, week }, number, slots) {
   if (!slots.length) return [{ question: `Hvilke dage kan du køre Ladder i uge ${number}?`, answers: [...DAYS, CANNOT_RIDE] }];
 
@@ -52,8 +57,8 @@ function buildPolls({ year, week }, number, slots) {
   const question = `Hvornår kan du køre Ladder i uge ${number}?`;
   if (slots.length === 1) return [{ question, answers: [...days.flat(), CANNOT_RIDE] }];
   return [
-    { question: `${question} (mandag-torsdag)`, answers: [...days.slice(0, 4).flat(), CANNOT_RIDE] },
-    { question: `${question} (fredag-søndag)`, answers: [...days.slice(4).flat(), CANNOT_RIDE] },
+    { question: `${question} (hverdage)`, answers: days.slice(0, 5).flat() },
+    { question: `${question} (weekend)`, answers: [...days.slice(5).flat(), skipAnswer(slots)] },
   ];
 }
 
@@ -215,4 +220,4 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
   return result;
 }
 
-module.exports = { createLadderPoll, parseSlot, CANNOT_RIDE };
+module.exports = { createLadderPoll, parseSlot, skipAnswer };
