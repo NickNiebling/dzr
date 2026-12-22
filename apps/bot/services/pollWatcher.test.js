@@ -262,28 +262,28 @@ test("invalid requests are refused and store nothing", async () => {
   }
 });
 
-test("a member can watch five polls, change a threshold and stop again", async () => {
+test("a member can watch ten polls, change a threshold and stop again", async () => {
   const { docs, client, user, watcher } = setup();
-  for (let id = 1; id <= 5; id++) await watcher.add(client, user, "1", link(id), 2);
-  assert.match(await watcher.add(client, user, "1", link(6), 2), /allerede 5/);
+  for (let id = 1; id <= 10; id++) await watcher.add(client, user, "1", link(id), 2);
+  assert.match(await watcher.add(client, user, "1", link(11), 2), /allerede 10/);
   assert.match(await watcher.add(client, user, "1", link(5), 8), /^✅/);
   assert.equal(docs.get("5_9").threshold, 8);
 
   assert.match(await watcher.stop("other", link(1)), /ikke den afstemning/);
-  assert.equal(docs.size, 5);
+  assert.equal(docs.size, 10);
   assert.match(await watcher.stop("9", link(1)), /stoppet/);
-  assert.match(await watcher.stop("9", null), /4 overvågninger/);
+  assert.match(await watcher.stop("9", null), /9 overvågninger/);
   assert.equal(docs.size, 0);
 });
 
 test("concurrent commands can only claim the last slot once", async () => {
   const { state, docs, client, user, watcher } = setup();
   const add = (id) => watcher.add(client, user, "1", link(id), 1);
-  for (let id = 1; id <= 4; id++) await add(id);
-  const replies = await Promise.all([add(5), add(6)]);
-  assert.equal(docs.size, 5);
-  assert.equal(state.dms.length, 5);
-  assert.equal(replies.filter(reply => reply.includes("allerede 5")).length, 1);
+  for (let id = 1; id <= 9; id++) await add(id);
+  const replies = await Promise.all([add(10), add(11)]);
+  assert.equal(docs.size, 10);
+  assert.equal(state.dms.length, 10);
+  assert.equal(replies.filter(reply => reply.includes("allerede 10")).length, 1);
 });
 
 test("members share one voter lookup per page and receive DMs within Discord's limit", async () => {
