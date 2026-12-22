@@ -1,4 +1,4 @@
-const { ChannelType } = require("discord.js");
+const { ChannelType, RESTJSONErrorCodes } = require("discord.js");
 const config = require("../../config/config");
 const { ladderDocument } = require("./ladderStore");
 const ladderTeams = require("./ladderTeams");
@@ -69,10 +69,14 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   let message;
   try {
     if (claim.threadId) {
-      const previous = await client.channels.fetch(claim.threadId, { force: true });
-      if (previous?.parentId !== channel.id) throw new Error("Missing or misplaced Ladder thread");
+      const previous = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
+        if (error.code === RESTJSONErrorCodes.UnknownChannel) return null;
+        throw error;
+      });
+      if (previous && previous.parentId !== channel.id) throw new Error("Misplaced Ladder thread");
       thread = previous;
-    } else {
+    }
+    if (!thread) {
       thread = await channel.threads.create({ name: `🪜Uge ${number}`, type: ChannelType.PublicThread });
     }
     message = await thread.send({

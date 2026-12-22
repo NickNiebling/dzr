@@ -161,6 +161,8 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     await load();
     const watch = { ...target, userId, threshold, reached: [], createdAt: new Date(now()).toISOString() };
     const id = watchId(watch);
+    // Retrying /ladder_poll must not repeat the DM or reset delivered alerts.
+    if (excludedAnswer && watches.has(id)) return "✅ Du overvåger allerede afstemningen.";
     // Keep an automatic watch's exclusion when /poll_watch changes its threshold.
     excludedAnswer ??= watches.get(id)?.excludedAnswer;
     if (excludedAnswer) watch.excludedAnswer = excludedAnswer;

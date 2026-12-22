@@ -119,7 +119,7 @@ test("admin overrides are honored and a failed watch leaves the poll and link in
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2025-12-22T10:00:00Z") });
   const { interaction, channel, watch, reply, docs } = setup(t, { uge: 3, antal: 7 });
   interaction.member.roles = [roles.admin];
-  watch.mock.mockImplementation(async () => { throw new Error("offline"); });
+  watch.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
   t.mock.method(console, "error", () => {});
   await handleLadderPoll(interaction);
   assert.equal(channel.threads.create.mock.calls[0].arguments[0].name, "🪜Uge 03");
@@ -128,8 +128,9 @@ test("admin overrides are honored and a failed watch leaves the poll and link in
   assert.ok(reply().includes(url) && reply().includes("Kunne ikke starte"));
   await handleLadderPoll(interaction);
   assert.match(reply(), /allerede/);
-  assert.ok(reply().includes(url));
-  assert.equal(watch.mock.callCount(), 1);
+  assert.ok(reply().includes(url) && reply().includes("Aktiv"));
+  assert.deepEqual(watch.mock.calls[1].arguments.slice(3), [url, 7, "Kan ikke"]);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
 });
 
 test("concurrent calls reserve one poll per team and ISO week, including across years", async t => {
@@ -179,4 +180,25 @@ test("Discord rejection allows retry in the same thread, an ambiguous send preve
   assert.equal(channel.threads.create.mock.callCount(), 1);
   assert.equal(thread.send.mock.callCount(), 2);
   assert.equal(watch.mock.callCount(), 0);
+});
+
+test("a deleted retry thread is replaced, but a permission error never creates another thread", async t => {
+  const { interaction, channel, thread, docs, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { status: 403 }); });
+  await handleLadderPoll(interaction);
+  let code = 50001;
+  interaction.client.channels.fetch.mock.mockImplementation(async id => {
+    if (id === channel.id) return channel;
+    throw Object.assign(new Error(), { code });
+  });
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  code = 10003; // Unknown Channel
+  const replacement = { id: "21", send: async () => ({ url: url.replace("/20/", "/21/") }) };
+  channel.threads.create.mock.mockImplementationOnce(async () => replacement);
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 2);
+  assert.equal([...docs.values()][0].threadId, replacement.id);
+  assert.equal(watch.mock.callCount(), 1);
 });

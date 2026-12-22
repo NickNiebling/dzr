@@ -81,19 +81,17 @@ async function handleLadderPoll(interaction) {
     return replyError(interaction, "ladder_poll", error);
   }
   if (result.error) return editTextReply(interaction, result.error);
-  if (result.duplicate) {
-    const status = result.url ? `Afstemningen findes allerede: ${result.url}` : "Holdet har allerede reserveret denne uge.";
-    return editTextReply(interaction, `${status} Din overvågning er uændret.`);
-  }
+  if (!result.url) return editTextReply(interaction, "Holdet har allerede reserveret denne uge. Din overvågning er uændret.");
 
   let watch;
   try {
     watch = await pollWatcher.addPollWatch(client, user, guildId, result.url, threshold, CANNOT_RIDE);
   } catch (error) {
     console.error("[ladder_poll] poll_watch:", error);
-    watch = "⚠️ Kunne ikke starte overvågning. Prøv igen med /poll_watch.";
+    watch = "⚠️ Kunne ikke starte overvågning. Prøv /ladder_poll igen med samme hold og uge.";
   }
-  const content = [`✅ Afstemning oprettet: ${result.url}`, result.warning, `Overvågning: ${watch}`].filter(Boolean).join("\n");
+  const status = result.duplicate ? "Afstemningen findes allerede" : "✅ Afstemning oprettet";
+  const content = [`${status}: ${result.url}`, result.warning, `Overvågning: ${watch}`].filter(Boolean).join("\n");
   return interaction.editReply({ content, allowedMentions: { parse: [] } });
 }
 

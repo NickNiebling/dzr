@@ -315,3 +315,14 @@ test("minute ticks check polls at once after a start and then every five minutes
   }
   assert.deepEqual(checkedAt, [0, 5, 10]);
 });
+
+test("repeating an automatic watch preserves the threshold and delivered alerts", async () => {
+  const { state, docs, client, user, watcher } = setup({ votes: { 1: ["100"] } });
+  await watcher.add(client, user, "1", LINK, 1, "Nej");
+  await watcher.check(client);
+  await watcher.add(client, user, "1", LINK, 5, "Nej");
+  await watcher.check(client);
+  assert.equal(docs.get("3_9").threshold, 1);
+  assert.deepEqual(docs.get("3_9").reached, [1]);
+  assert.equal(state.dms.length, 2);
+});
