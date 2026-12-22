@@ -9,13 +9,13 @@ let bucketReset = 0
 const MAX_WAIT_MS = 1500
 
 /** Guild roles for a member, read with the bot token. [] if not in the guild, null if Discord could not answer. */
-export async function fetchMemberRolesViaBot(discordId: string): Promise<string[] | null> {
+export async function fetchMemberRolesViaBot(discordId: string, source: "login" | "admin" = "login"): Promise<string[] | null> {
   const botToken = String(process.env.DISCORD_BOT_TOKEN || '').trim()
   if (!botToken || !discordId) return null
   const active = pending.get(discordId)
   if (active) return active
   if (Date.now() < limitedUntil) return null
-  const lookup = readRoles(discordId, botToken).catch(error => {
+  const lookup = readRoles(discordId, botToken, source).catch(error => {
     const timeout = error?.name === 'TimeoutError'
     const kind = timeout ? 'timeout' : error instanceof SyntaxError ? 'invalid-json' : 'request'
     captureMessage(timeout ? 'Discord member lookup timed out' : 'Discord member lookup failed', { level: timeout ? 'warning' : 'error', extra: { kind } })
@@ -25,7 +25,7 @@ export async function fetchMemberRolesViaBot(discordId: string): Promise<string[
   return lookup
 }
 
-async function readRoles(discordId: string, botToken: string): Promise<string[] | null> {
+async function readRoles(discordId: string, botToken: string, lookup: string): Promise<string[] | null> {
   const deadline = Date.now() + MAX_WAIT_MS
   const wait = bucketReset - Date.now()
   if (wait > MAX_WAIT_MS) return null
@@ -51,12 +51,18 @@ async function readRoles(discordId: string, botToken: string): Promise<string[] 
     const retry = attempt === 0 && limitedUntil <= deadline
     captureMessage('Discord member lookup rate limited', {
       level: 'warning',
+      tags: { lookup },
       extra: { status: 429, attempt: attempt + 1, retryAfterMs: delay, action: retry ? 'wait' : 'defer' },
     })
     if (!retry) return null
     await new Promise(resolve => setTimeout(resolve, delay))
     if (Date.now() < Math.max(bucketReset, limitedUntil)) return null
     res = await request()
+    captureMessage('Discord member lookup retry completed', {
+      level: res.ok || res.status === 404 ? 'info' : 'warning',
+      tags: { lookup, outcome: res.ok || res.status === 404 ? 'answered' : 'failed' },
+      extra: { status: res.status },
+    })
   }
   // The final successful request in a bucket also tells us when it resets.
   if (res.ok && res.headers.get('X-RateLimit-Remaining') === '0') {
@@ -89,7 +95,7 @@ export async function isAdminNow(token: unknown): Promise<boolean> {
   const cached = adminChecks.get(discordId)
   if (cached && Date.now() - cached.at < ADMIN_CHECK_TTL_MS) return cached.admin
 
-  const roles = await fetchMemberRolesViaBot(discordId).catch(() => null)
+  const roles = await fetchMemberRolesViaBot(discordId, 'admin').catch(() => null)
   if (roles === null) return cached?.admin ?? true
   const admin = roles.includes(ADMIN_ROLE_ID)
   adminChecks.set(discordId, { admin, at: Date.now() })

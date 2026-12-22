@@ -301,7 +301,9 @@ test('a paid member can still sign in before linking Zwift or obtaining Verified
   recordPayment(f);
   await f.website.syncAccessRoles(f.state.userId, 'onboarding-payment');
   assert.equal(f.state.roles.has('verified'), false);
+  const telemetry = [];
   const auth = loadCommonJs(compileWebsite('api/auth/[...nextauth]/route.ts'), {
+    '@sentry/nextjs': { captureMessage: (_, options) => telemetry.push(options.tags) },
     'next-auth': options => options,
     'next-auth/providers/discord': options => options,
     '@/app/lib/sharedConstants': {
@@ -310,12 +312,13 @@ test('a paid member can still sign in before linking Zwift or obtaining Verified
     },
     '@/app/utils/firebaseAdminConfig': { adminDb: f.db },
     '@/packages/shared/coach/membership': require('./coach/membership'),
-    '@/app/lib/discordMemberRoles': { fetchMemberRolesViaBot: async () => [...f.state.roles] },
+    '@/app/lib/discordMemberRoles': { fetchMemberRolesViaBot: async () => null },
   }, {
     process: { env: f.env }, console: f.quietConsole,
     fetch: async () => ({ ok: true, json: async () => ({ roles: [...f.state.roles] }) }),
   });
   assert.equal(await auth.GET.callbacks.signIn({ account: { access_token: 'test' }, profile: { id: f.state.userId } }), true);
+  assert.deepEqual(telemetry, [{ lookup: 'login', outcome: 'paid_fallback' }]);
 });
 
 test('without a memberRoleId setting, the join login still adds the community member role', async () => {
