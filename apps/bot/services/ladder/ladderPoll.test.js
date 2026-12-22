@@ -455,3 +455,28 @@ test("a nonce replay of a poll with other times is not reported as the new one",
   assert.deepEqual([result.url, result.slots], [url, ["19:00-20:00"]]);
   assert.equal(thread.send.mock.callCount(), 2);
 });
+
+for (const separator of ["-", " – ", " til "]) {
+  test(`recovery reads or safely rejects slot answers using "${separator}"`, async t => {
+    const { interaction: { client }, thread, bot, docs } = setup(t);
+    t.mock.method(console, "error", () => {});
+    const messages = storePolls(thread, bot);
+    const now = new Date("2026-12-22T12:00:00Z");
+    await createLadderPoll(client, "DZR", { now, slots: ["19-20", "20-21"] });
+    // Simulate a crash before the links were saved, then a different display format.
+    const saved = [...docs.values()][0];
+    Object.assign(saved, { status: "creating", leaseUntil: 0, url: null, urls: null, slots: null });
+    for (const { poll } of messages) {
+      for (const answer of poll.answers) answer.text = answer.text.replace("-", separator);
+    }
+    const result = await createLadderPoll(client, "DZR", { now });
+    assert.equal(thread.send.mock.callCount(), 2);
+    if (separator === " til ") {
+      assert.match(result.error, /Kunne ikke bekræfte/);
+      assert.equal([...docs.values()][0].url, undefined);
+    } else {
+      assert.deepEqual(result.slots, ["19:00-20:00", "20:00-21:00"]);
+      assert.deepEqual(result.urls, messages.map(m => m.url));
+    }
+  });
+}

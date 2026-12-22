@@ -29,10 +29,17 @@ function pollWeek(week, now) {
   return { year, week };
 }
 
-// Accepts "19-20", "19.00-20.30" and "19:00–20:30". Returns "19:00-20:30", or null when invalid.
+// The same time range appears in slash command input and at the end of Discord answers.
+const TIME = "([01]?\\d|2[0-3])(?:[:.]([0-5]\\d))?";
+const RANGE = TIME + "\\s*[-–]\\s*" + TIME;
+const SLOT_INPUT = new RegExp("^" + RANGE + "$");
+const SLOT_ANSWER = new RegExp("\\s" + RANGE + "$");
+
 function parseSlot(input) {
-  const time = "([01]?\\d|2[0-3])(?:[:.]([0-5]\\d))?";
-  const match = new RegExp(`^${time}\\s*[-–]\\s*${time}$`).exec(input.trim());
+  return normalizedSlot(SLOT_INPUT.exec(input.trim()));
+}
+
+function normalizedSlot(match) {
   if (!match) return null;
   const [start, end] = [[match[1], match[2]], [match[3], match[4]]]
     .map(([hour, minute = "00"]) => `${hour.padStart(2, "0")}:${minute}`);
@@ -96,10 +103,19 @@ async function findPolls(thread, botId, number) {
   }
 }
 
-// Reads the slots back from a poll's answers. A poll with whole days has none.
-function pollSlots(poll) {
-  const slots = [...poll.answers.values()].map(({ text }) => /\d\d:\d\d-\d\d:\d\d$/.exec(text)?.[0]);
-  return [...new Set(slots.filter(Boolean))];
+// A slot poll with unreadable answers must never be retried as a whole-day poll.
+function pollSlots(poll, number) {
+  if (poll.question.text === dayQuestion(number)) return [];
+  const slots = new Set();
+  for (const { text } of poll.answers.values()) {
+    if (text === CANNOT_RIDE || text === SKIPS_WEEK) continue;
+    const slot = normalizedSlot(SLOT_ANSWER.exec(text));
+    if (!slot) throw new Error("Unreadable Ladder poll answer");
+    slots.add(slot);
+  }
+  const expected = poll.question.text === slotQuestion(number) ? 1 : 2;
+  if (slots.size !== expected) throw new Error("Unexpected Ladder slot count");
+  return [...slots];
 }
 
 // A rejected send may have reached Discord. Only a successful read can confirm absence.
@@ -125,7 +141,7 @@ async function sendOrRecoverPoll(thread, { botId, number, index, question, answe
   if (message) return { message, polls };
   // A repeated nonce can return a poll with the original times.
   const other = sent?.poll ?? polls[0]?.poll;
-  if (other && index === 0) return { conflict: pollSlots(other) };
+  if (other && index === 0) return { conflict: pollSlots(other, number) };
   return { missing: true };
 }
 
@@ -210,9 +226,9 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     const botId = channel.guild.members.me.id;
     let existing = recovered ? await findPolls(thread, botId, number) : [];
     // A poll members can already vote in decides the times, whatever was saved or asked for.
-    if (existing.length) slotsInUse = pollSlots(existing[0].poll);
+    if (existing.length) slotsInUse = pollSlots(existing[0].poll, number);
     for (const [index, { question, answers }] of buildPolls(target, number, slotsInUse).entries()) {
-      const matches = m => m.poll?.question.text === question && pollSlots(m.poll).join() === slotsInUse.join();
+      const matches = m => m.poll?.question.text === question && pollSlots(m.poll, number).join() === slotsInUse.join();
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
