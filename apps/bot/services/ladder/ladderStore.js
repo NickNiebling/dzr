@@ -2,10 +2,14 @@
 // The data is kept as a JSON string so team names and ids never clash with Firestore field rules.
 const COLLECTION = "ladder_bot";
 
-function firestoreBackend(name) {
+function ladderDocument(name) {
   // Required lazily: services/firebase.js throws without the Firebase env vars, which would break unit tests.
   const { db } = require("../firebase");
-  const doc = db.collection(COLLECTION).doc(name);
+  return db.collection(COLLECTION).doc(name);
+}
+
+function firestoreBackend(name) {
+  const doc = ladderDocument(name);
   return {
     async read() {
       const snap = await doc.get();
@@ -59,4 +63,4 @@ function createStore(name, fallback, backend) {
   };
 }
 
-module.exports = { createStore };
+module.exports = { createStore, ladderDocument };

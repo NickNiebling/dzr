@@ -153,7 +153,7 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
   const memberWatches = (userId) => [...watches.values()].filter((watch) => watch.userId === userId);
 
   /** Returns a Danish reply for the member. */
-  async function add(client, userId, guildId, link, threshold) {
+  async function add(client, userId, guildId, link, threshold, excludedAnswer) {
     const target = parseMessageLink(link);
     if (!target) return "❌ Det ligner ikke et link til en besked. Højreklik på afstemningen (hold fingeren på den på mobilen), og vælg **Kopiér beskedlink**.";
     if (target.guildId !== guildId) return "❌ Afstemningen skal ligge her på serveren.";
@@ -161,6 +161,18 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     await load();
     const watch = { ...target, userId, threshold, reached: [], createdAt: new Date(now()).toISOString() };
     const id = watchId(watch);
+    // Retrying /ladder_poll must not repeat the DM or reset delivered alerts.
+    const existing = watches.get(id);
+    if (excludedAnswer && existing) {
+      if (existing.excludedAnswer !== excludedAnswer) {
+        await storage().save(id, { ...existing, excludedAnswer });
+        existing.excludedAnswer = excludedAnswer;
+      }
+      return "✅ Du overvåger allerede afstemningen.";
+    }
+    // Keep an automatic watch's exclusion when /poll_watch changes its threshold.
+    excludedAnswer ??= existing?.excludedAnswer;
+    if (excludedAnswer) watch.excludedAnswer = excludedAnswer;
     if (!watches.has(id) && memberWatches(userId).length >= MAX_WATCHES_PER_MEMBER) {
       return `❌ Du overvåger allerede ${MAX_WATCHES_PER_MEMBER} afstemninger. Stop en af dem med \`/poll_unwatch\`.`;
     }
@@ -182,7 +194,8 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
 
     await storage().save(id, watch);
     watches.set(id, watch);
-    return `✅ Jeg tjekker **${escape(question)}** hvert 5. minut. Du får besked, når en mulighed når ${votes(threshold)} eller falder under igen.`;
+    const exclusion = excludedAnswer ? ` “${escape(excludedAnswer)}” tæller ikke med.` : "";
+    return `✅ Jeg tjekker **${escape(question)}** hvert 5. minut. Du får besked, når en mulighed når ${votes(threshold)} eller falder under igen.${exclusion}`;
   }
 
   /** Stops one watch, or all of the member's watches without a link. Returns a Danish reply. */
@@ -214,6 +227,7 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     // Missing results are not zero votes. After expiry Discord still has to finalize the tally.
     if (!poll.results?.answer_counts || (hasExpired(poll, now()) && !poll.results.is_finalized)) return;
     for (const answer of readAnswers(poll)) {
+      if (answer.text === watch.excludedAnswer) continue;
       const reached = answer.count >= watch.threshold;
       if (reached === watch.reached.includes(answer.id)) continue;
 
@@ -268,8 +282,8 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
   }
 
   return {
-    add: (client, user, guildId, link, threshold) =>
-      memberQueue.tryEnqueue(user.id, () => add(client, user.id, guildId, link, threshold)),
+    add: (client, user, guildId, link, threshold, excludedAnswer) =>
+      memberQueue.tryEnqueue(user.id, () => add(client, user.id, guildId, link, threshold, excludedAnswer)),
     stop: (userId, link) => memberQueue.tryEnqueue(userId, () => stop(userId, link)),
     check,
     maybeCheck,

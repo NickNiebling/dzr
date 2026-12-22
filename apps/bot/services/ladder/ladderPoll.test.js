@@ -1,0 +1,281 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { ChannelType, MessageFlags, PermissionsBitField } = require("discord.js");
+const { discord: { roles } } = require("../../constants.json");
+const { discord: { guildId } } = require("../../config/config");
+const ladderTeams = require("./ladderTeams");
+const { createLadderPoll } = require("./ladderPoll");
+const pollWatcher = require("../pollWatcher");
+
+// The interaction router also imports image rendering and Firebase at startup.
+const db = {};
+require.cache[require.resolve("canvas")] = { loaded: true, exports: { registerFont() {} } };
+require.cache[require.resolve("../firebase")] = { loaded: true, exports: { db } };
+const { handleInteractions } = require("../../handlers/interactionHandler");
+const { handleLadderPoll } = require("../../handlers/ladderHandlers");
+
+const url = `https://discord.com/channels/${guildId}/20/30`;
+
+function setup(t, overrides = {}) {
+  const docs = new Map();
+  let queue = Promise.resolve();
+  const tx = {
+    get: async ref => ({ data: () => docs.get(ref.id) }),
+    set: (ref, data) => docs.set(ref.id, data),
+  };
+  db.runTransaction = fn => (queue = queue.then(() => fn(tx)));
+  db.collection = name => ({
+    doc: id => ({
+      id: `${name}/${id}`, firestore: db,
+      async update(data) { Object.assign(docs.get(this.id), data); },
+    }),
+  });
+  const team = { name: "DZR", channelId: "10" };
+  t.mock.method(ladderTeams, "getTeam", async name => name.trim().toLowerCase() === "dzr" ? team : null);
+  const watch = t.mock.method(pollWatcher, "addPollWatch", async () => "✅ Aktiv");
+  const thread = { id: "20", parentId: team.channelId, messages: { fetch: async () => [] }, send: t.mock.fn(async () => ({ url })) };
+  const bot = { id: "99" };
+  const channel = {
+    id: team.channelId, type: ChannelType.GuildText, guild: { id: guildId, members: { me: bot } },
+    permissionsFor: member => member.permissions,
+    threads: { create: t.mock.fn(async () => thread) },
+  };
+  bot.permissions = new PermissionsBitField(["ViewChannel", "ReadMessageHistory", "SendMessages", "CreatePublicThreads", "SendMessagesInThreads", "SendPolls"]);
+  const interaction = {
+    commandName: "ladder_poll", guildId, channelId: "other", user: { id: "7" },
+    member: { roles: { cache: new Set([roles.holdkaptajn]) }, permissions: new PermissionsBitField(["ViewChannel", "ReadMessageHistory", "SendMessages"]) },
+    client: { channels: { fetch: t.mock.fn(async id => id === channel.id ? channel : id === thread.id ? thread : null) } },
+    options: { getString: () => "DZR", getInteger: key => overrides[key] ?? null },
+    isButton: () => false, isAutocomplete: () => false, isCommand: () => true, isStringSelectMenu: () => false,
+    deferReply: t.mock.fn(), editReply: t.mock.fn(),
+  };
+  const reply = () => interaction.editReply.mock.calls.at(-1).arguments[0].content;
+  return { interaction, reply, channel, team, thread, bot, watch, docs };
+}
+
+test("only DZR captains and admins can autocomplete teams with a channel or use the command", async t => {
+  const { interaction, channel, reply } = setup(t);
+  const command = require("../../commands/slashCommands").find(cmd => cmd.name === "ladder_poll");
+  const [team, week, count] = command.options;
+  assert.ok(team.required && team.autocomplete);
+  assert.deepEqual([week.name, week.min_value, week.max_value, count.name, count.min_value], ["uge", 1, 53, "antal", 1]);
+  t.mock.method(ladderTeams, "list", async () => [{ name: "DZR", channelId: "10" }, { name: "DZR 2" }]);
+  const respond = t.mock.fn();
+  const autocomplete = () => handleInteractions({
+    ...interaction, createdTimestamp: Date.now(), isAutocomplete: () => true,
+    options: { getFocused: () => ({ name: "team", value: "dz" }) }, respond,
+  });
+  await autocomplete();
+  assert.deepEqual(respond.mock.calls[0].arguments[0], [{ name: "DZR", value: "DZR" }]);
+  for (const [server, role] of [[guildId, roles.verifiedMember], ["other", roles.admin]]) {
+    interaction.guildId = server;
+    interaction.member.roles = [role];
+    await autocomplete();
+    assert.deepEqual(respond.mock.calls.at(-1).arguments[0], []);
+    await handleLadderPoll(interaction);
+    assert.match(reply(), /holdkaptajner/);
+  }
+  assert.equal(channel.threads.create.mock.callCount(), 0);
+});
+
+test("a missing link, wrong guild or denied destination never falls back to another channel", async t => {
+  const { interaction, team, bot, channel, docs } = setup(t);
+  const run = () => handleLadderPoll(interaction);
+  team.channelId = null;
+  await run();
+  assert.equal(interaction.client.channels.fetch.mock.callCount(), 0);
+  team.channelId = "deleted";
+  await run();
+  team.channelId = "10";
+  channel.guild.id = "other";
+  await run();
+  channel.guild.id = guildId;
+  bot.permissions.remove("SendPolls");
+  await run();
+  bot.permissions.add("SendPolls");
+  interaction.member.permissions.remove("ViewChannel");
+  await run();
+  assert.deepEqual(interaction.client.channels.fetch.mock.calls.map(c => c.arguments[0]), ["deleted", "10", "10", "10"]);
+  assert.equal(channel.threads.create.mock.callCount(), 0);
+  assert.equal(docs.size, 0);
+});
+
+test("Copenhagen Monday in ISO week 53 defaults to week 01, a native poll and a private watch at five", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-27T23:15:00Z") });
+  const { interaction, reply, channel, thread, watch, docs } = setup(t);
+  await handleInteractions(interaction);
+  assert.deepEqual(interaction.deferReply.mock.calls[0].arguments[0], { flags: MessageFlags.Ephemeral });
+  assert.deepEqual(channel.threads.create.mock.calls[0].arguments[0], { name: "🪜Uge 01", type: ChannelType.PublicThread });
+  assert.ok(docs.has("ladder_bot/poll-2027-W01-dzr"));
+  const { poll } = thread.send.mock.calls[0].arguments[0];
+  assert.deepEqual(poll.answers.map(a => a.text), ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag", "Kan ikke"]);
+  assert.equal(poll.duration, 24);
+  assert.equal(poll.allowMultiselect, true);
+  assert.deepEqual(watch.mock.calls[0].arguments, [interaction.client, interaction.user, guildId, url, 5, "Kan ikke"]);
+  assert.ok(reply().includes(url) && reply().includes("Aktiv"));
+});
+
+test("admin overrides are honored and a failed watch leaves the poll and link intact", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2025-12-22T10:00:00Z") });
+  const { interaction, channel, watch, reply, docs } = setup(t, { uge: 3, antal: 7 });
+  interaction.member.roles = [roles.admin];
+  watch.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
+  t.mock.method(console, "error", () => {});
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.calls[0].arguments[0].name, "🪜Uge 03");
+  assert.equal(docs.get("ladder_bot/poll-2026-W03-dzr").status, "posted");
+  assert.equal(watch.mock.calls[0].arguments[4], 7);
+  assert.ok(reply().includes(url) && reply().includes("Kunne ikke starte"));
+  await handleLadderPoll(interaction);
+  assert.match(reply(), /allerede/);
+  assert.ok(reply().includes(url) && reply().includes("Aktiv"));
+  assert.deepEqual(watch.mock.calls[1].arguments.slice(3), [url, 7, "Kan ikke"]);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+});
+
+test("concurrent calls reserve one poll per team and ISO week, including across years", async t => {
+  const { interaction: { client }, channel, watch } = setup(t);
+  const now = new Date("2026-12-27T22:45:00Z");
+  const results = await Promise.all([createLadderPoll(client, "DZR", { now }), createLadderPoll(client, " dzr ", { now, week: 53 })]);
+  assert.equal(results.filter(r => r.duplicate).length, 1);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal((await createLadderPoll(client, "DZR", { now, week: 1 })).url, url);
+  const previous = new Date("2025-12-26T12:00:00Z");
+  assert.equal((await createLadderPoll(client, "DZR", { now: previous })).url, url);
+  assert.match((await createLadderPoll(client, "DZR", { now: previous, week: 53 })).error, /ISO-år/);
+  ladderTeams.getTeam.mock.mockImplementationOnce(async () => ({ name: "DZR B", channelId: channel.id }));
+  assert.equal((await createLadderPoll(client, "DZR B", { now })).url, url);
+  assert.equal(channel.threads.create.mock.callCount(), 4);
+  assert.equal(watch.mock.callCount(), 0);
+});
+
+test("a failed reservation stops the post, a failed link write preserves the poll and its watch", async t => {
+  const { interaction, reply, channel, thread, docs, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  const offline = async () => { throw new Error("offline"); };
+  t.mock.method(db, "runTransaction", offline, { times: 1 });
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 0);
+
+  const ref = db.collection("ladder_bot").doc("test");
+  t.mock.method(ref, "update").mock.mockImplementationOnce(offline, 1);
+  watch.mock.mockImplementationOnce(offline);
+  db.collection = () => ({ doc: () => ref });
+  await handleLadderPoll(interaction);
+  assert.ok(reply().includes(url) && reply().includes("kunne ikke gemmes"));
+  assert.equal(docs.get(ref.id).threadId, thread.id);
+  const poll = thread.send.mock.calls[0].arguments[0].poll;
+  interaction.client.user = { id: "99" };
+  thread.messages = { fetch: async () => [
+    { author: interaction.user, poll, url: "wrong" },
+    { author: interaction.client.user, poll, url },
+  ] };
+  await handleLadderPoll(interaction);
+  assert.ok(reply().includes(url) && reply().includes("Aktiv"));
+  assert.equal(docs.get(ref.id).url, url);
+  assert.deepEqual(watch.mock.calls[1].arguments.slice(3), [url, 5, "Kan ikke"]);
+
+  interaction.user = { id: "8" };
+  delete thread.messages;
+  await handleLadderPoll(interaction);
+  assert.equal(watch.mock.calls[2].arguments[1].id, "8");
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal(thread.send.mock.callCount(), 1);
+});
+
+test("another caller cannot send while the first Discord request is pending", async t => {
+  const { interaction, thread, reply, watch } = setup(t);
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  thread.send.mock.mockImplementationOnce(() => { started.resolve(); return pending.promise; });
+  const first = handleLadderPoll(interaction);
+  await started.promise;
+  await handleLadderPoll(interaction);
+  assert.match(reply(), /ved at blive oprettet/);
+  assert.equal(watch.mock.callCount(), 0);
+  pending.resolve({ url });
+  await first;
+  assert.equal(thread.send.mock.callCount(), 1);
+});
+
+test("a timeout with no stored poll allows another send in the same thread", async t => {
+  const { interaction, docs, thread, watch, channel } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].status, "retry");
+  assert.equal(watch.mock.callCount(), 0);
+  await handleLadderPoll(interaction);
+  assert.equal(thread.send.mock.callCount(), 2);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal(watch.mock.callCount(), 1);
+});
+
+test("a timeout after Discord accepted the poll recovers it immediately", async t => {
+  const { interaction, channel, thread, watch, docs, bot } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+    thread.messages.fetch = async () => [{ author: bot, poll, url }];
+    throw new Error("timeout");
+  });
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].url, url);
+  assert.equal(watch.mock.callCount(), 1);
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal(thread.send.mock.callCount(), 1);
+});
+
+test("failed Discord reads keep the reservation until the poll can be checked", async t => {
+  const { interaction, thread, docs, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+  thread.messages.fetch = async () => { throw new Error("offline"); };
+  await handleLadderPoll(interaction);
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].status, "creating");
+  assert.equal(thread.send.mock.callCount(), 1);
+  assert.equal(watch.mock.callCount(), 0);
+  thread.messages.fetch = async () => [];
+  await handleLadderPoll(interaction);
+  assert.equal(watch.mock.callCount(), 1);
+});
+
+for (const source of ["id", "active", "archived", "missing"]) {
+  test(`stale reservation recovers a thread from ${source}`, async t => {
+    const { interaction, channel, thread, bot, docs } = setup(t);
+    const now = new Date("2026-03-10T12:00:00Z");
+    const key = "ladder_bot/poll-2026-W11-dzr";
+    Object.assign(thread, { name: "🪜Uge 11", ownerId: bot.id, type: ChannelType.PublicThread, createdTimestamp: now.getTime() - 600000 });
+    docs.set(key, { channelId: channel.id, status: "creating", createdAt: new Date(thread.createdTimestamp),
+      threadId: source === "id" ? thread.id : null });
+    channel.threads.fetchActive = async () => ({ threads: source === "active" ? [thread] : [] });
+    channel.threads.fetchArchived = async () => ({ threads: source === "archived" ? [thread] : [] });
+    const result = await createLadderPoll(interaction.client, "DZR", { now, week: 11 });
+    assert.equal(result.url, url);
+    assert.equal(docs.get(key).status, "posted");
+    assert.equal(channel.threads.create.mock.callCount(), source === "missing" ? 1 : 0);
+    assert.equal(thread.send.mock.callCount(), 1);
+  });
+}
+
+test("a deleted retry thread is replaced, but a permission error never creates another thread", async t => {
+  const { interaction, channel, thread, docs, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { status: 403 }); });
+  await handleLadderPoll(interaction);
+  let code = 50001;
+  interaction.client.channels.fetch.mock.mockImplementation(async id => {
+    if (id === channel.id) return channel;
+    throw Object.assign(new Error(), { code });
+  });
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  code = 10003; // Unknown Channel
+  const replacement = { id: "21", send: async () => ({ url: url.replace("/20/", "/21/") }) };
+  channel.threads.create.mock.mockImplementationOnce(async () => replacement);
+  await handleLadderPoll(interaction);
+  assert.equal(channel.threads.create.mock.callCount(), 2);
+  assert.equal([...docs.values()][0].threadId, replacement.id);
+  assert.equal(watch.mock.callCount(), 1);
+});

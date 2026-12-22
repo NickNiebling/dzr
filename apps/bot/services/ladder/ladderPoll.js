@@ -1,0 +1,171 @@
+const { ChannelType, RESTJSONErrorCodes } = require("discord.js");
+const config = require("../../config/config");
+const { ladderDocument } = require("./ladderStore");
+const ladderTeams = require("./ladderTeams");
+
+const CANNOT_RIDE = "Kan ikke";
+const ANSWERS = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag", CANNOT_RIDE];
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isoWeek(date) {
+  // The Thursday determines the ISO year. Count Thursdays since January 1.
+  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+  const year = date.getUTCFullYear();
+  return { year, week: 1 + Math.floor((date - Date.UTC(year, 0, 1)) / WEEK_MS) };
+}
+
+function pollWeek(week, now) {
+  // Do calendar arithmetic on the Copenhagen date, independent of DST and the server's zone.
+  const day = new Date(now.toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" }));
+  if (week == null) day.setUTCDate(day.getUTCDate() + 7);
+  const current = isoWeek(day);
+  if (week == null) return current;
+
+  const year = week < current.week ? current.year + 1 : current.year;
+  // December 28 always belongs to the last ISO week.
+  if (!Number.isInteger(week) || week < 1 || week > isoWeek(new Date(Date.UTC(year, 11, 28))).week) return null;
+  return { year, week };
+}
+
+const LEASE_MS = 5 * 60_000;
+
+// A crash between creating the thread and recording its ID leaves only the name and start time.
+async function findThread(channel, name, createdAt) {
+  const matches = t => t.name === name && t.ownerId === channel.guild.members.me.id &&
+    t.createdTimestamp >= createdAt - 60_000 && t.type === ChannelType.PublicThread;
+  const active = await channel.threads.fetchActive();
+  const thread = active.threads.find(matches);
+  if (thread) return thread;
+  let before;
+  do {
+    const page = await channel.threads.fetchArchived({ before, limit: 100 });
+    const found = page.threads.find(matches);
+    if (found || !page.hasMore) return found;
+    before = page.threads.last().archivedAt;
+  } while (before >= createdAt - 60_000);
+}
+
+async function findPoll(thread, botId, question) {
+  let after = "0";
+  for (;;) {
+    const messages = await thread.messages.fetch({ after, limit: 100 });
+    const poll = messages.find(m => m.author.id === botId && m.poll?.question.text === question);
+    if (poll || messages.size !== 100) return poll;
+    after = messages.first().id;
+  }
+}
+
+// A scheduled caller can omit member. The slash command checks the caller's role separately.
+async function createLadderPoll(client, teamName, { member, week, now = new Date() } = {}) {
+  const target = pollWeek(week, now);
+  if (!target) return { error: "Ugen findes ikke i det valgte ISO-år." };
+  const team = await ladderTeams.getTeam(teamName);
+  if (!team?.channelId) return { error: "Vælg et hold med en kanal tilknyttet via /ladder_link." };
+
+  const channel = await client.channels.fetch(team.channelId, { force: true }).catch(error => {
+    if (error.status === 403 || error.status === 404) return null;
+    throw error;
+  });
+  if (!channel) return { error: "Jeg kan ikke finde holdets kanal eller mangler adgang til den." };
+  if (channel.guild?.id !== config.discord.guildId || channel.type !== ChannelType.GuildText) {
+    return { error: "Holdets kanal skal være en tekstkanal på DZR-serveren." };
+  }
+  const access = ["ViewChannel", "ReadMessageHistory", "SendMessages"];
+  if (member && !channel.permissionsFor(member)?.has(access)) {
+    return { error: "Du skal kunne læse og skrive i holdets kanal." };
+  }
+  if (!channel.permissionsFor(channel.guild.members.me)?.has([...access, "CreatePublicThreads", "SendMessagesInThreads", "SendPolls"])) {
+    return { error: "Jeg mangler rettigheder til at læse, oprette tråde eller sende afstemninger i holdets kanal." };
+  }
+
+  const number = String(target.week).padStart(2, "0");
+  const question = `Hvilke dage kan du køre Ladder i uge ${number}?`;
+  const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
+  const ref = ladderDocument(key);
+  // Claim the week across bot processes. Never call Discord inside a retried Firestore transaction.
+  const started = Date.now();
+  const claim = await ref.firestore.runTransaction(async (tx) => {
+    const saved = (await tx.get(ref)).data();
+    if (saved?.channelId && saved.channelId !== channel.id) {
+      return { error: "Denne uge er knyttet til en anden kanal." };
+    }
+    if (saved?.url) return { duplicate: true, url: saved.url };
+    const createdAt = saved?.createdAt?.toMillis?.() ?? Number(saved?.createdAt ?? now);
+    if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
+      return { duplicate: true };
+    }
+    const threadId = saved?.threadId ?? null;
+    const leaseUntil = now.getTime() + LEASE_MS;
+    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil });
+    return { threadId, createdAt, recover: Boolean(saved) };
+  });
+  if (claim.duplicate || claim.error) return claim;
+
+  // Slow Discord reads must not turn into sends after another process can take over.
+  const expired = () => Date.now() - started >= LEASE_MS;
+  const timedOut = { error: "Forsøget tog for lang tid. Prøv /ladder_poll igen." };
+  const name = `🪜Uge ${number}`;
+  let thread;
+  let message;
+  let sending = false;
+  try {
+    if (claim.threadId) {
+      thread = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
+        if (error.code === RESTJSONErrorCodes.UnknownChannel) return null;
+        throw error;
+      });
+      if (thread && thread.parentId !== channel.id) throw new Error("Misplaced Ladder thread");
+    } else if (claim.recover) {
+      thread = await findThread(channel, name, claim.createdAt);
+    }
+    if (thread) message = await findPoll(thread, channel.guild.members.me.id, question);
+    if (expired()) return timedOut;
+    if (!thread) thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    if (expired()) return timedOut;
+    if (thread.id !== claim.threadId) await ref.update({ threadId: thread.id });
+    if (!message) {
+      if (expired()) return timedOut;
+      sending = true;
+      message = await thread.send({
+        nonce: thread.id, enforceNonce: true,
+        poll: {
+          question: { text: question },
+          answers: ANSWERS.map(text => ({ text })),
+          duration: 24,
+          allowMultiselect: true,
+        },
+      });
+    }
+  } catch (error) {
+    console.error("[ladder_poll] Delivery:", error);
+    if (sending && !(error.status >= 400 && error.status < 500)) {
+      try {
+        message = await findPoll(thread, channel.guild.members.me.id, question);
+      } catch (readError) {
+        console.error("[ladder_poll] Could not verify delivery:", readError);
+        sending = false;
+      }
+    }
+    if (!message) {
+      if (expired()) return timedOut;
+      // A failed read requires verification again. Only a confirmed absence permits retry.
+      await ref.update({ status: sending ? "retry" : "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId });
+      return { error: sending
+        ? `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.`
+        : "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
+    }
+  }
+
+  const result = { url: message.url, duplicate: !sending };
+  if (expired()) return result;
+  try {
+    await ref.update({ status: "posted", url: message.url });
+  } catch (error) {
+    console.error("[ladder_poll] Could not save poll link:", error);
+    await ref.update({ leaseUntil: 0 }).catch(() => {}); // Otherwise the lease expires naturally.
+    result.warning = "⚠️ Linket kunne ikke gemmes i Ladder.";
+  }
+  return result;
+}
+
+module.exports = { createLadderPoll, CANNOT_RIDE };

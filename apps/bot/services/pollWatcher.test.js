@@ -95,6 +95,22 @@ test("the member is told once when an answer reaches the threshold, once when it
   assert.equal(state.dms.length, 4);
 });
 
+test("an excluded answer stays silent after restart and threshold changes, only for that watch", async () => {
+  const { state, client, user, watcher, restart } = setup({ votes: { 1: ["100"], 2: ["101"] } });
+  await watcher.add(client, user, "1", LINK, 5, "Nej");
+  const resumed = restart();
+  await resumed.add(client, user, "1", LINK, 1);
+  await resumed.add(client, { id: "8" }, "1", LINK, 1);
+  state.dms = [];
+  await resumed.check(client);
+  state.votes = {};
+  await resumed.check(client);
+  const alerts = id => state.dms.filter(dm => dm.to === id).map(dm => dm.content);
+  assert.equal(alerts(user.id).length, 2);
+  assert.ok(alerts(user.id).every(text => text.includes("**Ja**")));
+  assert.equal(alerts("8").length, 4);
+});
+
 test("a restart does not repeat a message, and Firestore is read once", async () => {
   const { state, client, user, watcher, restart } = setup({ votes: { 1: ["100"] } });
   await watcher.add(client, user, "1", LINK, 1);
@@ -298,4 +314,17 @@ test("minute ticks check polls at once after a start and then every five minutes
     state.now += 59_990;
   }
   assert.deepEqual(checkedAt, [0, 5, 10]);
+});
+
+test("adding an exclusion to a manual watch preserves the threshold and delivered alerts", async () => {
+  const { state, docs, client, user, watcher } = setup({ votes: { 1: ["100"] } });
+  await watcher.add(client, user, "1", LINK, 1);
+  await watcher.check(client);
+  await watcher.add(client, user, "1", LINK, 5, "Nej");
+  state.votes[2] = ["101"];
+  await watcher.check(client);
+  assert.equal(docs.get("3_9").excludedAnswer, "Nej");
+  assert.equal(docs.get("3_9").threshold, 1);
+  assert.deepEqual(docs.get("3_9").reached, [1]);
+  assert.equal(state.dms.length, 2);
 });
