@@ -49,7 +49,9 @@ test('honours fractional Discord JSON retry_after when the header is absent', as
   ]);
   assert.deepEqual(await read('1'), ['member']);
   assert.deepEqual(calls, [100, 1350]);
-  assert.deepEqual(events.map(e => e.level), ['warning']);
+  assert.deepEqual(events.map(e => e.level), ['warning', 'info']);
+  assert.equal(events[1].tags.outcome, 'answered');
+  assert.equal(events[0].tags.lookup, 'login');
   assert.equal(events[0].extra.retryAfterMs, 1250);
   assert.doesNotMatch(JSON.stringify(events), /private-body|Bot test/);
 });
@@ -73,6 +75,7 @@ test('rate limiting cannot restore a revoked admin role after the cache expires'
   advance(301000);
   assert.equal(await isAdminNow(token), false);
   assert.equal(events[0].level, 'warning');
+  assert.equal(events[0].tags.lookup, 'admin');
   assert.equal(events[0].extra.action, 'defer');
   assert.doesNotMatch(JSON.stringify(events), /private-id/);
 });
