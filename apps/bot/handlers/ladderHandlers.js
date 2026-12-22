@@ -81,7 +81,7 @@ async function handleLadderPoll(interaction) {
     return replyError(interaction, "ladder_poll", error);
   }
   if (result.error) return editTextReply(interaction, result.error);
-  if (!result.url) return editTextReply(interaction, "Holdet har allerede reserveret denne uge. Din overvågning er uændret.");
+  if (!result.url) return editTextReply(interaction, "Afstemningen er ved at blive oprettet. Prøv /ladder_poll igen om lidt.");
 
   let watch;
   try {

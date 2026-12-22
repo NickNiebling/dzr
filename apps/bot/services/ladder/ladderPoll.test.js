@@ -183,32 +183,81 @@ test("a failed reservation stops the post, a failed link write preserves the pol
   assert.equal(thread.send.mock.callCount(), 1);
 });
 
-test("a timeout on the first send retains the thread without resending", async t => {
-  const { interaction, docs, thread, watch } = setup(t);
-  t.mock.method(console, "error", () => {});
-  thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+test("another caller cannot send while the first Discord request is pending", async t => {
+  const { interaction, thread, reply, watch } = setup(t);
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  thread.send.mock.mockImplementationOnce(() => { started.resolve(); return pending.promise; });
+  const first = handleLadderPoll(interaction);
+  await started.promise;
   await handleLadderPoll(interaction);
-  assert.equal([...docs.values()][0].threadId, thread.id);
-  await handleLadderPoll(interaction);
-  assert.equal(thread.send.mock.callCount(), 1);
+  assert.match(reply(), /ved at blive oprettet/);
   assert.equal(watch.mock.callCount(), 0);
+  pending.resolve({ url });
+  await first;
+  assert.equal(thread.send.mock.callCount(), 1);
 });
 
-test("Discord rejection allows retry in the same thread, an ambiguous send prevents a duplicate", async t => {
-  const { interaction, reply, channel, thread, watch, docs } = setup(t);
+test("a timeout with no stored poll allows another send in the same thread", async t => {
+  const { interaction, docs, thread, watch, channel } = setup(t);
   t.mock.method(console, "error", () => {});
-  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error("denied"), { status: 403 }); });
-  await handleLadderPoll(interaction);
-  assert.match(reply(), /<#20>/);
   thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
   await handleLadderPoll(interaction);
-  assert.match(reply(), /Kunne ikke bekræfte/);
-  assert.equal([...docs.values()][0].threadId, thread.id);
+  assert.equal([...docs.values()][0].status, "retry");
+  assert.equal(watch.mock.callCount(), 0);
+  await handleLadderPoll(interaction);
+  assert.equal(thread.send.mock.callCount(), 2);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal(watch.mock.callCount(), 1);
+});
+
+test("a timeout after Discord accepted the poll recovers it immediately", async t => {
+  const { interaction, channel, thread, watch, docs, bot } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+    thread.messages.fetch = async () => [{ author: bot, poll, url }];
+    throw new Error("timeout");
+  });
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].url, url);
+  assert.equal(watch.mock.callCount(), 1);
   await handleLadderPoll(interaction);
   assert.equal(channel.threads.create.mock.callCount(), 1);
-  assert.equal(thread.send.mock.callCount(), 2);
-  assert.equal(watch.mock.callCount(), 0);
+  assert.equal(thread.send.mock.callCount(), 1);
 });
+
+test("failed Discord reads keep the reservation until the poll can be checked", async t => {
+  const { interaction, thread, docs, watch } = setup(t);
+  t.mock.method(console, "error", () => {});
+  thread.send.mock.mockImplementationOnce(async () => { throw new Error("timeout"); });
+  thread.messages.fetch = async () => { throw new Error("offline"); };
+  await handleLadderPoll(interaction);
+  await handleLadderPoll(interaction);
+  assert.equal([...docs.values()][0].status, "creating");
+  assert.equal(thread.send.mock.callCount(), 1);
+  assert.equal(watch.mock.callCount(), 0);
+  thread.messages.fetch = async () => [];
+  await handleLadderPoll(interaction);
+  assert.equal(watch.mock.callCount(), 1);
+});
+
+for (const source of ["id", "active", "archived", "missing"]) {
+  test(`stale reservation recovers a thread from ${source}`, async t => {
+    const { interaction, channel, thread, bot, docs } = setup(t);
+    const now = new Date("2026-03-10T12:00:00Z");
+    const key = "ladder_bot/poll-2026-W11-dzr";
+    Object.assign(thread, { name: "🪜Uge 11", ownerId: bot.id, type: ChannelType.PublicThread, createdTimestamp: now.getTime() - 600000 });
+    docs.set(key, { channelId: channel.id, status: "creating", createdAt: new Date(thread.createdTimestamp),
+      threadId: source === "id" ? thread.id : null });
+    channel.threads.fetchActive = async () => ({ threads: source === "active" ? [thread] : [] });
+    channel.threads.fetchArchived = async () => ({ threads: source === "archived" ? [thread] : [] });
+    const result = await createLadderPoll(interaction.client, "DZR", { now, week: 11 });
+    assert.equal(result.url, url);
+    assert.equal(docs.get(key).status, "posted");
+    assert.equal(channel.threads.create.mock.callCount(), source === "missing" ? 1 : 0);
+    assert.equal(thread.send.mock.callCount(), 1);
+  });
+}
 
 test("a deleted retry thread is replaced, but a permission error never creates another thread", async t => {
   const { interaction, channel, thread, docs, watch } = setup(t);

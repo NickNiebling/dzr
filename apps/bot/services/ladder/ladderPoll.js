@@ -27,6 +27,34 @@ function pollWeek(week, now) {
   return { year, week };
 }
 
+const LEASE_MS = 5 * 60_000;
+
+// A crash between creating the thread and recording its ID leaves only the name and start time.
+async function findThread(channel, name, createdAt) {
+  const matches = t => t.name === name && t.ownerId === channel.guild.members.me.id &&
+    t.createdTimestamp >= createdAt - 60_000 && t.type === ChannelType.PublicThread;
+  const active = await channel.threads.fetchActive();
+  const thread = active.threads.find(matches);
+  if (thread) return thread;
+  let before;
+  do {
+    const page = await channel.threads.fetchArchived({ before, limit: 100 });
+    const found = page.threads.find(matches);
+    if (found || !page.hasMore) return found;
+    before = page.threads.last().archivedAt;
+  } while (before >= createdAt - 60_000);
+}
+
+async function findPoll(thread, botId, question) {
+  let after = "0";
+  for (;;) {
+    const messages = await thread.messages.fetch({ after, limit: 100 });
+    const poll = messages.find(m => m.author.id === botId && m.poll?.question.text === question);
+    if (poll || messages.size !== 100) return poll;
+    after = messages.first().id;
+  }
+}
+
 // A scheduled caller can omit member. The slash command checks the caller's role separately.
 async function createLadderPoll(client, teamName, { member, week, now = new Date() } = {}) {
   const target = pollWeek(week, now);
@@ -55,42 +83,51 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
   // Claim the week across bot processes. Never call Discord inside a retried Firestore transaction.
+  const started = Date.now();
   const claim = await ref.firestore.runTransaction(async (tx) => {
     const saved = (await tx.get(ref)).data();
-    if (saved && saved.status !== "retry") {
-      return saved.channelId === channel.id ? { duplicate: true, url: saved.url, threadId: saved.threadId } : { duplicate: true };
+    if (saved?.channelId && saved.channelId !== channel.id) {
+      return { error: "Denne uge er knyttet til en anden kanal." };
     }
-    const threadId = saved?.channelId === channel.id ? saved.threadId : null;
-    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: now });
-    return { threadId };
+    if (saved?.url) return { duplicate: true, url: saved.url };
+    const createdAt = saved?.createdAt?.toMillis?.() ?? Number(saved?.createdAt ?? now);
+    if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
+      return { duplicate: true };
+    }
+    const threadId = saved?.threadId ?? null;
+    const leaseUntil = now.getTime() + LEASE_MS;
+    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil });
+    return { threadId, createdAt, recover: Boolean(saved) };
   });
-  if (claim.duplicate && (claim.url || !claim.threadId)) return claim;
+  if (claim.duplicate || claim.error) return claim;
 
+  // Slow Discord reads must not turn into sends after another process can take over.
+  const expired = () => Date.now() - started >= LEASE_MS;
+  const timedOut = { error: "Forsøget tog for lang tid. Prøv /ladder_poll igen." };
+  const name = `🪜Uge ${number}`;
   let thread;
   let message;
   let sending = false;
   try {
     if (claim.threadId) {
-      const previous = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
+      thread = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
         if (error.code === RESTJSONErrorCodes.UnknownChannel) return null;
         throw error;
       });
-      if (previous && previous.parentId !== channel.id) throw new Error("Misplaced Ladder thread");
-      thread = previous;
+      if (thread && thread.parentId !== channel.id) throw new Error("Misplaced Ladder thread");
+    } else if (claim.recover) {
+      thread = await findThread(channel, name, claim.createdAt);
     }
-    if (claim.duplicate) {
-      // A send may have succeeded before the receipt was saved. Never resend on this path.
-      if (!thread) return claim;
-      const first = await thread.messages.fetch({ after: "0", limit: 100 });
-      message = first.find(m => m.author.id === client.user.id && m.poll?.question.text === question);
-      if (!message) return claim;
-    } else {
-      if (!thread) {
-        thread = await channel.threads.create({ name: `🪜Uge ${number}`, type: ChannelType.PublicThread });
-        await ref.update({ threadId: thread.id });
-      }
+    if (thread) message = await findPoll(thread, channel.guild.members.me.id, question);
+    if (expired()) return timedOut;
+    if (!thread) thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    if (expired()) return timedOut;
+    if (thread.id !== claim.threadId) await ref.update({ threadId: thread.id });
+    if (!message) {
+      if (expired()) return timedOut;
       sending = true;
       message = await thread.send({
+        nonce: thread.id, enforceNonce: true,
         poll: {
           question: { text: question },
           answers: ANSWERS.map(text => ({ text })),
@@ -101,23 +138,31 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
     }
   } catch (error) {
     console.error("[ladder_poll] Delivery:", error);
-    if (claim.duplicate) return { error: "Kunne ikke hente afstemningen. Prøv igen senere." };
-    // Reuse the thread on a definite rejection. A timeout may mean Discord accepted the poll.
-    if (!sending || (error.status >= 400 && error.status < 500)) {
-      await ref.update({ status: "retry", threadId: thread?.id ?? claim.threadId });
-      if (thread && !sending) return { error: `Kunne ikke gemme tråden <#${thread.id}>. Prøv igen senere.` };
-      return { error: thread
-        ? `Tråden <#${thread.id}> er oprettet, men Discord afviste afstemningen. Prøv igen i samme tråd med /ladder_poll.`
-        : "Kunne ikke oprette eller hente tråden. Prøv igen senere." };
+    if (sending && !(error.status >= 400 && error.status < 500)) {
+      try {
+        message = await findPoll(thread, channel.guild.members.me.id, question);
+      } catch (readError) {
+        console.error("[ladder_poll] Could not verify delivery:", readError);
+        sending = false;
+      }
     }
-    return { error: `Kunne ikke bekræfte afstemningen i <#${thread.id}>. Tjek tråden, og kontakt en administrator.` };
+    if (!message) {
+      if (expired()) return timedOut;
+      // A failed read requires verification again. Only a confirmed absence permits retry.
+      await ref.update({ status: sending ? "retry" : "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId });
+      return { error: sending
+        ? `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.`
+        : "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
+    }
   }
 
-  const result = { url: message.url, duplicate: claim.duplicate };
+  const result = { url: message.url, duplicate: !sending };
+  if (expired()) return result;
   try {
     await ref.update({ status: "posted", url: message.url });
   } catch (error) {
     console.error("[ladder_poll] Could not save poll link:", error);
+    await ref.update({ leaseUntil: 0 }).catch(() => {}); // Otherwise the lease expires naturally.
     result.warning = "⚠️ Linket kunne ikke gemmes i Ladder.";
   }
   return result;

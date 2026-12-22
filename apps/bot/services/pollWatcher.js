@@ -162,9 +162,16 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     const watch = { ...target, userId, threshold, reached: [], createdAt: new Date(now()).toISOString() };
     const id = watchId(watch);
     // Retrying /ladder_poll must not repeat the DM or reset delivered alerts.
-    if (excludedAnswer && watches.has(id)) return "✅ Du overvåger allerede afstemningen.";
+    const existing = watches.get(id);
+    if (excludedAnswer && existing) {
+      if (existing.excludedAnswer !== excludedAnswer) {
+        await storage().save(id, { ...existing, excludedAnswer });
+        existing.excludedAnswer = excludedAnswer;
+      }
+      return "✅ Du overvåger allerede afstemningen.";
+    }
     // Keep an automatic watch's exclusion when /poll_watch changes its threshold.
-    excludedAnswer ??= watches.get(id)?.excludedAnswer;
+    excludedAnswer ??= existing?.excludedAnswer;
     if (excludedAnswer) watch.excludedAnswer = excludedAnswer;
     if (!watches.has(id) && memberWatches(userId).length >= MAX_WATCHES_PER_MEMBER) {
       return `❌ Du overvåger allerede ${MAX_WATCHES_PER_MEMBER} afstemninger. Stop en af dem med \`/poll_unwatch\`.`;
