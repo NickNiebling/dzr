@@ -178,7 +178,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
           poll: {
             question: { text: question },
             answers: answers.map(text => ({ text })),
-            duration: 24,
+            duration: 14 * 24, // Hours
             allowMultiselect: true,
           },
         }).catch(async error => {

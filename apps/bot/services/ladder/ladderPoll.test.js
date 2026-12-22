@@ -110,7 +110,7 @@ test("Copenhagen Monday in ISO week 53 defaults to week 01, a native poll and a 
   assert.ok(docs.has("ladder_bot/poll-2027-W01-dzr"));
   const { poll } = thread.send.mock.calls[0].arguments[0];
   assert.deepEqual(poll.answers.map(a => a.text), ["4/1 Mandag", "5/1 Tirsdag", "6/1 Onsdag", "7/1 Torsdag", "8/1 Fredag", "9/1 Lørdag", "10/1 Søndag", "Kan ikke"]);
-  assert.equal(poll.duration, 24);
+  assert.equal(poll.duration, 336);
   assert.equal(poll.allowMultiselect, true);
   assert.deepEqual(watch.mock.calls[0].arguments, [interaction.client, interaction.user, guildId, url, 5, "Kan ikke"]);
   assert.ok(reply().includes(url) && reply().includes("Aktiv"));
