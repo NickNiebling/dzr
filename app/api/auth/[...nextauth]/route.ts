@@ -84,6 +84,10 @@ async function resolveAccess(accessToken: string, discordId: string): Promise<Ac
 	return { roles, paid, unavailable, allow: hasVerifiedRole(roles) || paid };
 }
 
+// NextAuth v4 passes the same account object to signIn and jwt for one OAuth callback.
+// Weak keys keep abandoned logins collectible without storing access tokens as keys.
+const loginDecisions = new WeakMap<object, { discordId: string; access: AccessDecision }>();
+
 const handler = NextAuth({
 	session: { strategy: 'jwt' },
 	pages: { signIn: '/login', error: '/login' },
@@ -112,6 +116,7 @@ const handler = NextAuth({
 						tags: { lookup: "login", outcome: access.paid ? "paid_fallback" : "blocked" },
 					});
 				}
+				if (access.allow) loginDecisions.set(account, { discordId, access });
 				return access.allow;
 			} catch (err) {
 				console.error("[auth] signIn failed", err);
@@ -120,16 +125,16 @@ const handler = NextAuth({
 		},
 		async jwt({ token, account, profile }) {
 			try {
-			if (account?.access_token) {
-				const discordId = await discordIdFrom(account.access_token, profile);
-				if (discordId) token.discordId = discordId;
-				const access = await resolveAccess(account.access_token, discordId);
-				const roles = access.roles;
-				token.roles = roles;
-				token.membershipActive = access.paid;
-				// Compute isAdmin by presence of the Admin role id
-				token.isAdmin = Array.isArray(roles) && roles.includes(ADMIN_ROLE_ID);
-			}
+				if (account?.access_token) {
+					const login = loginDecisions.get(account);
+					loginDecisions.delete(account);
+					const discordId = login?.discordId ?? await discordIdFrom(account.access_token, profile);
+					if (discordId) token.discordId = discordId;
+					const access = login?.access ?? await resolveAccess(account.access_token, discordId);
+					token.roles = access.roles;
+					token.membershipActive = access.paid;
+					token.isAdmin = access.roles.includes(ADMIN_ROLE_ID);
+				}
 			} catch (err) {
 				console.error("[auth] jwt failed", err);
 			}
