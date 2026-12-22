@@ -102,6 +102,33 @@ function pollSlots(poll) {
   return [...new Set(slots.filter(Boolean))];
 }
 
+// A rejected send may have reached Discord. Only a successful read can confirm absence.
+async function sendOrRecoverPoll(thread, { botId, number, index, question, answers, matches }) {
+  let sent;
+  try {
+    sent = await thread.send({
+      nonce: index ? thread.id + "-" + index : thread.id, enforceNonce: true,
+      poll: {
+        question: { text: question },
+        answers: answers.map(text => ({ text })),
+        duration: 14 * 24, // Hours
+        allowMultiselect: true,
+      },
+    });
+  } catch (error) {
+    console.error("[ladder_poll] Send failed, checking thread:", error);
+  }
+  if (sent && matches(sent)) return { message: sent };
+
+  const polls = await findPolls(thread, botId, number);
+  const message = polls.find(matches);
+  if (message) return { message, polls };
+  // A repeated nonce can return a poll with the original times.
+  const other = sent?.poll ?? polls[0]?.poll;
+  if (other && index === 0) return { conflict: pollSlots(other) };
+  return { missing: true };
+}
+
 // A scheduled caller can omit member. The slash command checks the caller's role separately.
 async function createLadderPoll(client, teamName, { member, week, slots: slotInputs = [], now = new Date() } = {}) {
   const slots = slotInputs.map(parseSlot);
@@ -159,7 +186,6 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
   const urls = [];
   let slotsInUse = claim.slots;
   let thread;
-  let sending = false;
   let sentAny = false;
   try {
     if (claim.threadId) {
@@ -187,55 +213,34 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     if (existing.length) slotsInUse = pollSlots(existing[0].poll);
     for (const [index, { question, answers }] of buildPolls(target, number, slotsInUse).entries()) {
       const matches = m => m.poll?.question.text === question && pollSlots(m.poll).join() === slotsInUse.join();
-      sending = false;
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
-        sending = true;
-        sentAny = true;
-        let failure;
-        const sent = await thread.send({
-          // Discord answers a repeated nonce with the first message, so each poll in the thread needs its own.
-          nonce: index ? `${thread.id}-${index}` : thread.id, enforceNonce: true,
-          poll: {
-            question: { text: question },
-            answers: answers.map(text => ({ text })),
-            duration: 14 * 24, // Hours
-            allowMultiselect: true,
-          },
-        }).catch(error => { failure = error; });
-        message = sent;
-        if (!sent || !matches(sent)) {
-          // Even a rejection can follow an attempt that Discord stored, and a repeated nonce can return an older poll.
-          failure ??= new Error("Discord returned another poll");
-          existing = await findPolls(thread, botId, number).catch(readError => {
-            console.error("[ladder_poll] Could not verify delivery:", readError);
-            sending = false;
-            return [];
-          });
-          message = existing.find(matches);
-          const other = sent?.poll ? sent : existing[0];
-          if (!message && !urls.length && other) {
-            slotsInUse = pollSlots(other.poll);
-            sending = false; // The next attempt continues from the poll that is there.
-          }
-          if (!message) throw failure;
+        const delivery = await sendOrRecoverPoll(thread, { botId, number, index, question, answers, matches });
+        if (delivery.missing) {
+          if (expired()) return timedOut;
+          // New times are allowed only when no part of the poll was posted.
+          await ref.update({ status: "retry", leaseUntil: 0, slots: urls.length ? slotsInUse : null });
+          return { error: urls.length
+            ? `Kun en del af afstemningen blev sendt i <#${thread.id}>. Prøv /ladder_poll igen for at sende resten.`
+            : `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.` };
         }
+        if (delivery.conflict) {
+          slotsInUse = delivery.conflict;
+          throw new Error("Discord returned another poll");
+        }
+        message = delivery.message;
+        existing = delivery.polls ?? existing;
+        sentAny = true;
       }
       urls.push(message.url);
     }
   } catch (error) {
     console.error("[ladder_poll] Delivery:", error);
     if (expired()) return timedOut;
-    // A failed read requires verification again. Only a confirmed absence permits retry, and with it new times.
-    await ref.update({
-      status: sending ? "retry" : "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId,
-      slots: sending && !urls.length ? null : slotsInUse,
-    });
-    if (!sending) return { error: "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
-    return { error: urls.length
-      ? `Kun en del af afstemningen blev sendt i <#${thread.id}>. Prøv /ladder_poll igen for at sende resten.`
-      : `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.` };
+    // Delivery is uncertain. Keep the times until the thread can be checked again.
+    await ref.update({ status: "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId, slots: slotsInUse });
+    return { error: "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
   }
 
   const result = { url: urls[0], urls, slots: slotsInUse, duplicate: !sentAny };
