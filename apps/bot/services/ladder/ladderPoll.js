@@ -45,17 +45,17 @@ const skipAnswer = slots => slots.length === 2 ? SKIPS_WEEK : CANNOT_RIDE;
 // Discord allows 10 answers per poll. Two slots a day need 14, so that week is split in two polls.
 // Five weekdays fill the first one, so the skip answer for the whole week is in the weekend poll.
 function buildPolls({ year, week }, number, slots) {
-  if (!slots.length) return [{ question: `Hvilke dage kan du køre Ladder i uge ${number}?`, answers: [...DAYS, CANNOT_RIDE] }];
-
   // January 4 always belongs to ISO week 1.
   const january4 = new Date(Date.UTC(year, 0, 4));
   const monday = january4 - ((january4.getUTCDay() || 7) - 1) * DAY_MS + (week - 1) * WEEK_MS;
   const days = DAYS.map((name, index) => {
     const date = new Date(monday + index * DAY_MS);
-    return slots.map(slot => `${date.getUTCDate()}/${date.getUTCMonth() + 1} ${name} ${slot}`);
+    const day = `${date.getUTCDate()}/${date.getUTCMonth() + 1} ${name}`;
+    return slots.length ? slots.map(slot => `${day} ${slot}`) : [day];
   });
+  if (!slots.length) return [{ question: `Hvilke dage kan du køre Ladder i uge ${number}?`, answers: [...days.flat(), skipAnswer(slots)] }];
   const question = `Hvornår kan du køre Ladder i uge ${number}?`;
-  if (slots.length === 1) return [{ question, answers: [...days.flat(), CANNOT_RIDE] }];
+  if (slots.length === 1) return [{ question, answers: [...days.flat(), skipAnswer(slots)] }];
   return [
     { question: `${question} (hverdage)`, answers: days.slice(0, 5).flat() },
     { question: `${question} (weekend)`, answers: [...days.slice(5).flat(), skipAnswer(slots)] },
