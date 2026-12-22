@@ -4,7 +4,7 @@ const { ChannelType, MessageFlags, PermissionsBitField } = require("discord.js")
 const { discord: { roles } } = require("../../constants.json");
 const { discord: { guildId } } = require("../../config/config");
 const ladderTeams = require("./ladderTeams");
-const { createLadderPoll } = require("./ladderPoll");
+const { createLadderPoll, parseSlot } = require("./ladderPoll");
 const pollWatcher = require("../pollWatcher");
 
 // The interaction router also imports image rendering and Firebase at startup.
@@ -45,7 +45,7 @@ function setup(t, overrides = {}) {
     commandName: "ladder_poll", guildId, channelId: "other", user: { id: "7" },
     member: { roles: { cache: new Set([roles.holdkaptajn]) }, permissions: new PermissionsBitField(["ViewChannel", "ReadMessageHistory", "SendMessages"]) },
     client: { channels: { fetch: t.mock.fn(async id => id === channel.id ? channel : id === thread.id ? thread : null) } },
-    options: { getString: () => "DZR", getInteger: key => overrides[key] ?? null },
+    options: { getString: key => key === "team" ? "DZR" : overrides[key] ?? null, getInteger: key => overrides[key] ?? null },
     isButton: () => false, isAutocomplete: () => false, isCommand: () => true, isStringSelectMenu: () => false,
     deferReply: t.mock.fn(), editReply: t.mock.fn(),
   };
@@ -56,7 +56,8 @@ function setup(t, overrides = {}) {
 test("only DZR captains and admins can autocomplete teams with a channel or use the command", async t => {
   const { interaction, channel, reply } = setup(t);
   const command = require("../../commands/slashCommands").find(cmd => cmd.name === "ladder_poll");
-  const [team, week, count] = command.options;
+  const [team, week, count, ...slots] = command.options;
+  assert.deepEqual(slots.map(o => [o.name, Boolean(o.required)]), [["tid1", false], ["tid2", false]]);
   assert.ok(team.required && team.autocomplete);
   assert.deepEqual([week.name, week.min_value, week.max_value, count.name, count.min_value], ["uge", 1, 53, "antal", 1]);
   t.mock.method(ladderTeams, "list", async () => [{ name: "DZR", channelId: "10" }, { name: "DZR 2" }]);
@@ -278,4 +279,101 @@ test("a deleted retry thread is replaced, but a permission error never creates a
   assert.equal(channel.threads.create.mock.callCount(), 2);
   assert.equal([...docs.values()][0].threadId, replacement.id);
   assert.equal(watch.mock.callCount(), 1);
+});
+
+test("time slots accept common spellings and reject invalid ranges", () => {
+  for (const [input, expected] of [
+    ["19:00-20:00", "19:00-20:00"], [" 19 – 20.30 ", "19:00-20:30"], ["9-10", "09:00-10:00"],
+    ["20:00-19:00", null], ["19-19", null], ["24:00-25:00", null], ["19:60-20:00", null], ["aften", null],
+  ]) assert.equal(parseSlot(input), expected, input);
+});
+
+test("invalid or identical slots post nothing", async t => {
+  for (const slots of [{ tid1: "aften" }, { tid1: "19-20", tid2: "19:00-20:00" }]) {
+    const { interaction, reply, channel, docs } = setup(t, slots);
+    await handleLadderPoll(interaction);
+    assert.match(reply(), /tidsslots/);
+    assert.equal(channel.threads.create.mock.callCount(), 0);
+    assert.equal(docs.size, 0);
+    t.mock.restoreAll();
+  }
+});
+
+// Each sent poll gets its own link and can be found again in the thread.
+function storePolls(thread, bot) {
+  const messages = [];
+  const store = async ({ poll }) => {
+    const message = { author: bot, poll, url: url.replace(/30$/, 30 + messages.length) };
+    messages.push(message);
+    return message;
+  };
+  thread.messages.fetch = async () => messages;
+  thread.send.mock.mockImplementation(store);
+  return messages;
+}
+
+test("one slot gives one dated poll", async t => {
+  const { interaction: { client }, thread } = setup(t);
+  await createLadderPoll(client, "DZR", { week: 53, slots: ["19-20"], now: new Date("2026-12-22T12:00:00Z") });
+  assert.equal(thread.send.mock.callCount(), 1);
+  assert.deepEqual(thread.send.mock.calls[0].arguments[0].poll.answers.map(a => a.text), [
+    "28/12 Mandag 19:00-20:00", "29/12 Tirsdag 19:00-20:00", "30/12 Onsdag 19:00-20:00", "31/12 Torsdag 19:00-20:00",
+    "1/1 Fredag 19:00-20:00", "2/1 Lørdag 19:00-20:00", "3/1 Søndag 19:00-20:00", "Kan ikke",
+  ]);
+});
+
+test("two slots split the week into two watched polls within Discord's limits", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-22T12:00:00Z") });
+  const { interaction, reply, thread, bot, watch, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
+  const messages = storePolls(thread, bot);
+  await handleLadderPoll(interaction);
+  const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
+  assert.equal(messages.length, 2);
+  assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
+  assert.deepEqual([first.length, first.at(-1)], [9, "Kan ikke"]);
+  assert.deepEqual(second, [
+    "1/1 Fredag 19:00-20:00", "1/1 Fredag 20:00-20:30", "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
+    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Kan ikke",
+  ]);
+  assert.ok([...first, ...second].every(text => text.length <= 55));
+  const nonces = thread.send.mock.calls.map(c => c.arguments[0].nonce);
+  assert.equal(new Set(nonces).size, 2);
+  assert.deepEqual(watch.mock.calls.map(c => c.arguments[3]), messages.map(m => m.url));
+  assert.ok(messages.every(m => reply().includes(m.url)));
+
+  // Repeating the command finds both polls and says so when the times differ.
+  await handleLadderPoll(interaction);
+  assert.match(reply(), /allerede/);
+  assert.doesNotMatch(reply(), /ikke brugt/);
+  interaction.options.getString = key => ({ team: "DZR", tid1: "18-19" })[key] ?? null;
+  await handleLadderPoll(interaction);
+  assert.match(reply(), /19:00-20:00 og 20:00-20:30, så dine nye tidsslots er ikke brugt/);
+  assert.equal(thread.send.mock.callCount(), 2);
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+});
+
+test("a retry after the second poll failed sends only that one, with the first times", async t => {
+  const { interaction: { client }, thread, bot, docs } = setup(t);
+  t.mock.method(console, "error", () => {});
+  const messages = storePolls(thread, bot);
+  const now = new Date();
+  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { status: 429 }); }, 1);
+  const failed = await createLadderPoll(client, "DZR", { now, slots: ["19-20", "20-21"] });
+  assert.match(failed.error, /Kun en del/);
+  const result = await createLadderPoll(client, "DZR", { now, slots: ["17-18", "18-19"] });
+  assert.deepEqual(result.urls, messages.map(m => m.url));
+  assert.equal(messages.length, 2);
+  assert.match(messages[1].poll.answers[0].text, /19:00-20:00$/);
+  assert.equal([...docs.values()][0].status, "posted");
+});
+
+test("new times are used when nothing was posted the first time", async t => {
+  const { interaction: { client }, thread, bot } = setup(t);
+  t.mock.method(console, "error", () => {});
+  const messages = storePolls(thread, bot);
+  const now = new Date();
+  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { status: 400 }); });
+  assert.match((await createLadderPoll(client, "DZR", { now, slots: ["19-20"] })).error, /blev ikke sendt/);
+  await createLadderPoll(client, "DZR", { now, slots: ["17-18"] });
+  assert.match(messages[0].poll.answers[0].text, /17:00-18:00$/);
 });

@@ -4,8 +4,9 @@ const { ladderDocument } = require("./ladderStore");
 const ladderTeams = require("./ladderTeams");
 
 const CANNOT_RIDE = "Kan ikke";
-const ANSWERS = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag", CANNOT_RIDE];
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const DAYS = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEK_MS = 7 * DAY_MS;
 
 function isoWeek(date) {
   // The Thursday determines the ISO year. Count Thursdays since January 1.
@@ -25,6 +26,35 @@ function pollWeek(week, now) {
   // December 28 always belongs to the last ISO week.
   if (!Number.isInteger(week) || week < 1 || week > isoWeek(new Date(Date.UTC(year, 11, 28))).week) return null;
   return { year, week };
+}
+
+// Accepts "19-20", "19.00-20.30" and "19:00–20:30". Returns "19:00-20:30", or null when invalid.
+function parseSlot(input) {
+  const time = "([01]?\\d|2[0-3])(?:[:.]([0-5]\\d))?";
+  const match = new RegExp(`^${time}\\s*[-–]\\s*${time}$`).exec(input.trim());
+  if (!match) return null;
+  const [start, end] = [[match[1], match[2]], [match[3], match[4]]]
+    .map(([hour, minute = "00"]) => `${hour.padStart(2, "0")}:${minute}`);
+  return start < end ? `${start}-${end}` : null;
+}
+
+// Discord allows 10 answers per poll. Two slots a day need 14, so that week is split in two polls.
+function buildPolls({ year, week }, number, slots) {
+  if (!slots.length) return [{ question: `Hvilke dage kan du køre Ladder i uge ${number}?`, answers: [...DAYS, CANNOT_RIDE] }];
+
+  // January 4 always belongs to ISO week 1.
+  const january4 = new Date(Date.UTC(year, 0, 4));
+  const monday = january4 - ((january4.getUTCDay() || 7) - 1) * DAY_MS + (week - 1) * WEEK_MS;
+  const days = DAYS.map((name, index) => {
+    const date = new Date(monday + index * DAY_MS);
+    return slots.map(slot => `${date.getUTCDate()}/${date.getUTCMonth() + 1} ${name} ${slot}`);
+  });
+  const question = `Hvornår kan du køre Ladder i uge ${number}?`;
+  if (slots.length === 1) return [{ question, answers: [...days.flat(), CANNOT_RIDE] }];
+  return [
+    { question: `${question} (mandag-torsdag)`, answers: [...days.slice(0, 4).flat(), CANNOT_RIDE] },
+    { question: `${question} (fredag-søndag)`, answers: [...days.slice(4).flat(), CANNOT_RIDE] },
+  ];
 }
 
 const LEASE_MS = 5 * 60_000;
@@ -56,7 +86,10 @@ async function findPoll(thread, botId, question) {
 }
 
 // A scheduled caller can omit member. The slash command checks the caller's role separately.
-async function createLadderPoll(client, teamName, { member, week, now = new Date() } = {}) {
+async function createLadderPoll(client, teamName, { member, week, slots: slotInputs = [], now = new Date() } = {}) {
+  const slots = slotInputs.map(parseSlot);
+  if (slots.includes(null)) return { error: "Skriv tidsslots som fx 19:00-20:00. Sluttiden skal være senere end starttiden." };
+  if (new Set(slots).size !== slots.length) return { error: "De to tidsslots skal være forskellige." };
   const target = pollWeek(week, now);
   if (!target) return { error: "Ugen findes ikke i det valgte ISO-år." };
   const team = await ladderTeams.getTeam(teamName);
@@ -79,7 +112,6 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   }
 
   const number = String(target.week).padStart(2, "0");
-  const question = `Hvilke dage kan du køre Ladder i uge ${number}?`;
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
   // Claim the week across bot processes. Never call Discord inside a retried Firestore transaction.
@@ -89,15 +121,17 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
     if (saved?.channelId && saved.channelId !== channel.id) {
       return { error: "Denne uge er knyttet til en anden kanal." };
     }
-    if (saved?.url) return { duplicate: true, url: saved.url };
+    if (saved?.url) return { duplicate: true, url: saved.url, urls: saved.urls ?? [saved.url], slots: saved.slots ?? [] };
     const createdAt = saved?.createdAt?.toMillis?.() ?? Number(saved?.createdAt ?? now);
     if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
       return { duplicate: true };
     }
     const threadId = saved?.threadId ?? null;
     const leaseUntil = now.getTime() + LEASE_MS;
-    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil });
-    return { threadId, createdAt, recover: Boolean(saved) };
+    // A retry must complete the first attempt's polls, not mix two sets of times in one thread.
+    const claimed = saved?.slots ?? slots;
+    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil, slots: claimed });
+    return { threadId, createdAt, recover: Boolean(saved), slots: claimed };
   });
   if (claim.duplicate || claim.error) return claim;
 
@@ -105,9 +139,10 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   const expired = () => Date.now() - started >= LEASE_MS;
   const timedOut = { error: "Forsøget tog for lang tid. Prøv /ladder_poll igen." };
   const name = `🪜Uge ${number}`;
+  const urls = [];
   let thread;
-  let message;
   let sending = false;
+  let sentAny = false;
   try {
     if (claim.threadId) {
       thread = await client.channels.fetch(claim.threadId, { force: true }).catch(error => {
@@ -118,48 +153,60 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
     } else if (claim.recover) {
       thread = await findThread(channel, name, claim.createdAt);
     }
-    if (thread) message = await findPoll(thread, channel.guild.members.me.id, question);
     if (expired()) return timedOut;
+    const recovered = Boolean(thread);
     if (!thread) thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
     if (expired()) return timedOut;
     if (thread.id !== claim.threadId) await ref.update({ threadId: thread.id });
-    if (!message) {
-      if (expired()) return timedOut;
-      sending = true;
-      message = await thread.send({
-        nonce: thread.id, enforceNonce: true,
-        poll: {
-          question: { text: question },
-          answers: ANSWERS.map(text => ({ text })),
-          duration: 24,
-          allowMultiselect: true,
-        },
-      });
+
+    const botId = channel.guild.members.me.id;
+    for (const [index, { question, answers }] of buildPolls(target, number, claim.slots).entries()) {
+      sending = false;
+      let message = recovered ? await findPoll(thread, botId, question) : null;
+      if (!message) {
+        if (expired()) return timedOut;
+        sending = true;
+        sentAny = true;
+        message = await thread.send({
+          // Discord drops a repeated nonce, so each poll in the thread needs its own.
+          nonce: index ? `${thread.id}-${index}` : thread.id, enforceNonce: true,
+          poll: {
+            question: { text: question },
+            answers: answers.map(text => ({ text })),
+            duration: 24,
+            allowMultiselect: true,
+          },
+        }).catch(async error => {
+          if (error.status >= 400 && error.status < 500) throw error;
+          const found = await findPoll(thread, botId, question).catch(readError => {
+            console.error("[ladder_poll] Could not verify delivery:", readError);
+            sending = false;
+          });
+          if (!found) throw error;
+          return found;
+        });
+      }
+      urls.push(message.url);
     }
   } catch (error) {
     console.error("[ladder_poll] Delivery:", error);
-    if (sending && !(error.status >= 400 && error.status < 500)) {
-      try {
-        message = await findPoll(thread, channel.guild.members.me.id, question);
-      } catch (readError) {
-        console.error("[ladder_poll] Could not verify delivery:", readError);
-        sending = false;
-      }
-    }
-    if (!message) {
-      if (expired()) return timedOut;
-      // A failed read requires verification again. Only a confirmed absence permits retry.
-      await ref.update({ status: sending ? "retry" : "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId });
-      return { error: sending
-        ? `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.`
-        : "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
-    }
+    if (expired()) return timedOut;
+    // A failed read requires verification again. Only a confirmed absence permits retry.
+    // New times are accepted only when no poll with the old ones can be in the thread.
+    await ref.update({
+      status: sending ? "retry" : "creating", leaseUntil: 0, threadId: thread?.id ?? claim.threadId,
+      slots: sending && !urls.length ? null : claim.slots,
+    });
+    if (!sending) return { error: "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
+    return { error: urls.length
+      ? `Kun en del af afstemningen blev sendt i <#${thread.id}>. Prøv /ladder_poll igen for at sende resten.`
+      : `Afstemningen blev ikke sendt i <#${thread.id}>. Prøv /ladder_poll igen.` };
   }
 
-  const result = { url: message.url, duplicate: !sending };
+  const result = { url: urls[0], urls, slots: claim.slots, duplicate: !sentAny };
   if (expired()) return result;
   try {
-    await ref.update({ status: "posted", url: message.url });
+    await ref.update({ status: "posted", url: urls[0], urls });
   } catch (error) {
     console.error("[ladder_poll] Could not save poll link:", error);
     await ref.update({ leaseUntil: 0 }).catch(() => {}); // Otherwise the lease expires naturally.
@@ -168,4 +215,4 @@ async function createLadderPoll(client, teamName, { member, week, now = new Date
   return result;
 }
 
-module.exports = { createLadderPoll, CANNOT_RIDE };
+module.exports = { createLadderPoll, parseSlot, CANNOT_RIDE };
