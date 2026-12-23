@@ -10,7 +10,7 @@ const { reportRecurringError } = require("./recurringError");
 const { createTurnQueue } = require("./turnQueue");
 
 const COLLECTION = "poll_watches";
-const MAX_WATCHES_PER_MEMBER = 5;
+const MAX_WATCHES_PER_MEMBER = 10;
 const CHECK_INTERVAL_MS = 5 * 60_000;
 const TICK_SLACK_MS = 30_000; // The minute ticks drift a little; do not slip to the sixth one.
 const VOTERS_PER_PAGE = 100;

@@ -8,7 +8,7 @@ const ladderClient = require("../services/ladder/ladderClient");
 const { buildLadderOptaktMessage, buildLadderScoutMessage } = require("../services/ladder/ladderEmbed");
 const { buildLadderAnalysisMessage } = require("../services/ladder/ladderAnalysis");
 const { buildLadderAiMessage } = require("../services/ladder/ladderAi");
-const { createLadderPoll, CANNOT_RIDE } = require("../services/ladder/ladderPoll");
+const { createLadderPoll, parseSlot, skipAnswer } = require("../services/ladder/ladderPoll");
 const pollWatcher = require("../services/pollWatcher");
 const { roles } = require("../constants.json").discord;
 const config = require("../config/config");
@@ -68,30 +68,41 @@ function canCreateLadderPoll({ guildId, member }) {
     member?.roles?.cache?.has(id) || member?.roles?.includes?.(id));
 }
 
+const sameSlots = (inputs, used) => inputs.map(parseSlot).sort().join() === [...used].sort().join();
+
 async function handleLadderPoll(interaction) {
   if (!canCreateLadderPoll(interaction)) {
     return editTextReply(interaction, "Kun holdkaptajner og administratorer på DZR-serveren kan oprette en Ladder-afstemning.");
   }
   const { client, user, guildId, member, options } = interaction;
   const threshold = options.getInteger("antal") ?? 5;
+  const slots = [options.getString("tid1"), options.getString("tid2")].filter(Boolean);
   let result;
   try {
-    result = await createLadderPoll(client, options.getString("team", true), { member, week: options.getInteger("uge") });
+    result = await createLadderPoll(client, options.getString("team", true), { member, week: options.getInteger("uge"), slots });
   } catch (error) {
     return replyError(interaction, "ladder_poll", error);
   }
   if (result.error) return editTextReply(interaction, result.error);
   if (!result.url) return editTextReply(interaction, "Afstemningen er ved at blive oprettet. Prøv /ladder_poll igen om lidt.");
 
-  let watch;
-  try {
-    watch = await pollWatcher.addPollWatch(client, user, guildId, result.url, threshold, CANNOT_RIDE);
-  } catch (error) {
-    console.error("[ladder_poll] poll_watch:", error);
-    watch = "⚠️ Kunne ikke starte overvågning. Prøv /ladder_poll igen med samme hold og uge.";
+  const watches = [];
+  for (const url of result.urls) {
+    try {
+      watches.push(await pollWatcher.addPollWatch(client, user, guildId, url, threshold, skipAnswer(result.slots)));
+    } catch (error) {
+      console.error("[ladder_poll] poll_watch:", error);
+      watches.push("⚠️ Kunne ikke starte overvågning. Prøv /ladder_poll igen med samme hold og uge.");
+    }
   }
   const status = result.duplicate ? "Afstemningen findes allerede" : "✅ Afstemning oprettet";
-  const content = [`${status}: ${result.url}`, result.warning, `Overvågning: ${watch}`].filter(Boolean).join("\n");
+  const content = [
+    `${status}: ${result.urls.join(" og ")}`,
+    slots.length > 0 && !sameSlots(slots, result.slots) &&
+      `⚠️ Ugens afstemning blev startet med ${result.slots.join(" og ") || "hele dage"}, så dine nye tidsslots er ikke brugt.`,
+    result.warning,
+    ...watches.map(watch => `Overvågning: ${watch}`),
+  ].filter(Boolean).join("\n");
   return interaction.editReply({ content, allowedMentions: { parse: [] } });
 }
 

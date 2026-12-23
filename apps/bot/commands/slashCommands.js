@@ -895,8 +895,12 @@ const commands = [
       .setRequired(true).setAutocomplete(true))
     .addIntegerOption(option => option.setName("uge").setDescription("ISO-uge (standard er næste uge)")
       .setMinValue(1).setMaxValue(53))
-    .addIntegerOption(option => option.setName("antal").setDescription("Giv besked ved så mange stemmer på en dag (standard er 5)")
-      .setMinValue(1)),
+    .addIntegerOption(option => option.setName("antal").setDescription("Giv besked ved så mange stemmer på en mulighed (standard er 5)")
+      .setMinValue(1))
+    .addStringOption(option => option.setName("tid1").setDescription("Første tidsslot hver dag, fx 19:00-20:00 (udelad for hele dage)")
+      .setMaxLength(20))
+    .addStringOption(option => option.setName("tid2").setDescription("Andet tidsslot hver dag, fx 20:00-20:30")
+      .setMaxLength(20)),
   new SlashCommandBuilder()
     .setName("poll_watch")
     .setDescription("Få en privat besked, når en mulighed i en afstemning når et antal stemmer")
