@@ -1,3 +1,4 @@
+import { captureMessage } from "@sentry/nextjs";
 import NextAuth from "next-auth";
 import DiscordProvider from "next-auth/providers/discord";
 import { ADMIN_ROLE_ID, COLLECTIONS, DISCORD_GUILD_ID_DEFAULT, VERIFIED_MEMBER_ROLE_ID } from "@/app/lib/sharedConstants";
@@ -11,7 +12,7 @@ const REQUIRED_ROLE_ID = (process.env.DISCORD_REQUIRED_ROLE_ID || VERIFIED_MEMBE
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type AccessDecision = { roles: string[]; paid: boolean; allow: boolean };
+type AccessDecision = { roles: string[]; paid: boolean; allow: boolean; unavailable: boolean };
 
 async function fetchMemberRoles(accessToken: string): Promise<string[] | null> {
 	const res = await fetch(`https://discord.com/api/v10/users/@me/guilds/${DISCORD_GUILD_ID}/member`, {
@@ -72,13 +73,15 @@ async function settle<T>(label: string, task: Promise<T>, fallback: T): Promise<
 
 async function resolveAccess(accessToken: string, discordId: string): Promise<AccessDecision> {
 	const oauthRoles = await settle("discord role lookup", fetchMemberRoles(accessToken), null);
+	let unavailable = false;
 	let roles = oauthRoles ?? [];
 	if (!hasVerifiedRole(roles)) {
 		const botRoles = await settle("bot role lookup", fetchMemberRolesViaBot(discordId), null);
+		unavailable = botRoles === null;
 		roles = Array.from(new Set([...roles, ...(botRoles ?? [])]));
 	}
 	const paid = hasVerifiedRole(roles) ? false : await isPaidMember(discordId);
-	return { roles, paid, allow: hasVerifiedRole(roles) || paid };
+	return { roles, paid, unavailable, allow: hasVerifiedRole(roles) || paid };
 }
 
 const handler = NextAuth({
@@ -103,6 +106,12 @@ const handler = NextAuth({
 				if (!account?.access_token) return false;
 				const discordId = await discordIdFrom(account.access_token, profile);
 				const access = await resolveAccess(account.access_token, discordId);
+				if (access.unavailable) {
+					captureMessage("Discord member lookup unavailable during login", {
+						level: access.paid ? "info" : "warning",
+						tags: { lookup: "login", outcome: access.paid ? "paid_fallback" : "blocked" },
+					});
+				}
 				return access.allow;
 			} catch (err) {
 				console.error("[auth] signIn failed", err);
