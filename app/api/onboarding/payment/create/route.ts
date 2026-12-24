@@ -1,3 +1,4 @@
+import { startSubscription } from '@/app/api/membership/subscriptionActions'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'
@@ -28,6 +29,12 @@ export async function POST(req: Request) {
     const userEmail = onboarding.session.discordEmail || undefined
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     const body = await req.json().catch(() => null)
+    if (body?.autoRenew === true) {
+      return startSubscription({ userId, email: userEmail || '' }, body, {
+        sessionId: onboarding.sessionId,
+        attribution: onboarding.session.utm || {},
+      })
+    }
     const payment = await validateMembershipPayment(userId, body, 'checkout')
     if ('error' in payment) return NextResponse.json({ error: payment.error }, { status: payment.status })
     const { fullName, amountDkk, coversYears, optionLabel } = payment

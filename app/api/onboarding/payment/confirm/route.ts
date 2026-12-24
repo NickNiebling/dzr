@@ -19,8 +19,8 @@ export async function GET(req: Request) {
     if (result.status === 'not_found') return NextResponse.json({ error: 'Payment reference not found' }, { status: 404 })
 
     return NextResponse.json(result, { status: 200 })
-  } catch (err: any) {
+  } catch {
     reportRecurringError('onboarding.confirm', 'Onboarding payment confirm failed')
-    return NextResponse.json({ error: err?.message || 'Failed to confirm onboarding payment' }, { status: 500 })
+    return NextResponse.json({ error: 'Kunne ikke bekræfte betalingen' }, { status: 500 })
   }
 }

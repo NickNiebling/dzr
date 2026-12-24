@@ -1,3 +1,4 @@
+import type { Transaction } from 'firebase-admin/firestore'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { paymentCoverage } from '@/app/lib/membershipOffer'
 
@@ -6,8 +7,9 @@ function successfulPayments(userId: string) {
     .where('userId', '==', userId).where('status', '==', 'succeeded')
 }
 
-export async function readMembershipCoverage(userId: string) {
-  const paid = await successfulPayments(userId).select('coversYears', 'coveredThroughYear').get()
+export async function readMembershipCoverage(userId: string, tx?: Transaction) {
+  const query = successfulPayments(userId).select('coversYears', 'coveredThroughYear')
+  const paid = tx ? await tx.get(query) : await query.get()
   return paymentCoverage(paid.docs.map(doc => doc.data()))
 }
 

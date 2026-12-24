@@ -1,12 +1,14 @@
 'use client'
 
-import { resolveMembershipOffer, offerText } from '@/app/lib/membershipOffer'
+import { resolveMembershipOffer, offerText, renewalText } from '@/app/lib/membershipOffer'
 import { useMembershipDate, fetchMembershipSettings, type MembershipSettings } from '@/app/lib/useMembershipDate'
+import MembershipSubscription, { fetchSubscription, type SubscriptionView } from '@/components/MembershipSubscription'
 import MembershipAmount from '@/components/MembershipAmount'
 import React from 'react'
 import {
   Box,
   Button,
+  Checkbox,
   Container,
   Accordion,
   AccordionButton,
@@ -29,7 +31,7 @@ import { useRouter } from 'next/navigation'
 import StepProgressHeader from '@/components/onboarding/StepProgressHeader'
 
 type OnboardingSessionResponse = { session: { steps?: { discordLinked?: boolean } } | null }
-type OnboardingStatusResponse = { coveredYears?: number[]; coveredThroughYear?: number | null; zwiftId?: string | null }
+type OnboardingStatusResponse = { membershipAlreadyPaid?: boolean; coveredYears?: number[]; coveredThroughYear?: number | null; zwiftId?: string | null }
 
 export default function JoinPaymentPage() {
   const { push } = useRouter()
@@ -47,13 +49,21 @@ export default function JoinPaymentPage() {
   const coveredYears = new Set(coverage?.coveredYears)
   const alreadyPaid = coveredYears.has(Number(today.slice(0, 4)))
   const coveredThroughYear = coverage?.coveredThroughYear
-  const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears) : null
+  const [subscription, setSubscription] = React.useState<SubscriptionView>(null)
+  const [revision, reload] = React.useReducer((n: number) => n + 1, 0)
+  const [autoRenew, setAutoRenew] = React.useState(false)
+  const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, autoRenew ? 'subscription' : 'checkout') : null
   const [message, setMessage] = React.useState<string>('')
   const [messageColor, setMessageColor] = React.useState<string>('orange.300')
   const [isPolling, setIsPolling] = React.useState(false)
   const [giftCode, setGiftCode] = React.useState('')
   const [redeeming, setRedeeming] = React.useState(false)
   const [giftError, setGiftError] = React.useState('')
+
+  function recheck() {
+    setMessage('')
+    reload()
+  }
 
   // A code from a gift card link (/join?gave=...) is carried through the Discord step.
   React.useEffect(() => {
@@ -73,6 +83,7 @@ export default function JoinPaymentPage() {
         body: JSON.stringify({ code: giftCode }),
       })
       const data = await res.json().catch(() => ({}))
+      if (data?.status === 'subscribed' || data?.status === 'settling' || data?.status === 'already_covered') reload()
       if (!res.ok) throw new Error(data?.error || 'Kunne ikke indløse gavekortet')
       window.sessionStorage.removeItem('dzrGiftCode')
       track('onboarding_step2_gift_redeemed')
@@ -96,49 +107,97 @@ export default function JoinPaymentPage() {
     return ''
   }, [settings])
 
-  const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Back from the payment app can restore a frozen page with its button
+  // still spinning, without remounting React or providing a return query.
+  React.useEffect(() => {
+    function resume(event: PageTransitionEvent) {
+      if (event.persisted) {
+        setSaving(false)
+        reload()
+      }
+    }
+    window.addEventListener('pageshow', resume)
+    return () => window.removeEventListener('pageshow', resume)
+  }, [])
 
   React.useEffect(() => {
     let ignore = false
+    let timer: ReturnType<typeof setTimeout>
+    const params = new URLSearchParams(window.location.search)
+    const ref = params.get('checkoutReference')
+    let checkout = ref && ref !== 'subscription' ? ref : null
+    let navigating = false
 
-    async function pollConfirmation(ref: string, attemptsLeft: number) {
-      if (ignore) return
-      if (attemptsLeft <= 0) {
-        setIsPolling(false)
-        setMessage('Betalingen er endnu ikke bekræftet. Prøv at genindlæse siden eller kontakt support.')
-        setMessageColor('orange.300')
-        return
-      }
-      pollTimerRef.current = setTimeout(async () => {
-        if (ignore) return
-        try {
-          const res = await fetch(`/api/onboarding/payment/confirm?reference=${encodeURIComponent(ref)}`, { cache: 'no-store' })
-          const data = await res.json().catch(() => ({}))
+    function done() {
+      navigating = true
+      setLoading(true)
+      track('onboarding_step2_payment_succeeded')
+      push('/join/zwift-id')
+    }
+
+    async function check(attempts: number) {
+      try {
+        if (checkout) {
+          const res = await fetch(`/api/onboarding/payment/confirm?reference=${encodeURIComponent(checkout)}`, { cache: 'no-store' })
+          const data = await res.json()
           if (ignore) return
-          if (res.ok && data?.status === 'succeeded') {
+          if (res.status >= 500) throw new Error('Checkout unavailable')
+          if (res.ok && data.status === 'succeeded') return done()
+          if (!res.ok || data.status === 'failed') {
+            checkout = null
             setIsPolling(false)
-            track('onboarding_step2_payment_succeeded')
-            await refreshOnboardingStatus()
-            if (!ignore) push('/join/zwift-id')
-          } else if (data?.status === 'pending') {
-            // Settlement is asynchronous. Pending polls are normal and need no Sentry event.
-            pollConfirmation(ref, attemptsLeft - 1)
-          } else if (data?.status === 'failed') {
-            setIsPolling(false)
-            setMessage('Betalingen mislykkedes. Prøv igen.')
+            setMessage(res.ok ? 'Betalingen mislykkedes. Prøv igen.' : 'Denne betaling kunne ikke findes. Tjek din medlemsstatus.')
             setMessageColor('red.300')
           } else {
-            pollConfirmation(ref, attemptsLeft - 1)
+            setMessage('Bekræfter betaling…')
+            setMessageColor('orange.300')
+            setIsPolling(true)
+            return retry(attempts)
           }
-        } catch {
-          // Transient network failures are retried. Report payment failures on the server only.
-          if (!ignore) pollConfirmation(ref, attemptsLeft - 1)
         }
-      }, 3000)
+
+        // Always sync, including a direct visit without a MobilePay redirect.
+        const { subscription: sub, completed } = await fetchSubscription('/api/onboarding/subscription')
+        if (ignore) return
+        if (completed) return done()
+        setSubscription(sub)
+        if (sub && sub.status !== 'pending' && (attempts === 10 || sub.initialPayment === 'paid')) {
+          // A sync or another tab can have granted coverage since page load.
+          const res = await fetch('/api/onboarding/status', { cache: 'no-store' })
+          if (!res.ok) throw new Error('Coverage unavailable')
+          const status: OnboardingStatusResponse = await res.json()
+          if (ignore) return
+          setCoverage(status)
+          if (status.membershipAlreadyPaid) return
+        }
+        if (sub?.status === 'pending' || (sub?.status === 'active' && sub.initialPayment === 'pending') || sub?.unsettled) {
+          retry(attempts)
+        }
+      } catch {
+        if (ignore) return
+        if (attempts > 0 && (checkout || attempts < 10)) {
+          if (checkout) setIsPolling(true)
+          return retry(attempts)
+        }
+        setLoadError(true)
+      } finally {
+        if (!ignore && !navigating) setLoading(false)
+      }
+    }
+
+    function retry(attempts: number) {
+      if (attempts > 0) {
+        timer = setTimeout(() => check(attempts - 1), 3000)
+      } else {
+        setMessage('Betalingen er endnu ikke bekræftet. Tjek status igen om lidt.')
+        setMessageColor('orange.300')
+      }
     }
 
     async function load() {
+      setLoading(true)
       setLoadError(false)
+      setIsPolling(false)
       const [settingsData, sessionRes, statusRes] = await Promise.all([
         fetchMembershipSettings(),
         fetch('/api/onboarding/session', { cache: 'no-store' }),
@@ -146,54 +205,26 @@ export default function JoinPaymentPage() {
       ])
       if (!sessionRes.ok) throw new Error('Failed to load onboarding session')
       const session = (await sessionRes.json()) as OnboardingSessionResponse
+      const status = statusRes.ok ? await statusRes.json() : null
       if (ignore) return
-      setCanPay(Boolean(session?.session?.steps?.discordLinked))
+      const linked = Boolean(session?.session?.steps?.discordLinked)
+      setCanPay(linked)
       setSettings(settingsData)
-      if (statusRes.ok) setCoverage(await statusRes.json())
-      if (ignore) return
-
-      const ref = new URLSearchParams(window.location.search).get('checkoutReference')
-      if (ref) {
-        const confirmRes = await fetch(`/api/onboarding/payment/confirm?reference=${encodeURIComponent(ref)}`, { cache: 'no-store' })
-        const confirmData = await confirmRes.json().catch(() => ({}))
-        if (ignore) return
-        if (confirmRes.ok && confirmData?.status === 'succeeded') {
-          track('onboarding_step2_payment_succeeded')
-          await refreshOnboardingStatus()
-          if (!ignore) push('/join/zwift-id')
-          return
-        } else if (confirmData?.status === 'pending') {
-          setMessage('Bekræfter betaling…')
-          setMessageColor('orange.300')
-          setIsPolling(true)
-          setLoading(false)
-          track('onboarding_step_view', { step: 'payment' })
-          pollConfirmation(ref, 10)
-          return
-        } else if (confirmData?.status === 'failed') {
-          setMessage('Betalingen mislykkedes. Prøv igen.')
-          setMessageColor('red.300')
-        } else if (!confirmRes.ok) {
-          setMessage(confirmData?.error || 'Kunne ikke bekræfte betalingen. Prøv at genindlæse siden.')
-          setMessageColor('red.300')
-        }
-      }
-
-      setLoading(false)
+      setCoverage(status)
+      if (!linked) return setLoading(false)
       track('onboarding_step_view', { step: 'payment' })
+      await check(10)
     }
     load().catch(() => {
       if (ignore) return
       setLoadError(true)
-      setMessage('Kunne ikke hente betalingsperiode. Genindlæs siden.')
-      setMessageColor('red.300')
       setLoading(false)
     })
     return () => {
       ignore = true
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
+      clearTimeout(timer)
     }
-  }, [push])
+  }, [push, revision])
 
   async function startPayment() {
     if (loading || amount == null || !offer?.coversYears.length) return
@@ -211,16 +242,18 @@ export default function JoinPaymentPage() {
       const res = await fetch('/api/onboarding/payment/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountDkk: amount, fullName, expectedYears: offer.coversYears }),
+        body: JSON.stringify({
+          amountDkk: amount, fullName, expectedYears: offer.coversYears,
+          autoRenew, expectedRenewalYear: autoRenew ? offer.firstRenewalYear : undefined,
+        }),
       })
       const data = await res.json()
-      if (res.status === 409) {
-        setSettings(await fetchMembershipSettings())
-        await refreshOnboardingStatus()
-      }
+      if (res.status === 409 && !autoRenew) reload()
       if (!res.ok) throw new Error(data?.error || 'Kunne ikke starte betaling')
-      window.location.assign(String(data?.url || ''))
+      if (!data?.url) throw new Error('Kunne ikke starte betaling')
+      window.location.assign(data.url)
     } catch (err: any) {
+      if (autoRenew) reload()
       setMessage(err?.message || 'Kunne ikke starte betaling')
       setMessageColor('red.300')
       setSaving(false)
@@ -228,8 +261,8 @@ export default function JoinPaymentPage() {
     }
   }
 
-  if (!canPay && loading) return <Container py={10}><Skeleton height="56px" role="status" aria-label="Henter betaling" /></Container>
-  if (!canPay && loadError) return <Container py={10}><Button onClick={() => window.location.reload()}>Kunne ikke hente betaling. Prøv igen</Button></Container>
+  if (loading) return <Container py={10}><Skeleton height="56px" role="status" aria-label="Henter betaling" /></Container>
+  if (loadError && !alreadyPaid) return <Container py={10}><Button onClick={() => window.location.reload()}>Kunne ikke hente betaling. Prøv igen</Button></Container>
   if (!canPay) {
     return (
       <Container maxW="4xl" py={10}>
@@ -284,62 +317,102 @@ export default function JoinPaymentPage() {
               Log ind på medlemsområdet
             </Button>
           </Stack>
+        ) : isPolling ? (
+          <Button onClick={recheck}>Tjek betaling igen</Button>
+        ) : subscription && subscription.status !== 'stopped' ? (
+          <Stack spacing={3}>
+            <MembershipSubscription
+              subscription={subscription}
+              endpoint="/api/onboarding/subscription"
+              onRefresh={() => {
+                setAutoRenew(false)
+                recheck()
+              }}
+            />
+            <Button onClick={recheck}>Tjek status igen</Button>
+          </Stack>
         ) : (
           <>
-          <Box borderWidth="1px" borderColor="red.700" borderRadius="md" bg="gray.900" p={5}>
-            <Stack spacing={3}>
-              <Text color="white" fontWeight="bold">Har du et gavekort?</Text>
-              <HStack align="start" wrap="wrap" spacing={3}>
-                <Input
-                  value={giftCode}
-                  onChange={(e) => setGiftCode(e.target.value)}
-                  placeholder="DZR-XXXX-XXXX"
-                  aria-label="Kode fra gavekortet"
-                  autoCapitalize="characters"
-                  fontFamily="mono"
-                  bg="white"
-                  color="black"
-                  maxW="260px"
-                />
-                <Button colorScheme="red" onClick={redeemGiftCode} isLoading={redeeming}>Indløs</Button>
-              </HStack>
-              {giftError ? <Text role="alert" color="red.300">{giftError}</Text> : null}
-            </Stack>
-          </Box>
-          <Box borderWidth="1px" borderColor="gray.700" borderRadius="md" bg="gray.900" p={5}>
-            <Stack spacing={4}>
-              {offer && <Text color="white" aria-live="polite">{offerText(offer)}</Text>}
-              {!loading && !coverage && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
-              <FormControl>
-                <FormLabel color="white">Fornavn</FormLabel>
-                <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
-              </FormControl>
-              <FormControl>
-                <FormLabel color="white">Efternavn</FormLabel>
-                <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
-              </FormControl>
-              <MembershipAmount loading={loading} settings={settings} amount={amount} onChange={setAmount} />
-              <Button
-                onClick={startPayment}
-                isLoading={saving}
-                isDisabled={loading || isPolling || amount == null || !offer?.coversYears.length}
-                variant="unstyled"
-                h="auto"
-                p={0}
-                _hover={{ opacity: 0.95 }}
-                _active={{ transform: 'translateY(1px)' }}
-                aria-label="Betal med MobilePay"
-              >
-                <Box
-                  as="img"
-                  src="/general/mobilepay-pay-primary-dk.svg"
-                  alt="Betal med MobilePay"
-                  w="100%"
-                  maxW="340px"
-                />
-              </Button>
-            </Stack>
-          </Box>
+            {(subscription?.stopRequested || subscription?.unsettled) && (
+              <Stack spacing={2}>
+                <Text color="white">
+                  Vi afventer svar fra MobilePay. Godkend ikke den gamle anmodning. Engangsbetaling og gavekort skal vente, indtil anmodningen er afsluttet.
+                  {subscription.stopRequested && !subscription.unsettled && ' Du kan vælge automatisk fornyelse igen for at starte en ny tilmelding.'}
+                </Text>
+                <Button onClick={recheck}>Tjek status igen</Button>
+              </Stack>
+            )}
+            {!subscription?.stopRequested && !subscription?.unsettled && (
+              <Box borderWidth="1px" borderColor="red.700" borderRadius="md" bg="gray.900" p={5}>
+                <Stack spacing={3}>
+                  <Text color="white" fontWeight="bold">Har du et gavekort?</Text>
+                  <HStack align="start" wrap="wrap" spacing={3}>
+                    <Input
+                      value={giftCode}
+                      onChange={(e) => setGiftCode(e.target.value)}
+                      placeholder="DZR-XXXX-XXXX"
+                      aria-label="Kode fra gavekortet"
+                      autoCapitalize="characters"
+                      fontFamily="mono"
+                      bg="white"
+                      color="black"
+                      maxW="260px"
+                    />
+                    <Button colorScheme="red" onClick={redeemGiftCode} isLoading={redeeming} isDisabled={saving}>Indløs</Button>
+                  </HStack>
+                  {giftError ? <Text role="alert" color="red.300">{giftError}</Text> : null}
+                </Stack>
+              </Box>
+            )}
+            {!subscription?.unsettled && (
+              <Box borderWidth="1px" borderColor="gray.700" borderRadius="md" bg="gray.900" p={5}>
+                <Stack spacing={4}>
+                  {offer && <Text color="white" aria-live="polite">{offerText(offer)}</Text>}
+                  {!loading && !coverage && <Button onClick={() => window.location.reload()}>Kunne ikke hente medlemsstatus. Prøv igen</Button>}
+                  <FormControl>
+                    <FormLabel color="white">Fornavn</FormLabel>
+                    <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} bg="white" color="black" />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel color="white">Efternavn</FormLabel>
+                    <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
+                  </FormControl>
+                  <MembershipAmount loading={loading} settings={settings} amount={amount} onChange={setAmount} />
+                  {offer && amount != null && (
+                    <Stack spacing={1} color="gray.300" fontSize="sm">
+                      <Checkbox size="sm" isChecked={autoRenew} isDisabled={saving || redeeming}
+                        onChange={event => setAutoRenew(event.target.checked)}>
+                        Forny automatisk med MobilePay
+                      </Checkbox>
+                      {autoRenew && (
+                        <Text aria-live="polite">
+                          {renewalText(offer, amount)} Du kan stoppe aftalen i MobilePay eller på Mine sider.
+                        </Text>
+                      )}
+                    </Stack>
+                  )}
+                  <Button
+                    onClick={startPayment}
+                    isLoading={saving}
+                    isDisabled={redeeming || (subscription?.stopRequested && !autoRenew) || amount == null || !offer?.coversYears.length}
+                    variant="unstyled"
+                    h="auto"
+                    p={0}
+                    _hover={{ opacity: 0.95 }}
+                    _active={{ transform: 'translateY(1px)' }}
+                    aria-label="Betal med MobilePay"
+                  >
+                    <Box
+                      as="img"
+                      src="/general/mobilepay-pay-primary-dk.svg"
+                      alt="Betal med MobilePay"
+                      w="100%"
+                      maxW="340px"
+                    />
+                  </Button>
+                </Stack>
+              </Box>
+            )}
           </>
         )}
 
@@ -357,7 +430,7 @@ export default function JoinPaymentPage() {
               <AccordionPanel pb={4} color="gray.300" fontSize="sm" lineHeight="tall">
                 <Text mb={2}>Ved betaling af kontingent accepterer du følgende vilkår:</Text>
                 <Text mb={1}>• Medlemskabet gælder for den viste periode og refunderes ikke ved opsigelse i perioden.</Text>
-                <Text mb={1}>• Medlemskabet udløber automatisk ved periodens afslutning uden yderligere forpligtelser.</Text>
+                <Text mb={1}>• Medlemskabet udløber ved periodens afslutning, medmindre du vælger automatisk fornyelse. Så trækkes det valgte beløb hver januar, indtil du stopper aftalen.</Text>
                 <Text mb={1}>• Betalt kontingent refunderes ikke, jf. foreningens vedtægter §5.</Text>
                 <Text>• Som klubmedlem har du stemmeret på generalforsamlinger.</Text>
               </AccordionPanel>

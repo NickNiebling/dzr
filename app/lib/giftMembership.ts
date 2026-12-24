@@ -1,3 +1,4 @@
+import { manualPaymentBlocker, SUBSCRIPTIONS, type SubscriptionDoc } from '@/app/lib/membershipSubscription'
 import { paymentCoverage } from '@/app/lib/membershipOffer'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -100,12 +101,14 @@ export async function settleGiftCheckout(cardToken: string): Promise<GiftStatus 
 
 export type RedeemResult =
   | { status: 'redeemed'; active: boolean; coveredThroughYear: number; coversYears: number[]; paymentId: string }
-  | { status: 'invalid' | 'used' | 'expired' | 'already_covered' }
+  | { status: 'invalid' | 'used' | 'expired' | 'already_covered' | 'subscribed' | 'settling' }
 
 export const REDEEM_MESSAGES: Record<Exclude<RedeemResult['status'], 'redeemed'>, string> = {
   invalid: 'Ugyldig eller brugt kode. Tjek koden på gavekortet.',
   used: 'Ugyldig eller brugt kode. Tjek koden på gavekortet.',
   expired: 'Gavekortet gælder for et år, der er slut. Skriv til DZR, så finder vi en løsning.',
+  subscribed: 'Du har automatisk fornyelse. Stop den først, så bliver næste år betalt af gavekortet i stedet.',
+  settling: 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.',
   already_covered: 'Dit kontingent er allerede betalt for de år, gavekortet dækker. Koden er ikke brugt, så du kan give den videre.',
 }
 
@@ -130,6 +133,11 @@ export async function redeemGift(input: { code: string; userId: string; fullName
   const currentYear = new Date().getUTCFullYear()
 
   const result = await adminDb.runTransaction<RedeemResult>(async (tx) => {
+    // Both join and My pages must reject a competing agreement before
+    // consuming the code, even if it appeared after opening the form.
+    const sub = await tx.get(adminDb.collection(SUBSCRIPTIONS).doc(userId))
+    const blocker = manualPaymentBlocker(sub.data() as SubscriptionDoc | undefined)
+    if (blocker) return { status: blocker }
     const giftSnap = await tx.get(giftRef)
     const gift = giftSnap.data() as GiftDoc | undefined
     if (!gift) return { status: 'invalid' }

@@ -84,17 +84,30 @@ export async function processOnboardingPayment(reference: string, expectedSessio
     updatedAt: paidAt,
   }, { merge: true })
 
-  if (userId) {
-    const roleSync = await syncPaidMembership(userId, fullName, 'onboarding-payment')
-    const memberRoleSync = await syncMemberRoleOnLogin({
-      userId,
-      source: 'onboarding-payment',
-    })
-    await docRef.set({ roleSync, memberRoleSync }, { merge: true })
-  }
+  const roleSync = userId ? await syncPaidMembership(userId, fullName, 'onboarding-payment') : undefined
+  return completeOnboardingPayment({
+    onboardingSessionId, reference: cleanReference, paymentId: `checkout_${cleanReference}`, userId, paidAt, roleSync,
+  })
+}
 
+export async function completeOnboardingPayment({
+  onboardingSessionId, reference, paymentId, userId, paidAt, roleSync,
+}: {
+  onboardingSessionId: string
+  reference: string
+  paymentId: string
+  userId: string
+  paidAt: string
+  roleSync?: Awaited<ReturnType<typeof syncPaidMembership>>
+}): Promise<ProcessPaymentResult> {
   const onboardingSnap = await adminDb.collection('onboarding_sessions').doc(onboardingSessionId).get()
-  const onboardingData = (onboardingSnap.exists ? onboardingSnap.data() : {}) as any
+  const onboardingData = onboardingSnap.data()
+  if (!onboardingData || onboardingData.discordId !== userId) return { status: 'forbidden', reference }
+
+  const memberRoleSync = await syncMemberRoleOnLogin({ userId, source: 'onboarding-payment' })
+  await adminDb.collection('payments').doc(paymentId).set({
+    ...(roleSync !== undefined && { roleSync }), memberRoleSync,
+  }, { merge: true })
 
   await updateOnboardingSession(onboardingSessionId, {
     steps: {
@@ -103,8 +116,8 @@ export async function processOnboardingPayment(reference: string, expectedSessio
       zwiftLinked: Boolean(onboardingData?.steps?.zwiftLinked),
     },
     paymentSucceededAt: paidAt,
-    paymentReference: cleanReference,
+    paymentReference: reference,
   })
 
-  return { status: 'succeeded', reference: cleanReference }
+  return { status: 'succeeded', reference }
 }
