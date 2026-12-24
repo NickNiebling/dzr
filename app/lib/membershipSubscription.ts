@@ -1,3 +1,4 @@
+import type { Transaction } from 'firebase-admin/firestore'
 import { readMembershipCoverage } from '@/app/api/membership/coverage'
 import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
@@ -386,7 +387,7 @@ export async function createSubscription(input: {
       : undefined,
   })
   const url = approvalUrl(agreement.vippsConfirmationUrl)
-  if (!agreement.agreementId || !url) throw new Error('Missing MobilePay agreement or approval URL')
+  if (!agreement.agreementId) throw new Error('Missing MobilePay agreement ID')
   const now = new Date().toISOString()
   const doc: SubscriptionDoc = {
     ...(input.onboarding && { onboarding: input.onboarding }),
@@ -407,31 +408,55 @@ export async function createSubscription(input: {
     updatedAt: now,
   }
   const ref = adminDb.collection(SUBSCRIPTIONS).doc(input.userId)
-  return adminDb.runTransaction(async tx => {
+  // Never publish a rejected draft or process its reservation. An expired
+  // placeholder is invisible to riders but cron still visits its cleanup list.
+  function trackUnused(tx: Transaction, current?: SubscriptionDoc) {
+    const ids = current?.supersededAgreementIds ?? []
+    if (current?.agreementId === doc.agreementId || ids.includes(doc.agreementId)) return
+    const supersededAgreementIds = [...ids, doc.agreementId]
+    if (current) {
+      tx.update(ref, { supersededAgreementIds })
+    } else {
+      tx.set(ref, {
+        userId: input.userId, status: 'expired', charges: {}, supersededAgreementIds,
+        createdAt: now, updatedAt: now,
+      })
+    }
+  }
+
+  const result = await adminDb.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as SubscriptionDoc | undefined
-    const supersededAgreementIds = [...(current?.supersededAgreementIds ?? [])]
+    if (!url) {
+      trackUnused(tx, current)
+      return null
+    }
+
     // Another tab may have started or paid while Vipps was creating this draft.
-    const error = replacementError(current)
-    const alreadyPaid = Object.values(current?.charges ?? {}).some(c => c.granted && c.years.some(year => input.initialYears.includes(year)))
-    if (current && (error || alreadyPaid)) {
-      if (current.agreementId !== doc.agreementId) {
-        tx.update(ref, { supersededAgreementIds: [...supersededAgreementIds, doc.agreementId] })
-      }
-      return { error: error ?? 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
-    }
-    // A gift or checkout may have settled while Vipps created the draft.
-    // Recheck actual payments before releasing the approval link. Redemption
-    // also reads this subscription inside its transaction.
-    if (input.initialYears.length) {
+    const conflict = replacementError(current)
+    let changed = Object.values(current?.charges ?? {}).some(c => c.granted && c.years.some(year => input.initialYears.includes(year)))
+    if (!conflict && !changed && input.initialYears.length) {
       const { coveredYears, coveredThroughYear } = await readMembershipCoverage(input.userId, tx)
-      if (coveredThroughYear !== input.coveredThroughYear || input.initialYears.some(year => coveredYears.has(year))) {
-        return { error: 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
-      }
+      changed = coveredThroughYear !== input.coveredThroughYear || input.initialYears.some(year => coveredYears.has(year))
     }
+    if (conflict || changed) {
+      trackUnused(tx, current)
+      return { error: conflict ?? 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
+    }
+
+    const supersededAgreementIds = [...(current?.supersededAgreementIds ?? [])]
     if (current?.stopRequested) supersededAgreementIds.push(current.agreementId)
     tx.set(ref, { ...doc, supersededAgreementIds })
     return { url }
+  }).catch(async error => {
+    // The transaction may have failed after Vipps issued an ID. Re-read in
+    // case the commit succeeded but its acknowledgement was lost.
+    await adminDb.runTransaction(async tx => {
+      trackUnused(tx, (await tx.get(ref)).data() as SubscriptionDoc | undefined)
+    }).catch(() => reportRecurringError('subscription.cleanup', 'Could not track an unused MobilePay agreement'))
+    throw error
   })
+  if (!result) throw new Error('Missing MobilePay approval URL')
+  return result
 }
 
 export async function stopSubscription(userId: string, expectedCreatedAt?: string): Promise<void | 'changed'> {

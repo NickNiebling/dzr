@@ -79,7 +79,7 @@ function setup({ agreement = 'ACTIVE', charges = [], failCapture = false } = {})
       vippsCreateAgreement: async input => {
         vipps.request = input;
         const agreementId = 'agr_' + ++vipps.drafts;
-        return { agreementId, vippsConfirmationUrl: 'https://vipps.test/confirm/' + agreementId, chargeId: input.initialCharge ? 'chr_initial' : undefined };
+        return { agreementId, vippsConfirmationUrl: vipps.draftUrl ?? 'https://vipps.test/confirm/' + agreementId, chargeId: input.initialCharge ? 'chr_initial' : undefined };
       },
       vippsStopAgreement: async id => {
         if (vipps.old.get(id) === 'ACTIVE') return vipps.old.set(id, 'STOPPED');
@@ -601,11 +601,73 @@ test('both gift routes reject competing subscriptions inside redemption without 
   assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
 });
 
-test('a gift committed while MobilePay was creating the agreement prevents publishing the approval', async () => {
-  const { db, mod } = setup();
+test('a gift winning the race leaves only a cleanup record and late approval is never charged', async () => {
+  const { db, mod, vipps } = setup({ agreement: 'PENDING' });
   db.docs.set('payments/gift', { userId: 'u1', status: 'succeeded', coversYears: [2027] });
-  assert.match((await subscribe(mod)).error, /Dækningen er ændret/);
-  assert.equal(db.docs.has('membership_subscriptions/u1'), false);
+  const result = await subscribe(mod, { onboarding: { sessionId: 'join', attribution: {} } });
+  assert.match(result.error, /Dækningen er ændret/);
+  assert.equal(result.url, undefined);
+  const stub = db.docs.get('membership_subscriptions/u1');
+  assert.equal(stub.status, 'expired');
+  assert.deepEqual(stub.supersededAgreementIds, ['agr_1']);
+  assert.equal(stub.confirmationUrl, undefined);
+  assert.equal(mod.describeSubscription(stub), null);
+  assert.equal(mod.manualPaymentBlocker(stub), null);
+  assert.equal(await mod.replaceBlocker('u1'), null);
+  vipps.old.set('agr_1', 'ACTIVE');
+  vipps.charges = [{ id: 'chr_initial', type: 'INITIAL', status: 'RESERVED', amount: 5000 }];
+  assert.equal((await mod.syncAllSubscriptions()).synced, 1);
+  assert.equal(vipps.old.get('agr_1'), 'STOPPED');
+  assert.deepEqual(vipps.captures, []);
+  assert.deepEqual(vipps.created, []);
+  assert.equal(db.docs.has('payments/recurring_chr_initial'), false);
+  assert.deepEqual(db.docs.get('membership_subscriptions/u1').supersededAgreementIds, []);
+  assert.equal((await mod.syncAllSubscriptions()).synced, 0);
+});
+
+test('coverage conflicts preserve an existing agreement and carry all unused IDs into a retry', async () => {
+  const { db, mod, vipps } = setup({ agreement: 'PENDING' });
+  await subscribe(mod);
+  await mod.stopSubscription('u1');
+  const previous = db.docs.get('membership_subscriptions/u1');
+  db.docs.set('payments/checkout', { userId: 'u1', status: 'succeeded', coversYears: [2027] });
+  for (let i = 0; i < 2; i++) assert.match((await subscribe(mod)).error, /Dækningen er ændret/);
+  assert.deepEqual(db.docs.get('membership_subscriptions/u1'), {
+    ...previous, supersededAgreementIds: ['agr_2', 'agr_3'],
+  });
+  const retry = await subscribe(mod, { initialYears: [], coveredThroughYear: 2027 });
+  assert.equal(retry.url, 'https://vipps.test/confirm/agr_4');
+  vipps.old.set('agr_2', 'ACTIVE');
+  vipps.old.set('agr_3', 'EXPIRED');
+  const current = await mod.syncSubscription('u1');
+  assert.equal(vipps.old.get('agr_2'), 'STOPPED');
+  assert.deepEqual(current.supersededAgreementIds, ['agr_1']);
+  assert.equal(current.confirmationUrl, retry.url);
+});
+
+test('an agreement with an unusable approval URL is tracked without offering the link', async () => {
+  const { db, mod, vipps } = setup({ agreement: 'PENDING' });
+  vipps.draftUrl = 'http://vipps.test/insecure';
+  await assert.rejects(subscribe(mod), /approval URL/);
+  const saved = db.docs.get('membership_subscriptions/u1');
+  assert.deepEqual(saved.supersededAgreementIds, ['agr_1']);
+  assert.equal(mod.describeSubscription(saved), null);
+});
+
+test('failure to save a draft tracks its ID unless the write actually committed', async () => {
+  for (const committed of [false, true]) {
+    const { db, mod } = setup({ agreement: 'PENDING' });
+    const run = db.runTransaction;
+    db.runTransaction = async callback => {
+      db.runTransaction = run;
+      if (committed) await run(callback);
+      throw new Error('unavailable');
+    };
+    await assert.rejects(subscribe(mod), /unavailable/);
+    const saved = db.docs.get('membership_subscriptions/u1');
+    assert.deepEqual(saved.supersededAgreementIds, committed ? [] : ['agr_1']);
+    assert.equal(saved.status, committed ? 'pending' : 'expired');
+  }
 });
 
 test('a stale stop button cannot stop a newer agreement', async () => {
