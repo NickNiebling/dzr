@@ -6,7 +6,7 @@
 
 ## Automatiske kontroller
 
-Brug Node 22 og installér afhængigheder med `npm ci` i roden og `npm ci --ignore-scripts` i `apps/bot`. Kør fra roden:
+Brug Node 26 og installér afhængigheder med `npm ci` i roden og `npm ci --ignore-scripts` i `apps/bot`. Kør fra roden:
 
 ```sh
 npm run test:streaming-setup
