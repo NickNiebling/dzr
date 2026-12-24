@@ -1,7 +1,7 @@
 import { readMembershipSettings } from '@/app/api/membership/membershipSettings'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { readMembershipCoverage } from './coverage'
-import { replaceBlocker, SUBSCRIPTIONS } from '@/app/lib/membershipSubscription'
+import { manualPaymentBlocker, replaceBlocker, SUBSCRIPTIONS, type SubscriptionDoc } from '@/app/lib/membershipSubscription'
 import { membershipDate, resolveMembershipOffer } from '@/app/lib/membershipOffer'
 
 type ValidationResult =
@@ -10,10 +10,11 @@ type ValidationResult =
 
 async function checkoutBlocker(userId: string) {
   const sub = (await adminDb.collection(SUBSCRIPTIONS).doc(userId).get()).data()
-  if (sub?.status === 'active' || sub?.status === 'pending') {
+  const blocker = manualPaymentBlocker(sub as SubscriptionDoc | undefined)
+  if (blocker === 'subscribed') {
     return 'Du har automatisk fornyelse. Stop den først, hvis du vil betale manuelt.'
   }
-  if (sub?.stopRequested) return 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.'
+  if (blocker === 'settling') return 'Et tidligere abonnement afventer stadig i MobilePay. Prøv igen om lidt.'
   return null
 }
 

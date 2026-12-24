@@ -10,17 +10,19 @@ test('subscription reads distinguish a stored result from a failed fallback with
     if (offline) throw Object.assign(new Error('private storage path'), { code: 14 });
     return { data: () => ({ status: 'ACTIVE' }) };
   };
-  const { GET } = loadCommonJs(compile('api/membership/subscription/route'), {
+  const deps = {
     'next/server': { NextResponse: Response },
     'next-auth/jwt': { getToken: async () => ({ discordId: 'private-id' }) },
     '@/app/utils/firebaseAdminConfig': { adminDb: { collection: () => ({ doc: () => ({ get }) }) } },
-    '@/app/api/membership/startSubscription': {},
+    '@/app/api/membership/validateMembershipPayment': {},
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => logs.push(args) },
     '@/app/lib/membershipSubscription': {
       syncSubscription: async () => { throw Object.assign(new Error('private payment'), { status: 502 }); },
       describeSubscription: sub => sub,
     },
-  });
+  };
+  deps['@/app/api/membership/subscriptionActions'] = loadCommonJs(compile('api/membership/subscriptionActions'), deps);
+  const { GET } = loadCommonJs(compile('api/membership/subscription/route'), deps);
   const result = await GET({});
   assert.equal((await result.json()).subscription.status, 'ACTIVE');
   assert.match(result.headers.get('Cache-Control'), /no-store/);

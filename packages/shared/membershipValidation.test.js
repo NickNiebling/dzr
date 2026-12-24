@@ -4,6 +4,13 @@ const { loadCommonJs } = require('../../apps/bot/services/test-support/verificat
 const { offer: options, compile } = require('./test-support/membership');
 const settingsReader = compile('api/membership/membershipSettings');
 const validator = compile('api/membership/validateMembershipPayment');
+const { manualPaymentBlocker } = loadCommonJs(compile('lib/membershipSubscription'), {
+  '@/app/api/membership/coverage': {},
+  '@/app/api/membership/syncPaidMembership': {},
+  '@/packages/shared/recurringError': {},
+  '@/app/utils/firebaseAdminConfig': {},
+  '@/app/api/membership/vippsClient': {},
+});
 const routes = {
   join: compile('api/onboarding/payment/create/route'),
   renewal: compile('api/membership/vipps-checkout/route'),
@@ -76,6 +83,7 @@ function fixture(route, now = '2026-12-01') {
     '@/app/api/admin/_lib/auth': { requireAdmin: async () => ({}) },
     '@/app/lib/membershipSubscription': {
       SUBSCRIPTIONS: 'membership_subscriptions',
+      manualPaymentBlocker,
       replaceBlocker: async () => null,
       createSubscription: async input => { charges.push(input); return { url: 'https://test.invalid' }; },
     },
@@ -89,7 +97,7 @@ function fixture(route, now = '2026-12-01') {
   deps['@/app/api/membership/membershipSettings'] = loadCommonJs(settingsReader, deps);
   deps['./coverage'] = loadCommonJs(coverage, deps);
   deps['@/app/api/membership/validateMembershipPayment'] = loadCommonJs(validator, deps);
-  deps['@/app/api/membership/startSubscription'] = loadCommonJs(compile('api/membership/startSubscription'), deps);
+  deps['@/app/api/membership/subscriptionActions'] = loadCommonJs(compile('api/membership/subscriptionActions'), deps);
   const { POST } = loadCommonJs(routes[route], deps, { console: { log() {} }, process: { env: {} } });
   const start = (expectedYears, overrides = {}) => POST({
     url: 'https://test.invalid',

@@ -1,4 +1,4 @@
-import { startSubscription } from '@/app/api/membership/startSubscription'
+import { startSubscription } from '@/app/api/membership/subscriptionActions'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { vippsCallbackToken } from '@/app/lib/sharedSecret'
 import { NextResponse } from 'next/server'

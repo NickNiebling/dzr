@@ -31,7 +31,7 @@ stateDiagram-v2
     state "⚙️ Session unavailable" as Unavailable
     [*] --> Session: Open join flow
     Session --> DiscordLinked: Discord OAuth callback
-    DiscordLinked --> Paid: Checkout confirmed or existing coverage
+    DiscordLinked --> Paid: Payment, gift or existing coverage
     Paid --> Complete: Save Zwift ID and attempt role sync
     Complete --> [*]
     Session --> Unavailable: Cookie or record expires
@@ -50,7 +50,17 @@ The [status route](../../app/api/onboarding/status/route.ts) recognizes existing
 
 ## Payment processing: when is membership granted?
 
-Purpose: follow onboarding checkout from local correlation to access side effects.
+The [payment page](../../app/join/payment/page.tsx) defaults to a one-time Vipps Checkout payment. Selecting **Forny automatisk med MobilePay** starts a Vipps Recurring agreement with an initial payment for the same years. A gift or existing coverage can also satisfy this step.
+
+### Automatic renewal during onboarding
+
+The [onboarding subscription route](../../app/api/onboarding/subscription/route.ts) uses the linked Discord identity from the onboarding cookie. It shares [creation, synchronization, error handling and cancellation](../../app/api/membership/subscriptionActions.ts) and [approval and stop controls](../../components/MembershipSubscription.tsx) with My pages. The member route uses NextAuth.
+
+Opening the payment page syncs the agreement even without a redirect query. A pending approval can be resumed or stopped. Agreement approval alone grants no coverage. The first recorded payment carries the onboarding attribution. A matching session with current-year coverage proceeds to Zwift ID. A rider returning in a new session can continue using existing coverage. If the first payment fails, the rider can stop the agreement and try again. A missing or failed initial debit does not start a second scheduled charge.
+
+### One-time onboarding checkout
+
+The diagram follows the checkout reference through confirmation and the provider callback.
 
 ![Architecture diagram](generated/identity-membership-2.svg)
 
@@ -126,7 +136,7 @@ Existing members have a separate [membership checkout family](../../app/api/memb
 
 Members can also choose **automatic yearly renewal** through the Vipps Recurring API ([module](../../app/lib/membershipSubscription.ts), [member route](../../app/api/membership/subscription/route.ts)). One `membership_subscriptions` document per member holds the agreement. Vipps never charges by itself: a sync creates each year's charge in December, due 1 January, captures reserved charges and writes each paid charge as an ordinary `payments` record (`recurring_<chargeId>`), so coverage, roles and the DIF report treat it like any other payment. The sync runs when the member opens their page and every half hour from the bot, which calls [the cron route](../../app/api/cron/membership-subscriptions/route.ts) with `WEEKLY_SERIES_CRON_SECRET` and posts what changed to the admin channel (`MEMBERSHIP_ADMIN_CHANNEL_ID`, default the moderators channel). Admins see subscribers on the membership admin page.
 
-While an agreement awaits approval, the member can reopen its private MobilePay confirmation link on My pages. Vipps only accepts a stop request for an active agreement. A member who stops a pending signup can start a new one immediately. The same Firestore transaction that saves the new draft retains the old ID in `supersededAgreementIds`. The sync checks these IDs until the drafts expire or stop. If someone approves an old draft, the sync stops it without capturing its reservation or scheduling renewals.
+While an agreement awaits approval, the member can reopen its private MobilePay confirmation link on My pages or during onboarding. Vipps only accepts a stop request for an active agreement. A member who stops a pending signup can start a new subscription immediately. While `stopRequested` is set, the old approval can still arrive. Manual checkout and gift redemption must wait for it to settle. Both gift routes check the agreement inside the redemption transaction. The same Firestore transaction that saves the new draft retains the old ID in `supersededAgreementIds`. The sync checks these IDs until the drafts expire or stop. If someone approves an old draft, the sync stops it without capturing its reservation or scheduling renewals.
 
 Anyone can **buy a membership as a gift** on the public [`/gave`](../../app/gave/page.tsx) page, without logging in ([module](../../app/lib/giftMembership.ts), [routes](../../app/api/gift/)). The purchase is a Vipps Checkout payment held in `gift_memberships/{cardToken}`, not in `payments`, so the buyer is never covered. The random card token is the buyer's receipt link (`/gave/kort/<token>`), which shows a printable card with a `DZR-XXXX-XXXX` code once the payment is settled by the callback or by opening the card. The recipient types the code on step 2 of `/join` ([route](../../app/api/onboarding/gift/redeem/route.ts)) or on My pages ([route](../../app/api/membership/gift/redeem/route.ts)). Redeeming runs in a transaction: it marks the gift used and writes an ordinary `payments/gift_<cardToken>` record (`paymentProvider: 'gift'`) plus the `memberships` rollup, so coverage, roles and the DIF report treat it like any other payment. A member who already has every year of the gift is refused and the code stays usable; members with automatic renewal must stop it first. Admins see sold and unredeemed gifts on the membership admin page.
 

@@ -84,24 +84,30 @@ export async function processOnboardingPayment(reference: string, expectedSessio
     updatedAt: paidAt,
   }, { merge: true })
 
-  if (userId) {
-    const roleSync = await syncPaidMembership(userId, fullName, 'onboarding-payment')
-    await docRef.set({ roleSync }, { merge: true })
-  }
-
-  return completeOnboardingPayment(onboardingSessionId, cleanReference, userId, paidAt)
+  const roleSync = userId ? await syncPaidMembership(userId, fullName, 'onboarding-payment') : undefined
+  return completeOnboardingPayment({
+    onboardingSessionId, reference: cleanReference, paymentId: `checkout_${cleanReference}`, userId, paidAt, roleSync,
+  })
 }
 
-export async function completeOnboardingPayment(
-  onboardingSessionId: string, cleanReference: string, userId: string, paidAt: string,
-): Promise<ProcessPaymentResult> {
-  if (userId) {
-    const memberRoleSync = await syncMemberRoleOnLogin({ userId, source: 'onboarding-payment' })
-    const paymentId = cleanReference.startsWith('recurring_') ? cleanReference : `checkout_${cleanReference}`
-    await adminDb.collection('payments').doc(paymentId).set({ memberRoleSync }, { merge: true })
-  }
+export async function completeOnboardingPayment({
+  onboardingSessionId, reference, paymentId, userId, paidAt, roleSync,
+}: {
+  onboardingSessionId: string
+  reference: string
+  paymentId: string
+  userId: string
+  paidAt: string
+  roleSync?: Awaited<ReturnType<typeof syncPaidMembership>>
+}): Promise<ProcessPaymentResult> {
   const onboardingSnap = await adminDb.collection('onboarding_sessions').doc(onboardingSessionId).get()
-  const onboardingData = (onboardingSnap.exists ? onboardingSnap.data() : {}) as any
+  const onboardingData = onboardingSnap.data()
+  if (!onboardingData || onboardingData.discordId !== userId) return { status: 'forbidden', reference }
+
+  const memberRoleSync = await syncMemberRoleOnLogin({ userId, source: 'onboarding-payment' })
+  await adminDb.collection('payments').doc(paymentId).set({
+    ...(roleSync !== undefined && { roleSync }), memberRoleSync,
+  }, { merge: true })
 
   await updateOnboardingSession(onboardingSessionId, {
     steps: {
@@ -110,8 +116,8 @@ export async function completeOnboardingPayment(
       zwiftLinked: Boolean(onboardingData?.steps?.zwiftLinked),
     },
     paymentSucceededAt: paidAt,
-    paymentReference: cleanReference,
+    paymentReference: reference,
   })
 
-  return { status: 'succeeded', reference: cleanReference }
+  return { status: 'succeeded', reference }
 }

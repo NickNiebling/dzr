@@ -1,5 +1,6 @@
 'use client'
 
+import MembershipSubscription, { fetchSubscription, type SubscriptionView } from '@/components/MembershipSubscription'
 import MembershipAmount from '@/components/MembershipAmount'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
@@ -54,8 +55,8 @@ function MembershipContent() {
   const amount = chosenAmount ?? settings?.defaultAmountDkk ?? null
   const [firstName, setFirstName] = useState<string>('')
   const [lastName, setLastName] = useState<string>('')
-  const [loading, setLoading] = useState<'stop' | 'subscription' | 'payment' | null>(null)
-  const [subscription, setSubscription] = useState<{ status: string; amountDkk: number; confirmationUrl: string | null; nextChargeDate: string | null; nextChargeYear: number | null } | null>(null)
+  const [loading, setLoading] = useState<'subscription' | 'payment' | null>(null)
+  const [subscription, setSubscription] = useState<SubscriptionView>(null)
   const subscriptionRequest = useRef(0)
 
   const hasSubscription = subscription && subscription.status !== 'stopped'
@@ -90,9 +91,7 @@ function MembershipContent() {
   const refreshSubscription = useCallback(async () => {
     const request = ++subscriptionRequest.current
     try {
-      const res = await fetch('/api/membership/subscription', { cache: 'no-store' })
-      if (!res.ok) return null
-      const b = await res.json()
+      const b = await fetchSubscription('/api/membership/subscription')
       if (request !== subscriptionRequest.current) return null
       setSubscription(b?.subscription ?? null)
       return b?.subscription ?? null
@@ -185,7 +184,11 @@ function MembershipContent() {
             setSummary(b)
           }
           if (returningFromMobilePay) {
-            if (sub?.status === 'active') {
+            if (sub?.status === 'active' && sub.initialPayment === 'failed') {
+              toast({ title: 'Den første betaling mislykkedes', status: 'error' })
+            } else if (sub?.status === 'active' && sub.initialPayment === 'pending') {
+              toast({ title: 'Afventer den første betaling', status: 'info' })
+            } else if (sub?.status === 'active') {
               toast({ title: 'Automatisk fornyelse er aktiv', status: 'success' })
               await refreshSummary()
             } else if (sub?.status === 'pending') {
@@ -233,26 +236,6 @@ function MembershipContent() {
         <Text mb={2}>You are not logged in.</Text>
       </Box>
     )
-  }
-
-  async function stopRenewal() {
-    const pending = subscription?.status === 'pending'
-    if (!window.confirm(pending
-      ? 'Stop tilmeldingen? Du kan starte en ny med det samme. Godkend ikke den gamle anmodning i MobilePay.'
-      : 'Stop automatisk fornyelse? Dit nuværende medlemskab gælder stadig perioden ud.')) return
-    try {
-      setLoading('stop')
-      const res = await fetch('/api/membership/subscription', { method: 'DELETE' })
-      const data = await res.json().catch(() => ({} as any))
-      if (!res.ok) throw new Error(data?.error || 'Kunne ikke stoppe abonnement')
-      toast({ title: pending ? 'Tilmeldingen er stoppet' : 'Automatisk fornyelse er stoppet', status: 'success' })
-      setSubscription(null)
-      await refreshSubscription()
-    } catch (err: any) {
-      toast({ title: 'Fejl', description: err?.message, status: 'error' })
-    } finally {
-      setLoading(null)
-    }
   }
 
   async function startCheckout(autoRenew: boolean) {
@@ -377,32 +360,19 @@ function MembershipContent() {
             {!hasSubscription && (
               <MembershipAmount loading={loadingSettings} settings={settings} amount={amount} onChange={setAmount} />
             )}
+            {(subscription?.stopRequested || subscription?.unsettled) && (
+              <Text color="white">Vi afventer svar fra MobilePay. Godkend ikke den gamle anmodning. Engangsbetaling og gavekort skal vente, indtil anmodningen er afsluttet.</Text>
+            )}
             {hasSubscription ? (
-              <Box borderWidth="1px" borderColor={subscription.status === 'active' ? 'green.400' : 'whiteAlpha.500'} borderRadius="md" p={3}>
-                <Text color="white" fontWeight="bold" mb={1}>Automatisk fornyelse</Text>
-                {subscription.status === 'active' ? (
-                  <Text color="white" mb={2}>
-                    Du betaler {subscription.amountDkk} kr. om året.
-                    {subscription.nextChargeDate ? ` Næste træk for medlemsåret ${subscription.nextChargeYear} er i ${new Date(subscription.nextChargeDate).toLocaleDateString('da-DK', { month: 'long', year: 'numeric', timeZone: 'UTC' })}.` : ''}
-                  </Text>
-                ) : (
-                  <Text color="white" mb={2}>
-                    Din tilmelding til automatisk betaling på {subscription.amountDkk} kr. om året afventer godkendelse i MobilePay.
-                    {!subscription.confirmationUrl && ' Hvis du ikke kan finde anmodningen, kan du stoppe tilmeldingen og starte igen.'}
-                  </Text>
-                )}
-                <HStack wrap="wrap" spacing={3}>
-                  {subscription.status === 'pending' && subscription.confirmationUrl && loading !== 'stop' && (
-                    <Button as="a" href={subscription.confirmationUrl} colorScheme="red" referrerPolicy="no-referrer">
-                      Fortsæt i MobilePay
-                    </Button>
-                  )}
-                  <Button size="sm" variant="outline" color="white" onClick={stopRenewal} isLoading={loading === 'stop'}>
-                    {subscription.status === 'pending' ? 'Stop tilmelding' : 'Stop abonnement'}
-                  </Button>
-                </HStack>
-              </Box>
-            ) : subscriptionOffer && amount != null ? (
+              <MembershipSubscription
+                subscription={subscription}
+                endpoint="/api/membership/subscription"
+                onRefresh={async () => {
+                  await refreshSubscription()
+                  await refreshSummary()
+                }}
+              />
+            ) : !subscription?.unsettled && subscriptionOffer && amount != null ? (
               <Stack spacing={2} borderWidth="2px" borderColor="red.500" borderRadius="md" p={3}>
                 <Text fontWeight="bold" color="white">Slip for at huske kontingentet</Text>
                 <Text id="renewal-details" color="white" aria-live="polite" aria-atomic="true">
@@ -425,7 +395,7 @@ function MembershipContent() {
                 </Text>
               </Stack>
             ) : null}
-            {!hasSubscription && canPay && (
+            {!hasSubscription && !subscription?.stopRequested && !subscription?.unsettled && canPay && (
               <HStack>
                 <Button
                   onClick={() => startCheckout(false)}

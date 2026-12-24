@@ -120,7 +120,7 @@ test('member API: a prepaid member can resume, stop and immediately sign up agai
     '@/packages/shared/recurringError': { reportRecurringError: assert.fail },
     '@/app/api/membership/validateMembershipPayment': loadCommonJs(compile('api/membership/validateMembershipPayment'), deps),
   };
-  routeDeps['@/app/api/membership/startSubscription'] = loadCommonJs(compile('api/membership/startSubscription'), routeDeps);
+  routeDeps['@/app/api/membership/subscriptionActions'] = loadCommonJs(compile('api/membership/subscriptionActions'), routeDeps);
   const route = loadCommonJs(compile('api/membership/subscription/route'), routeDeps);
   const req = {
     token: { discordId: 'u1' },
@@ -471,31 +471,162 @@ test('a covered member authorizes the annual amount without an initial or zero p
   assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
 });
 
-test('join return requires a matching session and a paid first charge', async () => {
-  const { db, mod, vipps } = setup();
+async function joinFixture(options) {
+  const { db, mod, vipps } = setup(options);
+  const year = new Date().getUTCFullYear();
   const onboarding = { sessionId: 'join', attribution: { utm_source: 'club' } };
-  await subscribe(mod, { onboarding });
-  assert.equal(vipps.request.merchantRedirectUrl, 'https://site.test/join/payment?checkoutReference=subscription');
-  let sessionId = 'other';
-  const completed = [];
-  const { GET } = loadCommonJs(compile('api/onboarding/payment/confirm/route'), {
+  const { url } = await subscribe(mod, { onboarding, initialYears: [year, year + 1] });
+  assert.equal(vipps.request.merchantRedirectUrl, 'https://site.test/join/payment?subscription=return');
+  const rider = { sessionId: 'join', session: { discordId: 'u1', steps: { discordLinked: true } } };
+  const deps = {
     'next/server': { NextResponse: Response },
+    '@/app/utils/firebaseAdminConfig': { adminDb: db },
     '@/packages/shared/recurringError': { reportRecurringError: assert.fail },
     '@/app/lib/membershipSubscription': mod,
+    '@/app/api/membership/validateMembershipPayment': {},
     '@/app/api/onboarding/_lib/session': {
-      getOnboardingSessionFromRequest: async () => ({ sessionId, session: { discordId: 'u1', steps: { discordLinked: true } } }),
+      getOnboardingSessionFromRequest: async req => req.rider,
+      updateOnboardingSession: async (id, patch) => {
+        assert.equal(id, rider.sessionId);
+        Object.assign(rider.session, patch);
+      },
     },
-    '@/app/api/onboarding/_lib/payment': {
-      completeOnboardingPayment: async (...args) => { completed.push(args); return { status: 'succeeded' }; },
-    },
-  });
-  const confirm = () => GET({ url: 'https://site.test/api/onboarding/payment/confirm?reference=subscription' });
-  assert.equal((await confirm()).status, 403);
-  sessionId = 'join';
-  assert.equal((await (await confirm()).json()).status, 'pending');
-  assert.equal(completed.length, 0);
+    '@/app/api/membership/vippsClient': {},
+    '@/app/utils/discordRoleSync': { syncMemberRoleOnLogin: async () => ({ status: 'ok' }) },
+    ...membershipModules(db, db.docs, {}),
+  };
+  db.docs.set('onboarding_sessions/join', rider.session);
+  deps['@/app/api/onboarding/_lib/payment'] = loadCommonJs(compile('api/onboarding/_lib/payment'), deps);
+  deps['@/app/api/membership/subscriptionActions'] = loadCommonJs(compile('api/membership/subscriptionActions'), deps);
+  const route = loadCommonJs(compile('api/onboarding/subscription/route'), deps);
+  const read = async () => (await route.GET({ rider })).json();
+  return { db, mod, vipps, rider, route, read, url, year, deps };
+}
+
+test('join reads and stops only the linked Discord identity, including on Back without a query', async () => {
+  const { route, rider, read, url, vipps, mod } = await joinFixture({ agreement: 'PENDING' });
+  for (const action of [route.GET, route.DELETE]) {
+    assert.equal((await action({})).status, 401);
+    assert.equal((await action({ rider: { session: { discordId: 'u1', steps: {} } } })).status, 401);
+  }
+  const other = { rider: { session: { discordId: 'other', steps: { discordLinked: true } } }, userId: 'u1' };
+  assert.equal((await (await route.GET(other)).json()).subscription, null);
+  await route.DELETE(other);
+  const back = await route.GET({ rider });
+  assert.match(back.headers.get('Cache-Control'), /no-store/);
+  const view = await back.json();
+  assert.equal(view.subscription.confirmationUrl, url);
+  assert.doesNotMatch(JSON.stringify(view), /sessionId|userEmail|agreementId|utm_source/);
+  assert.equal((await route.DELETE({ rider })).status, 200);
+  const stopped = await read();
+  assert.equal(stopped.subscription.stopRequested, true);
+  assert.equal(stopped.subscription.confirmationUrl, null);
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), 'settling');
+  vipps.agreement = 'EXPIRED';
+  assert.equal((await read()).subscription, null);
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), null);
+});
+
+test('join sync without a redirect completes once, only after the matching first charge is paid', async () => {
+  const { db, vipps, rider, read, year } = await joinFixture();
+  const active = await read();
+  assert.equal(active.subscription.initialPayment, 'pending');
+  assert.equal(active.completed, false);
+  assert.equal(active.subscription.confirmationUrl, null);
   vipps.charges.push({ id: 'chr_initial', type: 'INITIAL', status: 'CHARGED', amount: 5000 });
-  assert.equal((await (await confirm()).json()).status, 'succeeded');
-  assert.deepEqual(completed[0].slice(0, 3), ['join', 'recurring_chr_initial', 'u1']);
-  assert.deepEqual(db.docs.get('payments/recurring_chr_initial').attribution, onboarding.attribution);
+  rider.sessionId = 'new-session';
+  assert.equal((await read()).completed, false);
+  assert.equal(rider.session.steps.paymentSucceeded, undefined);
+  rider.sessionId = 'join';
+  const synced = await read();
+  assert.equal(synced.completed, true);
+  assert.equal(synced.subscription.nextChargeYear, year + 2);
+  assert.equal(rider.session.paymentReference, 'recurring_chr_initial');
+  assert.equal(rider.session.steps.paymentSucceeded, true);
+  assert.equal((await read()).completed, false);
+  const payment = db.docs.get('payments/recurring_chr_initial');
+  assert.deepEqual(payment.attribution, { utm_source: 'club' });
+  assert.deepEqual(payment.coversYears, [year, year + 1]);
+  assert.equal(payment.memberRoleSync.status, 'ok');
+});
+
+test('joiners can stop after a failed first payment without an extra scheduled debit', async () => {
+  const { vipps, rider, route, read, mod } = await joinFixture({
+    charges: [{ id: 'chr_initial', type: 'INITIAL', status: 'FAILED', amount: 5000 }],
+  });
+  const result = await read();
+  assert.equal(result.subscription.initialPayment, 'failed');
+  assert.equal(result.completed, false);
+  assert.equal(result.subscription.nextChargeDate, null);
+  assert.deepEqual(vipps.created, []);
+  assert.equal((await route.DELETE({ rider })).status, 200);
+  assert.equal((await read()).subscription.status, 'stopped');
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), null);
+  assert.equal(await mod.replaceBlocker('u1'), null);
+});
+
+test('missing initial id and delayed charge list never schedule a second payment', async () => {
+  const { db, mod, vipps, read } = await joinFixture();
+  const sub = db.docs.get('membership_subscriptions/u1');
+  sub.initialChargeId = null;
+  sub.charges = {};
+  assert.equal((await read()).subscription.initialPayment, 'pending');
+  assert.deepEqual(vipps.created, []);
+  vipps.charges.push({ id: 'late', type: 'INITIAL', status: 'CHARGED', amount: 5000 });
+  assert.equal((await read()).completed, true);
+  assert.equal(db.docs.get('payments/recurring_late').onboardingFlow, true);
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), 'subscribed');
+});
+
+test('both gift routes reject competing subscriptions inside redemption without consuming the code', async () => {
+  const { db, rider, deps } = await joinFixture({ agreement: 'PENDING' });
+  const collection = db.collection;
+  const gift = { ref: { id: 'gift' }, data: () => ({ status: 'paid' }) };
+  db.collection = name => name === 'gift_memberships' ? {
+    where: () => ({ limit: () => ({ get: async () => ({ docs: [gift] }) }) }),
+  } : collection(name);
+  deps['@/app/lib/giftCode'] = { normalizeGiftCode: s => s };
+  deps['@/app/lib/membershipOffer'] = offer;
+  deps['next-auth/jwt'] = { getToken: async () => ({ discordId: 'u1' }) };
+  deps['@/app/lib/giftMembership'] = loadCommonJs(compile('lib/giftMembership'), deps);
+  for (const flow of ['membership', 'onboarding']) {
+    const { POST } = loadCommonJs(compile('api/' + flow + '/gift/redeem/route'), deps);
+    for (const status of ['active', 'pending', 'stopped']) {
+      db.docs.set('membership_subscriptions/u1', { status, stopRequested: status === 'stopped' });
+      const res = await POST({ rider, json: async () => ({ code: 'DZR-AAAA-BBBB' }) });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).status, status === 'stopped' ? 'settling' : 'subscribed');
+    }
+  }
+  assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
+});
+
+test('a gift committed while MobilePay was creating the agreement prevents publishing the approval', async () => {
+  const { db, mod } = setup();
+  db.docs.set('payments/gift', { userId: 'u1', status: 'succeeded', coversYears: [2027] });
+  assert.match((await subscribe(mod)).error, /Dækningen er ændret/);
+  assert.equal(db.docs.has('membership_subscriptions/u1'), false);
+});
+
+test('a stale stop button cannot stop a newer agreement', async () => {
+  const { route, rider, vipps, read } = await joinFixture({ agreement: 'ACTIVE' });
+  const headers = new Headers({ 'X-Subscription-Created-At': '2020-12-01T00:00:00.000Z' });
+  assert.equal((await route.DELETE({ rider, headers })).status, 409);
+  assert.equal(vipps.agreement, 'ACTIVE');
+  headers.set('X-Subscription-Created-At', (await read()).subscription.createdAt);
+  assert.equal((await route.DELETE({ rider, headers })).status, 200);
+  assert.equal(vipps.agreement, 'STOPPED');
+});
+
+test('a cancelled payment stays blocked until a processing debit actually settles', async () => {
+  const { mod, vipps, rider, route, read } = await joinFixture({
+    charges: [{ id: 'chr_initial', type: 'INITIAL', status: 'PROCESSING' }],
+  });
+  await read();
+  await route.DELETE({ rider });
+  assert.equal((await read()).subscription.unsettled, true);
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), 'settling');
+  vipps.charges[0].status = 'CANCELLED';
+  assert.equal((await read()).subscription.unsettled, false);
+  assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), null);
 });

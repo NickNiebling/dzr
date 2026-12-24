@@ -1,3 +1,4 @@
+import { readMembershipCoverage } from '@/app/api/membership/coverage'
 import { syncPaidMembership } from '@/app/api/membership/syncPaidMembership'
 import { reportRecurringError } from '@/packages/shared/recurringError'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
@@ -51,6 +52,7 @@ export type SubscriptionDoc = {
   status: SubscriptionStatus
   /** Coverage the member already had when subscribing; charges continue after it. */
   coveredThroughYear: number | null
+  initialChargeId?: string | null
   /** Years the first payment covers, in case Vipps did not return its charge id. */
   initialYears?: number[]
   charges: Record<string, ChargeRecord>
@@ -133,12 +135,25 @@ function chargeYears(sub: SubscriptionDoc, charge: VippsCharge): number[] {
   return Number.isInteger(year) ? [year] : []
 }
 
+// The first payment can cover two years. Annual charges must never stand in
+// for it, even when the provider omits the charge ID during agreement setup.
+export function initialPayment(sub: SubscriptionDoc) {
+  if (!sub.initialYears?.length) return null
+  // Leave legacy member agreements on their existing yearly schedule.
+  if (sub.initialChargeId === undefined) return null
+  const id = sub.initialChargeId
+  const record = id ? sub.charges[id] : undefined
+  const paidId = record?.granted ? id : undefined
+  const failed = SETTLED_UNPAID.has(String(record?.status))
+  return { paidId, status: paidId ? 'paid' : failed ? 'failed' : 'pending' } as const
+}
+
 async function grantCharge(sub: SubscriptionDoc, charge: VippsCharge, years: number[]) {
   const paidAt = new Date().toISOString()
   const paymentId = `recurring_${charge.id}`
   const coveredThroughYear = Math.max(...years)
   await adminDb.collection('payments').doc(paymentId).set({
-    ...(sub.onboarding && years.some(year => sub.initialYears?.includes(year)) && {
+    ...(sub.onboarding && charge.id === sub.initialChargeId && {
       onboardingSessionId: sub.onboarding.sessionId,
       onboardingFlow: true,
       attribution: sub.onboarding.attribution,
@@ -218,7 +233,10 @@ export async function syncSubscription(userId: string, now = new Date(), events:
     for (const charge of listed) {
       const years = chargeYears(sub, charge)
       const record: ChargeRecord = { ...sub.charges[charge.id], years, status: charge.status }
-      if (charge.due && charge.type !== 'INITIAL') record.due = charge.due
+      if (sub.initialChargeId !== undefined && String(charge.type).toUpperCase() === 'INITIAL') {
+        sub.initialChargeId = charge.id
+      }
+      if (charge.due && charge.type !== 'INITIAL' && charge.id !== sub.initialChargeId) record.due = charge.due
       // Reserved counts as paid. Capture it so the money is not left waiting in the portal.
       if (charge.status === 'RESERVED') {
         try {
@@ -243,7 +261,10 @@ export async function syncSubscription(userId: string, now = new Date(), events:
     }
   }
 
-  if (sub.status === 'active') {
+  // A missing or declined initial payment must not trigger a scheduled
+  // debit for a different period while the rider is trying to recover.
+  const initial = initialPayment(sub)
+  if (sub.status === 'active' && (!initial || initial.paidId)) {
     // Years paid another way (one-time checkout, admin) are not charged again.
     const membership = (await adminDb.collection('memberships').doc(userId).get()).data() || {}
     const covered = Number(membership.coveredThroughYear)
@@ -307,6 +328,14 @@ export async function syncAllSubscriptions(now = new Date(), budgetMs = 40_000) 
   return { synced, failed, remaining, events }
 }
 
+// Manual checkout and gift redemption must wait for outstanding debits,
+// including a stopped draft which can still be approved in MobilePay.
+export function manualPaymentBlocker(sub?: SubscriptionDoc): 'subscribed' | 'settling' | null {
+  if (sub?.status === 'active' || sub?.status === 'pending') return 'subscribed'
+  if (sub?.stopRequested || replacementError(sub)) return 'settling'
+  return null
+}
+
 function replacementError(sub: SubscriptionDoc | null | undefined): string | null {
   if (!sub || sub.status === 'expired') return null
   if (sub.status === 'active') return 'Du har allerede et aktivt abonnement'
@@ -350,7 +379,7 @@ export async function createSubscription(input: {
   const agreement = await vippsCreateAgreement({
     amountOre,
     productName: 'DZR Membership',
-    merchantRedirectUrl: input.onboarding ? `${input.siteUrl}/join/payment?checkoutReference=subscription` : `${pageUrl}&subscription=return`,
+    merchantRedirectUrl: input.onboarding ? `${input.siteUrl}/join/payment?subscription=return` : `${pageUrl}&subscription=return`,
     merchantAgreementUrl: pageUrl,
     initialCharge: input.initialYears.length
       ? { amountOre, description: `DZR Membership ${input.initialLabel}` }
@@ -370,6 +399,7 @@ export async function createSubscription(input: {
     status: 'pending',
     coveredThroughYear: input.coveredThroughYear,
     initialYears: input.initialYears,
+    initialChargeId: agreement.chargeId ?? null,
     charges: agreement.chargeId && input.initialYears.length
       ? { [agreement.chargeId]: { years: input.initialYears, status: 'PENDING' } }
       : {},
@@ -389,16 +419,27 @@ export async function createSubscription(input: {
       }
       return { error: error ?? 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
     }
+    // A gift or checkout may have settled while Vipps created the draft.
+    // Recheck actual payments before releasing the approval link. Redemption
+    // also reads this subscription inside its transaction.
+    if (input.initialYears.length) {
+      const { coveredYears, coveredThroughYear } = await readMembershipCoverage(input.userId, tx)
+      if (coveredThroughYear !== input.coveredThroughYear || input.initialYears.some(year => coveredYears.has(year))) {
+        return { error: 'Dækningen er ændret. Tjek den nye periode, før du fortsætter.' }
+      }
+    }
     if (current?.stopRequested) supersededAgreementIds.push(current.agreementId)
     tx.set(ref, { ...doc, supersededAgreementIds })
     return { url }
   })
 }
 
-export async function stopSubscription(userId: string): Promise<void> {
+export async function stopSubscription(userId: string, expectedCreatedAt?: string): Promise<void | 'changed'> {
   const ref = adminDb.collection(SUBSCRIPTIONS).doc(userId)
   const sub = (await ref.get()).data() as SubscriptionDoc | undefined
   if (!sub || sub.status === 'stopped' || sub.status === 'expired') return
+  // The rider may have replaced this agreement in another tab.
+  if (expectedCreatedAt && sub.createdAt !== expectedCreatedAt) return 'changed'
   // Vipps can only stop an active agreement; a pending one is stopped by the sync if approved later.
   // One already stopped or expired in Vipps (e.g. in the app) just needs recording.
   const vippsStatus = agreementStatus((await vippsGetAgreement(sub.agreementId)).status)
@@ -415,6 +456,8 @@ export async function stopSubscription(userId: string): Promise<void> {
 /** What the member's page shows. */
 export function describeSubscription(sub: SubscriptionDoc | null, now = new Date()) {
   if (!sub || sub.status === 'expired') return null
+  const initial = initialPayment(sub)
+  const showNext = sub.status === 'active' && (!initial || initial.paidId)
   // A scheduled January charge is still the next debit the member will see.
   const scheduled = Object.values(sub.charges ?? {})
     .filter(c => c.due && !c.granted && ['PENDING', 'DUE', 'PROCESSING'].includes(String(c.status)))
@@ -422,10 +465,14 @@ export function describeSubscription(sub: SubscriptionDoc | null, now = new Date
   const year = scheduled?.years[0] ?? nextChargeYear(sub, now)
   return {
     status: sub.status,
+    createdAt: sub.createdAt,
+    initialPayment: initial?.status ?? null,
+    stopRequested: Boolean(sub.stopRequested),
+    unsettled: sub.status === 'stopped' && Boolean(replacementError(sub)),
     confirmationUrl: sub.status === 'pending' && !sub.stopRequested ? approvalUrl(sub.confirmationUrl) : null,
     amountDkk: sub.amountDkk,
-    nextChargeYear: sub.status === 'active' ? year : null,
-    nextChargeDate: sub.status === 'active' ? scheduled?.due ?? `${year}-01-01` : null,
+    nextChargeYear: showNext ? year : null,
+    nextChargeDate: showNext ? scheduled?.due ?? `${year}-01-01` : null,
   }
 }
 
