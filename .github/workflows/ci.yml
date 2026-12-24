@@ -23,7 +23,7 @@ jobs:
 
   site:
     name: Site (typecheck + lint)
-    # Keep the browser runner on an OS supported by the pinned Playwright 1.56.
+    # Keep the browser runner on an OS supported by the pinned Playwright 1.66.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

@@ -8,7 +8,7 @@ Three runtimes stay separate. Do not add npm workspaces (Vercel must keep using 
 
 | Path | App | Host | Runtime |
 |---|---|---|---|
-| repo root | Next.js 16 site, `/admin`, `/members-zone`, `/join` | Vercel | Node 22 (`.nvmrc`) |
+| repo root | Next.js 16 site, `/admin`, `/members-zone`, `/join` | Vercel | Node 26 (`.nvmrc`) |
 | `apps/api` | Flask jobs and integration API | Cloud Run (`zwiftpower`) | Python, `PORT` default `8080` |
 | `apps/bot` | Discord club bot + optional DZR Coach | Render service `bot`, Oregon (`bot-tdnm.onrender.com`) | Node 22, `node bot.js` |
 
