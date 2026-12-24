@@ -1,4 +1,4 @@
-import { recordFetchFailure, fetchFailureTags } from "./packages/shared/fetchFailure"
+import { recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
 import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
@@ -20,7 +20,8 @@ const client = Sentry.init({
   beforeSend(event, hint) {
     const tags = fetchFailureTags(hint.originalException)
     if (tags) event.tags = { ...event.tags, ...tags }
-    return prepareSentryEvent(event)
+    const authEvent = prepareNextAuthFetchEvent(event, location.origin, navigator.onLine, document.visibilityState)
+    return authEvent && prepareSentryEvent(authEvent)
   },
   integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
   initialScope: { tags: { service: 'website-browser' } },
