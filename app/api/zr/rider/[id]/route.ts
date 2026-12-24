@@ -1,7 +1,7 @@
 // app/api/zr/[id]/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchRiderdata, RiderData } from '@/app/utils/fetchZPdata';
+import { fetchRiderdata } from '@/app/utils/fetchZPdata';
 
 /**
  * Example: GET /api/zr/15690
@@ -18,7 +18,11 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     );
   }
 
-  const riderData: RiderData | null = await fetchRiderdata(id);
+  const riderData = await fetchRiderdata(id);
+
+  if (riderData === 'not-found') {
+    return NextResponse.json({ error: 'Rider not found' }, { status: 404 });
+  }
 
   if (!riderData) {
     return NextResponse.json(

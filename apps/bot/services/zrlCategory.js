@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { fetchRiderByZwiftId } = require("./riderLookup");
 
 const CATEGORY_RANK = { D: 0, C: 1, B: 2, A: 3 };
 const CATEGORIES_HIGH_TO_LOW = ["A", "B", "C", "D"];
@@ -365,11 +365,6 @@ function buildSummary(metrics, placement) {
     mapCaveat +
     zp
   );
-}
-
-async function fetchRiderByZwiftId(zwiftId) {
-  const response = await axios.get(`https://www.dzrracingseries.com/api/zr/rider/${zwiftId}`);
-  return response.data;
 }
 
 async function lookupZrlCategory({ zwiftId }) {
