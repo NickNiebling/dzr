@@ -113,13 +113,15 @@ test('member API: a prepaid member can resume, stop and immediately sign up agai
     },
     './coverage': membershipModules(db, db.docs, {})['@/app/api/membership/coverage'],
   };
-  const route = loadCommonJs(compile('api/membership/subscription/route'), {
+  const routeDeps = {
     ...deps,
     'next/server': { NextResponse: Response },
     'next-auth/jwt': { getToken: async ({ req }) => req.token },
     '@/packages/shared/recurringError': { reportRecurringError: assert.fail },
     '@/app/api/membership/validateMembershipPayment': loadCommonJs(compile('api/membership/validateMembershipPayment'), deps),
-  }, { process: { env: {} } });
+  };
+  routeDeps['@/app/api/membership/startSubscription'] = loadCommonJs(compile('api/membership/startSubscription'), routeDeps);
+  const route = loadCommonJs(compile('api/membership/subscription/route'), routeDeps);
   const req = {
     token: { discordId: 'u1' },
     json: async () => ({ fullName: 'Rider One', amountDkk: 200, expectedYears: [], expectedRenewalYear: 2028 }),
@@ -467,4 +469,33 @@ test('a covered member authorizes the annual amount without an initial or zero p
   assert.equal(mod.describeSubscription(sub).nextChargeDate, '2028-01-01');
   assert.equal(mod.describeSubscription(sub).nextChargeYear, 2028);
   assert.equal([...db.docs.keys()].some(key => key.startsWith('payments/')), false);
+});
+
+test('join return requires a matching session and a paid first charge', async () => {
+  const { db, mod, vipps } = setup();
+  const onboarding = { sessionId: 'join', attribution: { utm_source: 'club' } };
+  await subscribe(mod, { onboarding });
+  assert.equal(vipps.request.merchantRedirectUrl, 'https://site.test/join/payment?checkoutReference=subscription');
+  let sessionId = 'other';
+  const completed = [];
+  const { GET } = loadCommonJs(compile('api/onboarding/payment/confirm/route'), {
+    'next/server': { NextResponse: Response },
+    '@/packages/shared/recurringError': { reportRecurringError: assert.fail },
+    '@/app/lib/membershipSubscription': mod,
+    '@/app/api/onboarding/_lib/session': {
+      getOnboardingSessionFromRequest: async () => ({ sessionId, session: { discordId: 'u1', steps: { discordLinked: true } } }),
+    },
+    '@/app/api/onboarding/_lib/payment': {
+      completeOnboardingPayment: async (...args) => { completed.push(args); return { status: 'succeeded' }; },
+    },
+  });
+  const confirm = () => GET({ url: 'https://site.test/api/onboarding/payment/confirm?reference=subscription' });
+  assert.equal((await confirm()).status, 403);
+  sessionId = 'join';
+  assert.equal((await (await confirm()).json()).status, 'pending');
+  assert.equal(completed.length, 0);
+  vipps.charges.push({ id: 'chr_initial', type: 'INITIAL', status: 'CHARGED', amount: 5000 });
+  assert.equal((await (await confirm()).json()).status, 'succeeded');
+  assert.deepEqual(completed[0].slice(0, 3), ['join', 'recurring_chr_initial', 'u1']);
+  assert.deepEqual(db.docs.get('payments/recurring_chr_initial').attribution, onboarding.attribution);
 });

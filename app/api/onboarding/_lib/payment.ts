@@ -86,13 +86,20 @@ export async function processOnboardingPayment(reference: string, expectedSessio
 
   if (userId) {
     const roleSync = await syncPaidMembership(userId, fullName, 'onboarding-payment')
-    const memberRoleSync = await syncMemberRoleOnLogin({
-      userId,
-      source: 'onboarding-payment',
-    })
-    await docRef.set({ roleSync, memberRoleSync }, { merge: true })
+    await docRef.set({ roleSync }, { merge: true })
   }
 
+  return completeOnboardingPayment(onboardingSessionId, cleanReference, userId, paidAt)
+}
+
+export async function completeOnboardingPayment(
+  onboardingSessionId: string, cleanReference: string, userId: string, paidAt: string,
+): Promise<ProcessPaymentResult> {
+  if (userId) {
+    const memberRoleSync = await syncMemberRoleOnLogin({ userId, source: 'onboarding-payment' })
+    const paymentId = cleanReference.startsWith('recurring_') ? cleanReference : `checkout_${cleanReference}`
+    await adminDb.collection('payments').doc(paymentId).set({ memberRoleSync }, { merge: true })
+  }
   const onboardingSnap = await adminDb.collection('onboarding_sessions').doc(onboardingSessionId).get()
   const onboardingData = (onboardingSnap.exists ? onboardingSnap.data() : {}) as any
 

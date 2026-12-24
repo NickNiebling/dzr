@@ -89,6 +89,7 @@ function fixture(route, now = '2026-12-01') {
   deps['@/app/api/membership/membershipSettings'] = loadCommonJs(settingsReader, deps);
   deps['./coverage'] = loadCommonJs(coverage, deps);
   deps['@/app/api/membership/validateMembershipPayment'] = loadCommonJs(validator, deps);
+  deps['@/app/api/membership/startSubscription'] = loadCommonJs(compile('api/membership/startSubscription'), deps);
   const { POST } = loadCommonJs(routes[route], deps, { console: { log() {} }, process: { env: {} } });
   const start = (expectedYears, overrides = {}) => POST({
     url: 'https://test.invalid',
@@ -270,4 +271,17 @@ test('admin reconciliation grants roles only for this year and skips concurrent 
   assert.equal(updates.future.currentStatus, 'community');
   assert.deepEqual(updates.paid.coveredYears, [year, year + 1]);
   assert.equal(updates.paid.coveredThroughYear, year + 1);
+});
+
+test('join requires explicit consent and the displayed renewal year for a subscription', async () => {
+  const { start, charges, writes } = fixture('join');
+  assert.equal((await start(both, { autoRenew: true, expectedRenewalYear: 2027 })).status, 409);
+  assert.equal(charges.length, 0);
+  assert.equal((await start(both, { autoRenew: true, expectedRenewalYear: 2028, userId: 'other' })).status, 200);
+  assert.deepEqual(charges[0].initialYears, both);
+  assert.equal(charges[0].userId, 'member');
+  assert.equal(charges[0].onboarding.sessionId, 'session');
+  assert.equal(writes.length, 0);
+  assert.equal((await start(both, { autoRenew: false })).status, 200);
+  assert.equal(charges[1].type, 'PAYMENT');
 });

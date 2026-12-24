@@ -14,7 +14,7 @@ test('subscription reads distinguish a stored result from a failed fallback with
     'next/server': { NextResponse: Response },
     'next-auth/jwt': { getToken: async () => ({ discordId: 'private-id' }) },
     '@/app/utils/firebaseAdminConfig': { adminDb: { collection: () => ({ doc: () => ({ get }) }) } },
-    '@/app/api/membership/validateMembershipPayment': {},
+    '@/app/api/membership/startSubscription': {},
     '@/packages/shared/recurringError': { reportRecurringError: (...args) => logs.push(args) },
     '@/app/lib/membershipSubscription': {
       syncSubscription: async () => { throw Object.assign(new Error('private payment'), { status: 502 }); },

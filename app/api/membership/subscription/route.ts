@@ -2,10 +2,9 @@ import { reportRecurringError } from '@/packages/shared/recurringError'
 import { NextResponse } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
-import { validateMembershipPayment } from '@/app/api/membership/validateMembershipPayment'
+import { startSubscription } from '@/app/api/membership/startSubscription'
 import {
   SUBSCRIPTIONS,
-  createSubscription,
   describeSubscription,
   stopSubscription,
   syncSubscription,
@@ -55,30 +54,7 @@ function reportReadFailure(stage: 'sync' | 'storage', error: unknown) {
 export async function POST(req: Request) {
   const caller = await callerId(req)
   if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  try {
-    const body = await req.json().catch(() => null)
-    const payment = await validateMembershipPayment(caller.userId, body, 'subscription')
-    if ('error' in payment) return NextResponse.json({ error: payment.error }, { status: payment.status })
-    const { fullName, amountDkk, coversYears, optionLabel } = payment
-
-    // Vipps Recurring only accepts https return addresses. Locally that means https://localhost,
-    // which the browser cannot open after approval: switch the address back to http by hand.
-    const siteUrl = (process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/+$/, '').replace(/^http:\/\/localhost\b/, 'https://localhost')
-    const result = await createSubscription({
-      userId: caller.userId,
-      fullName,
-      userEmail: caller.email,
-      amountDkk,
-      coveredThroughYear: payment.coveredThroughYear,
-      initialYears: coversYears,
-      initialLabel: optionLabel,
-      siteUrl,
-    })
-    return NextResponse.json(result, { status: 'error' in result ? 409 : 200 })
-  } catch {
-    reportRecurringError('subscription.create', 'Membership subscription create failed')
-    return NextResponse.json({ error: 'Kunne ikke oprette abonnement' }, { status: 500 })
-  }
+  return startSubscription(caller, await req.json().catch(() => null))
 }
 
 /** Stop the subscription. Coverage already paid for is kept. */

@@ -1,12 +1,13 @@
 'use client'
 
-import { resolveMembershipOffer, offerText } from '@/app/lib/membershipOffer'
+import { resolveMembershipOffer, offerText, renewalText } from '@/app/lib/membershipOffer'
 import { useMembershipDate, fetchMembershipSettings, type MembershipSettings } from '@/app/lib/useMembershipDate'
 import MembershipAmount from '@/components/MembershipAmount'
 import React from 'react'
 import {
   Box,
   Button,
+  Checkbox,
   Container,
   Accordion,
   AccordionButton,
@@ -47,7 +48,8 @@ export default function JoinPaymentPage() {
   const coveredYears = new Set(coverage?.coveredYears)
   const alreadyPaid = coveredYears.has(Number(today.slice(0, 4)))
   const coveredThroughYear = coverage?.coveredThroughYear
-  const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears) : null
+  const [autoRenew, setAutoRenew] = React.useState(false)
+  const offer = settings && coverage ? resolveMembershipOffer(today, settings.renewalDate, coveredYears, autoRenew ? 'subscription' : 'checkout') : null
   const [message, setMessage] = React.useState<string>('')
   const [messageColor, setMessageColor] = React.useState<string>('orange.300')
   const [isPolling, setIsPolling] = React.useState(false)
@@ -211,7 +213,10 @@ export default function JoinPaymentPage() {
       const res = await fetch('/api/onboarding/payment/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountDkk: amount, fullName, expectedYears: offer.coversYears }),
+        body: JSON.stringify({
+          amountDkk: amount, fullName, expectedYears: offer.coversYears,
+          autoRenew, expectedRenewalYear: autoRenew ? offer.firstRenewalYear : undefined,
+        }),
       })
       const data = await res.json()
       if (res.status === 409) {
@@ -319,6 +324,19 @@ export default function JoinPaymentPage() {
                 <Input value={lastName} onChange={(e) => setLastName(e.target.value)} bg="white" color="black" />
               </FormControl>
               <MembershipAmount loading={loading} settings={settings} amount={amount} onChange={setAmount} />
+              {offer && amount != null && (
+                <Stack spacing={1} color="gray.300" fontSize="sm">
+                  <Checkbox size="sm" isChecked={autoRenew} isDisabled={saving || isPolling}
+                    onChange={event => setAutoRenew(event.target.checked)}>
+                    Forny automatisk med MobilePay
+                  </Checkbox>
+                  {autoRenew && (
+                    <Text aria-live="polite">
+                      {renewalText(offer, amount)} Du kan stoppe aftalen i MobilePay eller på Mine sider.
+                    </Text>
+                  )}
+                </Stack>
+              )}
               <Button
                 onClick={startPayment}
                 isLoading={saving}
@@ -357,7 +375,7 @@ export default function JoinPaymentPage() {
               <AccordionPanel pb={4} color="gray.300" fontSize="sm" lineHeight="tall">
                 <Text mb={2}>Ved betaling af kontingent accepterer du følgende vilkår:</Text>
                 <Text mb={1}>• Medlemskabet gælder for den viste periode og refunderes ikke ved opsigelse i perioden.</Text>
-                <Text mb={1}>• Medlemskabet udløber automatisk ved periodens afslutning uden yderligere forpligtelser.</Text>
+                <Text mb={1}>• Medlemskabet udløber ved periodens afslutning, medmindre du vælger automatisk fornyelse. Så trækkes det valgte beløb hver januar, indtil du stopper aftalen.</Text>
                 <Text mb={1}>• Betalt kontingent refunderes ikke, jf. foreningens vedtægter §5.</Text>
                 <Text>• Som klubmedlem har du stemmeret på generalforsamlinger.</Text>
               </AccordionPanel>

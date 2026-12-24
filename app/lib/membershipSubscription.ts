@@ -43,6 +43,7 @@ export type SubscriptionDoc = {
   userEmail: string
   amountDkk: number
   agreementId: string
+  onboarding?: { sessionId: string; attribution: Record<string, string> }
   /** Private approval link, only used while this agreement is pending. */
   confirmationUrl?: string | null
   /** Replaced drafts can still be approved in an old tab. Never charge them. */
@@ -137,6 +138,11 @@ async function grantCharge(sub: SubscriptionDoc, charge: VippsCharge, years: num
   const paymentId = `recurring_${charge.id}`
   const coveredThroughYear = Math.max(...years)
   await adminDb.collection('payments').doc(paymentId).set({
+    ...(sub.onboarding && years.some(year => sub.initialYears?.includes(year)) && {
+      onboardingSessionId: sub.onboarding.sessionId,
+      onboardingFlow: true,
+      attribution: sub.onboarding.attribution,
+    }),
     userId: sub.userId,
     userEmail: sub.userEmail,
     fullName: sub.fullName,
@@ -336,6 +342,7 @@ export async function createSubscription(input: {
   /** Years the first payment covers; empty when the member is already covered. */
   initialYears: number[]
   initialLabel: string
+  onboarding?: SubscriptionDoc['onboarding']
   siteUrl: string
 }): Promise<{ url: string } | { error: string }> {
   const amountOre = Math.round(input.amountDkk * 100)
@@ -343,7 +350,7 @@ export async function createSubscription(input: {
   const agreement = await vippsCreateAgreement({
     amountOre,
     productName: 'DZR Membership',
-    merchantRedirectUrl: `${pageUrl}&subscription=return`,
+    merchantRedirectUrl: input.onboarding ? `${input.siteUrl}/join/payment?checkoutReference=subscription` : `${pageUrl}&subscription=return`,
     merchantAgreementUrl: pageUrl,
     initialCharge: input.initialYears.length
       ? { amountOre, description: `DZR Membership ${input.initialLabel}` }
@@ -353,6 +360,7 @@ export async function createSubscription(input: {
   if (!agreement.agreementId || !url) throw new Error('Missing MobilePay agreement or approval URL')
   const now = new Date().toISOString()
   const doc: SubscriptionDoc = {
+    ...(input.onboarding && { onboarding: input.onboarding }),
     userId: input.userId,
     fullName: input.fullName,
     userEmail: input.userEmail,
