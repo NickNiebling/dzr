@@ -1,3 +1,4 @@
+import { recordFetchFailure, fetchFailureTags } from "./packages/shared/fetchFailure"
 import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
@@ -6,7 +7,7 @@ const environment = process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT || process.env.NO
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN
   ?? (environment === 'production' ? constants.sentry.dsn : undefined)
 
-Sentry.init({
+const client = Sentry.init({
   dsn,
   enabled: Boolean(dsn),
   environment,
@@ -16,7 +17,18 @@ Sentry.init({
     genAI: { inputs: false, outputs: false }, queues: false,
   },
   maxBreadcrumbs: 0,
-  beforeSend: prepareSentryEvent,
+  beforeSend(event, hint) {
+    const tags = fetchFailureTags(hint.originalException)
+    if (tags) event.tags = { ...event.tags, ...tags }
+    return prepareSentryEvent(event)
+  },
   integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
   initialScope: { tags: { service: 'website-browser' } },
+})
+
+// Correlate by error identity without storing breadcrumbs or request details.
+client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {
+  if (crumb.category === 'fetch' && 'data' in hint) {
+    recordFetchFailure(hint.data, crumb.data?.url, location.origin, navigator.onLine, document.visibilityState)
+  }
 })
