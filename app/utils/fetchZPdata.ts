@@ -128,7 +128,7 @@ function withRacingScoreFromZrs<T extends Record<string, any>>(rider: T): T {
 }
 
   
-export async function fetchRiderdata(id: string): Promise<RiderData | null> {
+export async function fetchRiderdata(id: string): Promise<RiderData | 'not-found' | null> {
     const authKey = process.env.ZR_AUTH_KEY;
     if (!authKey) {
       console.error('Missing ZR_AUTH_KEY in environment variables');
@@ -144,6 +144,7 @@ export async function fetchRiderdata(id: string): Promise<RiderData | null> {
         next: { revalidate: 0 },
       });
   
+      if (response.status === 404) return 'not-found';
       if (!response.ok) {
         console.error(`Unable to fetch data for ID=${id}. Status: ${response.status}`);
         return null;
