@@ -10,7 +10,7 @@ Three runtimes stay separate. Do not add npm workspaces (Vercel must keep using 
 |---|---|---|---|
 | repo root | Next.js 16 site, `/admin`, `/members-zone`, `/join` | Vercel | Node 26 (`.nvmrc`) |
 | `apps/api` | Flask jobs and integration API | Cloud Run (`zwiftpower`) | Python, `PORT` default `8080` |
-| `apps/bot` | Discord club bot + optional DZR Coach | Render service `bot`, Oregon (`bot-tdnm.onrender.com`) | Node 22, `node bot.js` |
+| `apps/bot` | Discord club bot + optional DZR Coach | Render service `bot`, Oregon (`bot-tdnm.onrender.com`) | Node 26, `node bot.js` |
 
 All three already deploy from this repo. Local secrets live in `.env.local` (site) and `apps/api/.env` / `apps/bot/.env`. Do not commit `service-account-key.json` or `.env` files.
 

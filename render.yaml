@@ -25,7 +25,7 @@ services:
         - components/**
     envVars:
       - key: NODE_VERSION
-        value: "22"
+        value: "26"
       - key: DISCORD_GUILD_ID
         value: "1195850595014299669"
       - key: IT_CHANNEL_ID
