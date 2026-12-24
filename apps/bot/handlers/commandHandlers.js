@@ -1,3 +1,4 @@
+const { fetchRiderByZwiftId } = require("../services/riderLookup");
 const axios = require("axios");
 const { AttachmentBuilder, ActionRowBuilder, StringSelectMenuBuilder, escapeMarkdown } = require("discord.js");
 const { generatePowerLineGraph, generatePowerLineGraph2 } = require("../utils/powerGraph");
@@ -143,8 +144,7 @@ async function handleRiderStats(interaction) {
       return { success: false, message };
     }
 
-    const response = await axios.get(`https://www.dzrracingseries.com/api/zr/rider/${zwiftID}`);
-    const rider = response.data;
+    const rider = await fetchRiderByZwiftId(zwiftID);
 
     if (!rider || !rider.name) {
       const message = `❌ No data found for ZwiftID **${zwiftID}**.`;
