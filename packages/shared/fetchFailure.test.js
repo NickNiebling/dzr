@@ -18,6 +18,7 @@ test("fetch context follows the exact exception and never includes raw URLs", ()
   }
   assert.deepEqual(fetchFailureTags(first), {
     "fetch.endpoint": "auth-session",
+    "fetch.failure": "transport",
     "fetch.online": "false",
     "fetch.visibility": "hidden",
   });
@@ -25,15 +26,15 @@ test("fetch context follows the exact exception and never includes raw URLs", ()
   assert.equal(fetchFailureTags(undefined), undefined);
 });
 
-test("NextAuth reports actionable failures with safe context but drops offline session transport failures", () => {
+test("NextAuth reports actionable failures with safe context and warns on offline session transport failures", () => {
   const origin = "https://example.org";
   const event = (path, message) => ({
-    logger: "console",
+    level: "error", logger: "console",
     message,
     extra: { arguments: ["[next-auth][error][CLIENT_FETCH_ERROR]", "docs", message, { url: path, error: { name: "TypeError" } }] },
   });
   for (const message of ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."]) {
-    assert.equal(prepareNextAuthFetchEvent(event("/api/auth/session", message), origin, false, "hidden"), null);
+    assert.equal(prepareNextAuthFetchEvent(event("/api/auth/session", message), origin, false, "hidden").level, "warning");
   }
   for (const [path, message, online, endpoint, kind] of [
     ["/api/auth/session?private=secret", "Failed to fetch", true, "auth-session", "transport"],
@@ -42,6 +43,7 @@ test("NextAuth reports actionable failures with safe context but drops offline s
     ["/api/auth/providers", "Service unavailable", true, "auth-providers", "other"],
   ]) {
     const prepared = prepareSentryEvent(prepareNextAuthFetchEvent(event(path, message), origin, online, "visible"));
+    assert.equal(prepared.level, "error");
     assert.deepEqual(prepared.tags, {
       "fetch.endpoint": endpoint,
       "fetch.failure": kind,
@@ -68,11 +70,29 @@ test("DZR-1T and other JSON failures remain visible without leaking response sni
     const classified = prepareNextAuthFetchEvent(event, "https://example.org", false, "hidden");
     classified.logger = "console";
     const result = prepareSentryEvent(classified);
+    assert.notEqual(result.level, "warning");
     assert.equal(result.tags["fetch.failure"], kind);
     assert.equal(result.tags.service, "website-browser");
     assert.equal(exception.type, "ConsoleError");
     assert.equal(exception.value, result.message);
     assert.ok(result.message.includes(kind));
+    assert.ok(!JSON.stringify(result).includes("private"));
+  }
+});
+
+test("unknown endpoints and ambiguous failures are redacted without lowering severity", () => {
+  for (const [url, name] of [
+    ["https://external.example/api/auth/session", "TypeError"],
+    [undefined, "TypeError"],
+    ["/api/auth/session", "AbortError"],
+    ["/api/auth/session", undefined],
+  ]) {
+    const event = {
+      level: "error", logger: "console", message: "private",
+      extra: { arguments: ["[next-auth][error][CLIENT_FETCH_ERROR]", "docs", "Failed to fetch", { url, error: { name } }] },
+    };
+    const result = prepareSentryEvent(prepareNextAuthFetchEvent(event, "https://example.org", false, "hidden"));
+    assert.equal(result.level, "error");
     assert.ok(!JSON.stringify(result).includes("private"));
   }
 });

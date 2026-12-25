@@ -21,9 +21,23 @@ function fetchContextTags(url, origin, online, visibility) {
   };
 }
 
+function classifyFetchFailure(name, message) {
+  if (name === "SyntaxError") {
+    return message === "Unexpected end of JSON input" ? "incomplete-json" : "invalid-json";
+  }
+  if (name === "TypeError" &&
+      ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(message)) {
+    return "transport";
+  }
+  return "other";
+}
+
 function recordFetchFailure(error, url, origin, online, visibility) {
   const tags = fetchContextTags(url, origin, online, visibility);
-  if (error instanceof Error && tags) failures.set(error, tags);
+  if (error instanceof Error && tags) failures.set(error, {
+    ...tags,
+    "fetch.failure": classifyFetchFailure(error.name, error.message),
+  });
 }
 
 function fetchFailureTags(error) {
@@ -38,7 +52,7 @@ function fetchFailureTags(error) {
  * @param {string} origin
  * @param {boolean} online
  * @param {string} visibility
- * @returns {T | null}
+ * @returns {T}
  */
 function prepareNextAuthFetchEvent(event, origin, online, visibility) {
   // CaptureConsole sets logger later in its scope processor. Match the exact NextAuth prefix.
@@ -46,30 +60,26 @@ function prepareNextAuthFetchEvent(event, origin, online, visibility) {
   if (!Array.isArray(args) || args[0] !== "[next-auth][error][CLIENT_FETCH_ERROR]") return event;
 
   const tags = fetchContextTags(args[3]?.url, origin, online, visibility);
-  if (!tags || !tags["fetch.endpoint"].startsWith("auth-")) return event;
+  // Unrecognized endpoints still need redaction. Never downgrade them.
+  const endpoint = tags?.["fetch.endpoint"].startsWith("auth-") ? tags["fetch.endpoint"] : "other";
 
   const message = args[2];
   const name = args[3]?.error?.name;
-  let kind = "other";
-  if (message === "Unexpected end of JSON input") {
-    kind = "incomplete-json";
-  } else if (name === "SyntaxError") {
-    kind = "invalid-json";
-  } else if (name === "TypeError" &&
-      ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(message)) {
-    kind = "transport";
+  const kind = classifyFetchFailure(name, message);
+  // NextAuth omits the HTTP method. A session POST can also fail offline,
+  // so retain the event even when a background GET is the likely cause.
+  if (endpoint === "auth-session" && online === false && kind === "transport") {
+    event.level = "warning";
   }
-
-  if (tags["fetch.endpoint"] === "auth-session" && online === false && kind === "transport") return null;
 
   // CaptureConsole also joins arguments into the message. JSON parser errors
   // can quote response content there even after extra.arguments is removed.
-  const title = `[next-auth][error][CLIENT_FETCH_ERROR] ${tags["fetch.endpoint"]} (${kind})`;
+  const title = `[next-auth][error][CLIENT_FETCH_ERROR] ${endpoint} (${kind})`;
   for (const exception of event.exception?.values ?? []) {
     if (exception.mechanism?.synthetic && exception.value === event.message) exception.value = title;
   }
   event.message = title;
-  event.tags = { ...event.tags, ...tags, "fetch.failure": kind };
+  event.tags = { ...event.tags, ...tags, "fetch.endpoint": endpoint, "fetch.failure": kind };
   return event;
 }
 

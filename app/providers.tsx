@@ -2,6 +2,7 @@
 'use client'
 
 import { ChakraProvider, extendTheme, theme as chakraTheme, type StyleFunctionProps } from '@chakra-ui/react';
+import { useSyncExternalStore } from 'react';
 import { SessionProvider } from 'next-auth/react';
 
 // AdminShell always has a dark background, regardless of the site color mode.
@@ -37,6 +38,22 @@ const theme = extendTheme({
   },
 });
 
+function subscribeToConnectivity(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
-  return <SessionProvider><ChakraProvider theme={theme}>{children}</ChakraProvider></SessionProvider>
+  // NextAuth v4 only applies refetchWhenOffline to polling. A failed
+  // visibility refetch can replace the current session with null.
+  const online = useSyncExternalStore(subscribeToConnectivity, () => navigator.onLine !== false, () => true)
+  return (
+    <SessionProvider refetchWhenOffline={false} refetchOnWindowFocus={online}>
+      <ChakraProvider theme={theme}>{children}</ChakraProvider>
+    </SessionProvider>
+  )
 }
