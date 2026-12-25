@@ -20,12 +20,16 @@ const client = Sentry.init({
   beforeSend(event, hint) {
     const tags = fetchFailureTags(hint.originalException)
     if (tags) event.tags = { ...event.tags, ...tags }
-    const authEvent = prepareNextAuthFetchEvent(event, location.origin, navigator.onLine, document.visibilityState)
-    return authEvent && prepareSentryEvent(authEvent)
+    return prepareSentryEvent(event)
   },
   integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
   initialScope: { tags: { service: 'website-browser' } },
 })
+
+// Read error.name before SDK normalization flattens extra.arguments[3].error.
+client?.addEventProcessor(event =>
+  prepareNextAuthFetchEvent(event, location.origin, navigator.onLine, document.visibilityState)
+)
 
 // Correlate by error identity without storing breadcrumbs or request details.
 client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {

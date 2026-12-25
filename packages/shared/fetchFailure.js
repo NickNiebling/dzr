@@ -41,18 +41,35 @@ function fetchFailureTags(error) {
  * @returns {T | null}
  */
 function prepareNextAuthFetchEvent(event, origin, online, visibility) {
+  // CaptureConsole sets logger later in its scope processor. Match the exact NextAuth prefix.
   const args = event.extra?.arguments;
-  if (event.logger !== "console" || !Array.isArray(args) || args[0] !== "[next-auth][error][CLIENT_FETCH_ERROR]") return event;
+  if (!Array.isArray(args) || args[0] !== "[next-auth][error][CLIENT_FETCH_ERROR]") return event;
 
   const tags = fetchContextTags(args[3]?.url, origin, online, visibility);
   if (!tags || !tags["fetch.endpoint"].startsWith("auth-")) return event;
 
-  // An offline session check cannot succeed. Keep online failures, JSON/HTTP
-  // errors and sign-in-related requests visible; they may indicate a real outage.
-  if (tags["fetch.endpoint"] === "auth-session" && online === false &&
-      ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(args[2])) return null;
+  const message = args[2];
+  const name = args[3]?.error?.name;
+  let kind = "other";
+  if (message === "Unexpected end of JSON input") {
+    kind = "incomplete-json";
+  } else if (name === "SyntaxError") {
+    kind = "invalid-json";
+  } else if (name === "TypeError" &&
+      ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(message)) {
+    kind = "transport";
+  }
 
-  event.tags = { ...event.tags, ...tags };
+  if (tags["fetch.endpoint"] === "auth-session" && online === false && kind === "transport") return null;
+
+  // CaptureConsole also joins arguments into the message. JSON parser errors
+  // can quote response content there even after extra.arguments is removed.
+  const title = `[next-auth][error][CLIENT_FETCH_ERROR] ${tags["fetch.endpoint"]} (${kind})`;
+  for (const exception of event.exception?.values ?? []) {
+    if (exception.mechanism?.synthetic && exception.value === event.message) exception.value = title;
+  }
+  event.message = title;
+  event.tags = { ...event.tags, ...tags, "fetch.failure": kind };
   return event;
 }
 
