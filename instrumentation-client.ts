@@ -1,4 +1,4 @@
-import { recordFetchFailure, fetchFailureTags } from "./packages/shared/fetchFailure"
+import { recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
 import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
@@ -25,6 +25,11 @@ const client = Sentry.init({
   integrations: [Sentry.captureConsoleIntegration({ levels: ['error'] })],
   initialScope: { tags: { service: 'website-browser' } },
 })
+
+// Read error.name before SDK normalization flattens extra.arguments[3].error.
+client?.addEventProcessor(event =>
+  prepareNextAuthFetchEvent(event, location.origin, navigator.onLine, document.visibilityState)
+)
 
 // Correlate by error identity without storing breadcrumbs or request details.
 client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {
