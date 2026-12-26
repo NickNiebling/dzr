@@ -1,5 +1,9 @@
 const failures = new WeakMap();
 
+// Keep the browser's exact message until NextAuth has serialized the error.
+// Sentry can still add the host when reporting the original exception.
+const sentryFetchOptions = /** @type {const} */ ({ enhanceFetchErrorMessages: "report-only" });
+
 function fetchContextTags(url, origin, online, visibility) {
   if (typeof url !== "string") return;
   let endpoint = "other";
@@ -83,4 +87,4 @@ function prepareNextAuthFetchEvent(event, origin, online, visibility) {
   return event;
 }
 
-module.exports = { recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };
+module.exports = { sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };
