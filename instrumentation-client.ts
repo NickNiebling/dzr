@@ -1,4 +1,4 @@
-import { recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
+import { sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
 import { prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
@@ -9,6 +9,7 @@ const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN
 
 const client = Sentry.init({
   dsn,
+  ...sentryFetchOptions,
   enabled: Boolean(dsn),
   environment,
   dataCollection: {
