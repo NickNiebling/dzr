@@ -90,6 +90,7 @@ function createVerificationFixture() {
   const botPath = path.resolve(__dirname, '../verificationService.js');
   const service = loadCommonJs(readFileSync(botPath, 'utf8'), {
     './firebase': { db, getUserZwiftId: async id => (await db.collection('users').doc(id).get()).data()?.zwiftId },
+    '../constants.json': { discord: { roles: { communityMember: 'community' } } },
     './verificationCriteria': require('../verificationCriteria'),
   }, { console: quietConsole });
   const handler = loadCommonJs(readFileSync(path.resolve(__dirname, '../../handlers/memberHandler.js'), 'utf8'), {

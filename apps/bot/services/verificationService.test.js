@@ -14,10 +14,21 @@ test('overlapping verification calls fetch fresh state and assign once', async (
   const staleMember = f.member();
   const results = await Promise.all(Array.from({ length: 4 }, () => f.service.processVerification(staleMember)));
   assert.equal(results.filter(result => result.action === 'role_assigned').length, 1);
-  assert.deepEqual(f.state.roleCalls, [{ id: 'verified', present: true }]);
+  assert.deepEqual(f.state.roleCalls, [
+    { id: 'community', present: true },
+    { id: 'verified', present: true },
+  ]);
   assert.equal(f.service.pendingVerifications.size, 0);
   await f.drainEvents();
   assert.equal(f.state.messages.length, 1);
+});
+
+test('verification skips an existing community role', async () => {
+  const f = createVerificationFixture();
+  f.state.roles.add('community');
+  f.state.docs.set(`users/${f.state.userId}`, { zwiftId: '12345' });
+  await f.service.processVerification(f.member());
+  assert.deepEqual(f.state.roleCalls, [{ id: 'verified', present: true }]);
 });
 
 for (const failure of ['users', 'verificationSettings', 'discord']) {
