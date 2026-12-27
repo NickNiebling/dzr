@@ -57,6 +57,7 @@ for (const [userText, args, expected] of [
       context: recentConversation(input), userText, name: "my_zwiftid", args,
       description: "Link the member's Zwift ID by number or by searching their name, subject to confirmation.",
     });
+    assert.match(content, /last requirement for verification/);
     assert.ok(content.includes(sentAt.toISOString()));
     assert.ok(content.includes(`User message:\n${userText}`));
     assert.match(content, /my_zwiftid with searchterm.*my_zwiftid with zwiftid/);
@@ -80,19 +81,31 @@ test("a delivered /join reminder refreshes an older Zwift request", async () => 
     reminders: { [nextStep]: { sentAt, lastAt: now } },
   }, () => ({ nextStep }));
   assert.ok(background.content.includes(sentAt.toISOString()));
-  assert.match(background.content, /my_zwiftid/);
+  assert.match(background.content, /already paid.*finish \/join/);
+  assert.match(background.content, /my_zwiftid with searchterm.*my_zwiftid with zwiftid/);
+  assert.ok(background.content.length <= 600, "full context fits in the fulfillment history");
 });
 
 test("other steps explain the current guidance without suggesting a Zwift lookup", async () => {
   for (const [nextStep, expected] of [
-    ["meet_verification", /verification criteria.*missingCriteria: Account age/],
-    ["club_role_pending", /payment and the club role.*syncs/],
-    ["become_club_member", /paid club member.*club_overview/],
+    ["meet_verification", /required for verification: Account age/],
+    ["connect_intervals", /already a club member.*optional.*\/coach.*intervals\.icu/],
+    ["become_club_member", /already verified.*Optional: become a paid club member.*club_overview/],
   ]) {
     const status = { nextStep, missingCriteria: ["Account age"] };
     const background = await load({ steps: { [nextStep]: { sentAt } } }, () => status);
     assert.match(background.content, expected);
     assert.doesNotMatch(background.content, /my_zwiftid/);
     if (nextStep !== "meet_verification") assert.doesNotMatch(background.content, /Account age/);
+  }
+});
+
+test("a role mismatch distinguishes recorded payment from a role without matching payment", async () => {
+  const nextStep = "club_role_pending";
+  for (const paidClubMember of [true, false]) {
+    const status = { nextStep, paidClubMember, clubRole: !paidClubMember };
+    const background = await load({ steps: { [nextStep]: { sentAt } } }, () => status);
+    assert.match(background.content, paidClubMember ? /Payment is recorded/ : /no matching payment/);
+    assert.match(background.content, /Do not send them to \/join again/);
   }
 });

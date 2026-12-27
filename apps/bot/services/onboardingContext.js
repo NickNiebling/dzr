@@ -28,6 +28,32 @@ function describeOnboarding(status) {
   };
 }
 
+function onboardingTopic(status) {
+  const step = status.nextStep;
+  if (step === "link_zwift_id_channel" || step === "link_zwift_id_join") {
+    const goal = step === "link_zwift_id_join"
+      ? "They have already paid. Linking their Zwift ID is the last step to finish /join."
+      : "Linking their Zwift ID is the last requirement for verification. Paid membership is optional.";
+    return `${goal} I invited them to reply here. A Zwift name, including a club tag or alternative spellings, requests a search via my_zwiftid with searchterm. A numeric Zwift ID requests my_zwiftid with zwiftid. Neither needs clarification. They select a rider after a search and confirm the profile before linking.`;
+  }
+
+  const help = ONBOARDING_STEP_HELP[step];
+  switch (step) {
+    case "meet_verification":
+      return status.missingCriteria?.length
+        ? `I explained what is still required for verification: ${status.missingCriteria.join(", ")}.`
+        : "I explained the verification requirements. Check my_onboarding_status for current details.";
+    case "club_role_pending":
+      if (status.paidClubMember === true) return `Payment is recorded but the Discord club role is missing. ${help}`;
+      if (status.paidClubMember === false) return `They have the Discord club role but no matching payment is recorded. ${help}`;
+      return help;
+    case "become_club_member":
+      return `They are already verified. I mentioned the fee and DZR Coach as a membership benefit. ${help}`;
+    case "connect_intervals":
+      return `They are already a club member. Connecting training data is optional. ${help}`;
+  }
+}
+
 // A reminder's lastAt and the shared lastBotDmAt are written before delivery.
 async function onboardingContext(db, discordId, maxAgeMs, getStatus, now = Date.now()) {
   try {
@@ -45,15 +71,11 @@ async function onboardingContext(db, discordId, maxAgeMs, getStatus, now = Date.
     const status = await getStatus();
     if (status?.nextStep !== latest.step) return null;
 
-    const topic = latest.step.startsWith("link_zwift_id_")
-      ? "I asked for their Zwift name or ID to link their profile. A reply giving a name (including club tags or alternative spellings) implies a request to search via my_zwiftid with searchterm. A numeric ID implies my_zwiftid with zwiftid. Neither requires clarification. Rider selection and profile confirmation still apply."
-      : `I sent guidance on this step: ${ONBOARDING_STEP_HELP[latest.step]}`;
-    const criteria = latest.step === "meet_verification" && status.missingCriteria?.length
-      ? ` missingCriteria: ${status.missingCriteria.join(", ")}.`
-      : "";
+    const topic = onboardingTopic(status);
+    if (!topic) return null;
     return {
       role: "assistant",
-      content: `[Onboarding background, ${new Date(latest.at).toISOString()}] ${topic}${criteria} Their current request takes priority. Handle unrelated questions normally.`,
+      content: `[Onboarding background, ${new Date(latest.at).toISOString()}] Their current request takes priority. Handle unrelated questions normally. ${topic}`,
     };
   } catch (error) {
     console.warn("Onboarding context unavailable:", error?.message || error);
