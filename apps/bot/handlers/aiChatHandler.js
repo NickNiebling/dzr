@@ -26,6 +26,7 @@ const {
   unmetToolOutput,
   recentConversation,
 } = require("../services/toolFulfillment");
+const { onboardingContext } = require("../services/onboardingContext");
 const { trimConversation } = require("../services/conversationTrim");
 const { discordMessageText, addRepliedMessage } = require("../services/replyContext");
 const { fromDiscordMessage, dmRecordsToHistory, stripSentStamp, DM_READBACK_MAX_AGE_MS } = require("../services/dmHistory");
@@ -2868,6 +2869,7 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
     // Get or create conversation history
     let conversation = userConversations.get(conversationKey);
 
+    let onboarding = null;
     if (!conversation) {
       conversation = [
         {
@@ -2879,6 +2881,9 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
       // DM. Reading them back gives the coach that context without DZR storing anything.
       if (isCoachSession) {
         conversation.push(...(await readRecentDm(message, { stampContent: true })));
+      } else if (message.channel.type === ChannelType.DM) {
+        onboarding = await onboardingContext(db, message.author.id, CONVERSATION_TIMEOUT,
+          () => getOnboardingStatus(client, message.author.id));
       }
     } else {
       conversation[0] = {
@@ -2926,8 +2931,9 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
         await replyAndTag(text, { fromModel: coachTurn.fromModel });
       }
     } else {
+      // Both the assistant and fulfillment read this input. Keep the summary out of saved history.
       const clubTurn = await runClubResponsesTurn({
-        conversation,
+        conversation: onboarding ? [onboarding, ...conversation] : conversation,
         instructions: systemPrompt,
         activeTools,
         message,

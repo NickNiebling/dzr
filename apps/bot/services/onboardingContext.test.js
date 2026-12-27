@@ -1,0 +1,84 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { fakeDb } = require("./announcer/testDb");
+const { COLLECTION } = require("./onboardingDm");
+const { onboardingContext } = require("./onboardingContext");
+const { visibleMessagesToInput, createStatelessResponse } = require("./coachLlm");
+const { recentConversation, fulfillmentUserContent, FULFILLMENT_INSTRUCTIONS, parseFulfillment } = require("./toolFulfillment");
+
+const minute = 60000;
+const now = Date.parse("2026-10-29T11:06:00Z");
+const step = "link_zwift_id_channel";
+const sentAt = new Date(now - 6 * minute);
+
+function load(doc, getStatus = () => ({ nextStep: step })) {
+  const db = fakeDb();
+  if (doc) db.docs.set(`${COLLECTION}/42`, doc);
+  return onboardingContext(db, "42", 30 * minute, getStatus, now);
+}
+
+test("only delivered, fresh steps trigger a status lookup", async () => {
+  let reads = 0;
+  for (const doc of [
+    undefined,
+    { lastBotDmAt: sentAt, reminders: { [step]: { lastAt: sentAt } } },
+    { steps: { [step]: { dmFailedAt: sentAt } } },
+    { steps: { [step]: { sentAt: now - 30 * minute } } },
+  ]) {
+    assert.equal(await load(doc, () => { reads++; }), null);
+  }
+  assert.equal(reads, 0);
+});
+
+test("use the newest delivery only if still current, tolerate unavailable metadata", async () => {
+  const doc = {
+    steps: { [step]: { sentAt } },
+    reminders: { connect_intervals: { sentAt: { toMillis: () => now } } },
+  };
+  assert.equal(await load(doc), null);
+  assert.match((await load(doc, () => ({ nextStep: "connect_intervals" }))).content, /connect intervals/);
+  assert.equal(await load(doc, () => ({ nextStep: "done" })), null);
+  const unavailable = () => { throw new Error("offline"); };
+  assert.equal(await load(doc, unavailable), null);
+  assert.equal(await onboardingContext({ collection: unavailable }, "42", 30 * minute, unavailable), null);
+});
+
+for (const [userText, args, expected] of [
+  ["Mads Jensen", { searchterm: "Mads Jensen" }, true],
+  ["Mads Jensen [DZR]", { searchterm: "Mads Jensen" }, true],
+  ["M. Jensen eller Mads Jensen", { searchterm: "Mads Jensen" }, true],
+  ["1234567", { zwiftid: "1234567" }, true],
+  ["What is the membership fee?", { searchterm: "membership fee" }, false],
+]) {
+  test(`Zwift request six minutes ago reaches fulfillment for: ${userText}`, async () => {
+    const background = await load({ steps: { [step]: { sentAt } } });
+    const input = visibleMessagesToInput([background, { role: "user", content: userText }]);
+    const content = fulfillmentUserContent({
+      context: recentConversation(input), userText, name: "my_zwiftid", args,
+      description: "Link the member's Zwift ID by number or by searching their name, subject to confirmation.",
+    });
+    assert.ok(content.includes(sentAt.toISOString()));
+    assert.ok(content.includes(`User message:\n${userText}`));
+    assert.match(content, /my_zwiftid with searchterm.*my_zwiftid with zwiftid/);
+    assert.match(content, /current request takes priority/);
+
+    if (process.env.RUN_ONBOARDING_EVAL === "1") {
+      const OpenAI = require("openai");
+      const response = await createStatelessResponse(new OpenAI(), {
+        instructions: FULFILLMENT_INSTRUCTIONS, input: [{ role: "user", content }],
+        tools: [], allowTools: false, model: process.env.CLUB_ASSISTANT_MODEL || "gpt-6-luna",
+      });
+      assert.equal(parseFulfillment(response.text), expected);
+    }
+  });
+}
+
+test("a delivered /join reminder refreshes an older Zwift request", async () => {
+  const nextStep = "link_zwift_id_join";
+  const background = await load({
+    steps: { [nextStep]: { sentAt: now - 60 * minute } },
+    reminders: { [nextStep]: { sentAt, lastAt: now } },
+  }, () => ({ nextStep }));
+  assert.ok(background.content.includes(sentAt.toISOString()));
+  assert.match(background.content, /my_zwiftid/);
+});
