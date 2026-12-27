@@ -900,7 +900,8 @@ const commands = [
     .addStringOption(option => option.setName("tid1").setDescription("Første tidsslot hver dag, fx 19:00-20:00 (udelad for hele dage)")
       .setMaxLength(20))
     .addStringOption(option => option.setName("tid2").setDescription("Andet tidsslot hver dag, fx 20:00-20:30")
-      .setMaxLength(20)),
+      .setMaxLength(20))
+    .addBooleanOption(option => option.setName("erstat").setDescription("Luk ugens nuværende afstemning, og opret en ny")),
   new SlashCommandBuilder()
     .setName("poll_watch")
     .setDescription("Få en privat besked, når en mulighed i en afstemning når et antal stemmer")

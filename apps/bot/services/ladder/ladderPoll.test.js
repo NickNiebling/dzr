@@ -22,6 +22,7 @@ function setup(t, overrides = {}) {
   const tx = {
     get: async ref => ({ data: () => docs.get(ref.id) }),
     set: (ref, data) => docs.set(ref.id, data),
+    update: (ref, data) => Object.assign(docs.get(ref.id), data),
   };
   db.runTransaction = fn => (queue = queue.then(() => fn(tx)));
   db.collection = name => ({
@@ -45,7 +46,7 @@ function setup(t, overrides = {}) {
     commandName: "ladder_poll", guildId, channelId: "other", user: { id: "7" },
     member: { roles: { cache: new Set([roles.holdkaptajn]) }, permissions: new PermissionsBitField(["ViewChannel", "ReadMessageHistory", "SendMessages"]) },
     client: { channels: { fetch: t.mock.fn(async id => id === channel.id ? channel : id === thread.id ? thread : null) } },
-    options: { getString: key => key === "team" ? "DZR" : overrides[key] ?? null, getInteger: key => overrides[key] ?? null },
+    options: { getString: key => key === "team" ? "DZR" : overrides[key] ?? null, getInteger: key => overrides[key] ?? null, getBoolean: key => overrides[key] ?? null },
     isButton: () => false, isAutocomplete: () => false, isCommand: () => true, isStringSelectMenu: () => false,
     deferReply: t.mock.fn(), editReply: t.mock.fn(),
   };
@@ -57,7 +58,7 @@ test("only DZR captains and admins can autocomplete teams with a channel or use 
   const { interaction, channel, reply } = setup(t);
   const command = require("../../commands/slashCommands").find(cmd => cmd.name === "ladder_poll");
   const [team, week, count, ...slots] = command.options;
-  assert.deepEqual(slots.map(o => [o.name, Boolean(o.required)]), [["tid1", false], ["tid2", false]]);
+  assert.deepEqual(slots.map(o => [o.name, Boolean(o.required)]), [["tid1", false], ["tid2", false], ["erstat", false]]);
   assert.ok(team.required && team.autocomplete);
   assert.deepEqual([week.name, week.min_value, week.max_value, count.name, count.min_value], ["uge", 1, 53, "antal", 1]);
   t.mock.method(ladderTeams, "list", async () => [{ name: "DZR", channelId: "10" }, { name: "DZR 2" }]);
@@ -480,3 +481,151 @@ for (const separator of ["-", " – ", " til "]) {
     }
   });
 }
+
+// A thread that pages like Discord, so replaced polls are left out only when `after` is used.
+function setupReplacement(t, overrides) {
+  const context = setup(t, overrides);
+  const { interaction, thread, bot } = context;
+  const messages = [];
+  const nonces = new Map();
+  thread.messages.fetch = async ({ after }) => messages.filter(m => BigInt(m.id) > BigInt(after));
+  thread.send.mock.mockImplementation(async ({ poll, nonce }) => {
+    if (nonces.has(nonce)) return nonces.get(nonce);
+    const id = String(30 + messages.length);
+    const message = { id, author: bot, poll, url: url.replace(/30$/, id) };
+    messages.push(message);
+    nonces.set(nonce, message);
+    return message;
+  });
+  const order = [];
+  const stop = t.mock.method(pollWatcher, "stopReplacedPollWatches", async (_client, links) => { order.push(["stop", ...links]); });
+  interaction.client.rest = { post: t.mock.fn(async route => { order.push(["close", route]); }) };
+  const run = options => {
+    interaction.options.getString = key => ({ team: "DZR", ...options })[key] ?? null;
+    interaction.options.getBoolean = key => options[key] ?? null;
+    return handleLadderPoll(interaction);
+  };
+  return { ...context, messages, order, stop, run, doc: () => [...context.docs.values()][0] };
+}
+const closed = id => ["close", `/channels/20/polls/${id}/expire`];
+
+test("erstat posts new polls in the same thread, then stops the old watches and closes the old polls", async t => {
+  const { run, reply, messages, order, stop, watch, channel, doc, interaction } = setupReplacement(t);
+  await run({ tid1: "19-20", tid2: "20-21" });
+  assert.equal(order.length, 0);
+  const old = messages.map(m => m.url);
+  await run({ tid1: "18-19", erstat: true });
+  assert.equal(channel.threads.create.mock.callCount(), 1);
+  assert.equal(messages.length, 3);
+  assert.match(messages[2].poll.answers[0].text, /18:00-19:00$/);
+  assert.deepEqual(order, [["stop", ...old], closed(30), closed(31)]);
+  assert.deepEqual(stop.mock.calls[0].arguments, [interaction.client, old, [messages[2].url], "7"]);
+  assert.equal(watch.mock.calls.at(-1).arguments[3], messages[2].url);
+  assert.match(reply(), /Afstemning oprettet/);
+  assert.match(reply(), /gamle afstemning er lukket/);
+  assert.deepEqual([doc().status, doc().urls, doc().slots, doc().replaced], ["posted", [messages[2].url], ["18:00-19:00"], []]);
+
+  // Repeating without erstat keeps the new poll, and the same times can be replaced again.
+  await run({ tid1: "18-19" });
+  assert.match(reply(), /findes allerede/);
+  assert.equal(messages.length, 3);
+  await run({ tid1: "18-19", erstat: true });
+  assert.equal(messages.length, 4);
+  assert.deepEqual(order.slice(3), [["stop", messages[2].url], closed(32)]);
+});
+
+test("erstat without an existing poll only creates one", async t => {
+  const { run, messages, order, reply } = setupReplacement(t);
+  await run({ erstat: true });
+  assert.equal(messages.length, 1);
+  assert.equal(order.length, 0);
+  assert.doesNotMatch(reply(), /gamle/);
+});
+
+test("a failed replacement leaves the old poll and its watches until a retry has posted the new one", async t => {
+  const { run, reply, thread, messages, order } = setupReplacement(t);
+  t.mock.method(console, "error", () => {});
+  await run({ tid1: "19-20" });
+  thread.send.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { status: 400 }); });
+  await run({ tid1: "18-19", erstat: true });
+  assert.match(reply(), /blev ikke sendt/);
+  assert.equal(order.length, 0);
+  await run({ tid1: "18-19", erstat: true });
+  assert.equal(messages.length, 2);
+  assert.match(messages[1].poll.answers[0].text, /18:00-19:00$/);
+  assert.deepEqual(order, [["stop", messages[0].url], closed(30)]);
+});
+
+test("a replacement that Discord stored before the bot lost the answer is adopted, not sent twice", async t => {
+  const { run, thread, messages, order, bot } = setupReplacement(t);
+  t.mock.method(console, "error", () => {});
+  await run({ tid1: "19-20" });
+  const readThread = thread.messages.fetch;
+  thread.send.mock.mockImplementationOnce(async ({ poll }) => {
+    messages.push({ id: "31", author: bot, poll, url: url.replace(/30$/, "31") });
+    thread.messages.fetch = async () => { throw new Error("offline"); };
+    throw new Error("timeout");
+  });
+  await run({ tid1: "18-19", erstat: true });
+  assert.equal(order.length, 0);
+  thread.messages.fetch = readThread;
+  await run({ tid1: "18-19", erstat: true });
+  assert.equal(messages.length, 2);
+  assert.deepEqual(order, [["stop", messages[0].url], closed(30)]);
+});
+
+test("cleanup that fails is finished by repeating the command, and a closed or deleted poll counts as done", async t => {
+  const { run, reply, interaction, messages, doc } = setupReplacement(t);
+  t.mock.method(console, "error", () => {});
+  await run({});
+  const { post } = interaction.client.rest;
+  post.mock.mockImplementationOnce(async () => { throw new Error("offline"); });
+  await run({ erstat: true });
+  assert.match(reply(), /måske ikke stoppet/);
+  assert.deepEqual(doc().replaced, [messages[0].url]);
+  post.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { code: 520001 }); });
+  await run({});
+  assert.match(reply(), /gamle afstemning er lukket/);
+  assert.deepEqual(doc().replaced, []);
+  assert.equal(messages.length, 2);
+});
+
+test("overlapping erstat during cleanup finishes the cleanup without posting or losing links", async t => {
+  const { run, reply, interaction, messages, order, doc } = setupReplacement(t);
+  await run({ tid1: "19-20", tid2: "20-21" });
+  const old = messages.map(m => m.url);
+  const { post } = interaction.client.rest;
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  post.mock.mockImplementationOnce(async () => { started.resolve(); await pending.promise; });
+  const first = run({ tid1: "18-19", erstat: true });
+  await started.promise;
+  assert.deepEqual(doc().replaced, old);
+
+  await run({ tid1: "17-18", erstat: true });
+  assert.match(reply(), /ikke oprettet en ny afstemning/);
+  assert.equal(messages.length, 3);
+  assert.deepEqual(doc().replaced, []);
+
+  // The next replacement is posted while the first cleanup is still waiting, and its own cleanup fails.
+  t.mock.method(console, "error", () => {});
+  post.mock.mockImplementationOnce(async () => { throw new Error("offline"); }, post.mock.callCount());
+  await run({ tid1: "17-18", erstat: true });
+  assert.equal(messages.length, 4);
+  pending.resolve();
+  await first;
+  assert.deepEqual(doc().replaced, [messages[2].url]);
+
+  await run({ tid1: "17-18" });
+  assert.deepEqual(order.at(-1), closed(32));
+  assert.deepEqual(doc().replaced, []);
+});
+
+test("cleanup that stops halfway keeps only the poll that is still open", async t => {
+  const { run, interaction, messages, doc } = setupReplacement(t);
+  t.mock.method(console, "error", () => {});
+  await run({ tid1: "19-20", tid2: "20-21" });
+  interaction.client.rest.post.mock.mockImplementationOnce(async () => { throw new Error("offline"); }, 1);
+  await run({ erstat: true });
+  assert.deepEqual(doc().replaced, [messages[1].url]);
+});
