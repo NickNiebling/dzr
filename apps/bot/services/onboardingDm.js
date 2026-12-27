@@ -67,6 +67,8 @@ async function loadOnboardingTexts(db, nowMs = Date.now()) {
 /** One message for the claimed keys: intro first, then the step, then the ask-me line. */
 function buildMessage(keys, status, extras = {}, texts = DEFAULT_TEXTS) {
   if (keys.includes("join")) return renderTemplate(texts.join, { name: extras.name || "der" });
+  // The standalone prompt replaces the intro and still consumes its send-once key.
+  if (keys.includes("link_zwift_id_channel")) return renderTemplate(texts.link_zwift_id_channel);
   const parts = [];
   if (keys.includes("intro")) parts.push(renderTemplate(texts.intro));
   for (const key of keys) {

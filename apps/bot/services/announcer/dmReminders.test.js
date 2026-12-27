@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { LINK_ZWIFT_ID_MESSAGE } = require("../onboardingTexts");
 const { fakeDb } = require("./testDb");
 const { reminderStep, decideReminder, reminderText, noteActivity, takeDue, processDue, runReminderSweep, resetSchedule, REMINDER_STEPS, COLLECTION } = require("./dmReminders");
 const { DEFAULTS } = require("./settings");
@@ -80,6 +81,7 @@ test("a due look sends the reminder with buttons and records it in the shared DM
   advance(11 * MIN);
   const outcomes = await processDue(null, { deps });
   assert.deepEqual(outcomes, [{ id: "42", outcome: "sent:link_zwift_id_channel" }]);
+  assert.equal(sent[0].payload.content, LINK_ZWIFT_ID_MESSAGE);
   const ids = sent[0].payload.components[0].components.map((button) => button.data.custom_id);
   assert.deepEqual(ids, ["annrem:done:link_zwift_id_channel", "annrem:stop:link_zwift_id_channel"]);
   const doc = db.docs.get(`${COLLECTION}/42`);
