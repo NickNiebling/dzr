@@ -9,7 +9,7 @@
  * The DM never mentions their activity.
  *
  * The record is onboarding_dms/{discordId}, shared with the onboarding DMs:
- *   reminders.<step> = { count, lastAt, snoozedAt?, clickedAt?, dmFailedAt?, season? }
+ *   reminders.<step> = { count, lastAt, sentAt?, snoozedAt?, clickedAt?, dmFailedAt?, season? }
  *   lastBotDmAt      the newest DM from the bot of any kind (onboarding, reminder, admin outreach)
  *   companionJoinedAt funnel: first seen in the Companion club after a join_companion reminder
  *   renewedAt        funnel: first seen renewed after a renew_membership reminder that season
@@ -227,7 +227,6 @@ async function maybeRemind(id, { deps, settings, allow = null }) {
   try {
     const user = await deps.fetchUser(id);
     await user.send({ content: reminderText(step, settings, season ?? undefined), components: reminderButtons(step) });
-    return `sent:${step}`;
   } catch (error) {
     if (error?.code === DM_CLOSED) {
       await ref.set({ reminders: { [step]: { dmFailedAt: now } } }, { merge: true });
@@ -236,6 +235,13 @@ async function maybeRemind(id, { deps, settings, allow = null }) {
     console.warn(`DM reminder to ${id} failed:`, error?.message || error);
     return "error";
   }
+  // lastAt is a claim. Only a successful Discord send can supply conversation context.
+  try {
+    await ref.set({ reminders: { [step]: { sentAt: deps.now() } } }, { merge: true });
+  } catch (error) {
+    console.warn("Could not record reminder delivery:", error?.message || error);
+  }
+  return `sent:${step}`;
 }
 
 /** Minute tick: look at members whose delay has passed. */

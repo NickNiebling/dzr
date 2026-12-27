@@ -26,6 +26,7 @@ const {
   unmetToolOutput,
   recentConversation,
 } = require("../services/toolFulfillment");
+const { onboardingContext, describeOnboarding } = require("../services/onboardingContext");
 const { trimConversation } = require("../services/conversationTrim");
 const { discordMessageText, addRepliedMessage } = require("../services/replyContext");
 const { fromDiscordMessage, dmRecordsToHistory, stripSentStamp, DM_READBACK_MAX_AGE_MS } = require("../services/dmHistory");
@@ -137,38 +138,12 @@ const AI_CONFIG = {
 // If we also ask the LLM to "respond with results" afterwards, it often becomes duplicate/noisy.
 const { compactToolResult } = require("../services/toolResult");
 const { prepareZwiftIdConfirmation, sendConfirmation } = require("./zwiftIdMessageHandler");
-const { getOnboardingStatus, LINKS: ONBOARDING_LINKS, ZWIFT_ID_CHANNEL_ID } = require("../services/onboardingStatus");
+const { getOnboardingStatus, LINKS: ONBOARDING_LINKS } = require("../services/onboardingStatus");
 const { getMembershipFacts, feeText, getTeamsLookingForRiders } = require("../services/clubFacts");
 const { recordClubDmTurn, rememberClubDmReply, recordKnowledgeGap, GAP_CATEGORIES } = require("../services/assistantDmStats");
 
 // Bookkeeping tools are never "the action the user asked for", so the fulfillment screen would always reject them.
 const UNSCREENED_TOOLS = new Set(["report_knowledge_gap"]);
-
-// What each onboarding step asks the member to do, for the model to say in its own words.
-const ONBOARDING_STEP_HELP = {
-  link_zwift_id_channel: `Link their Zwift ID: write "zwiftid <their id>" in <#${ZWIFT_ID_CHANNEL_ID}>, use /my_zwiftid, or send the ID in this DM. The bot shows the profile to confirm.`,
-  link_zwift_id_join: `They have paid; finish /join by linking the Zwift ID at ${ONBOARDING_LINKS.joinZwiftId}.`,
-  meet_verification: "Meet the missing verification criteria listed in missingCriteria.",
-  club_role_pending: "Their payment and the club role on Discord do not match yet. It usually syncs shortly; otherwise an admin can help in the help channel. Do not send them to /join again.",
-  become_club_member: `Optional: become a paid club member at ${ONBOARDING_LINKS.join} (call club_overview for the fee).`,
-  connect_intervals: "Use DZR Coach: type /coach in the server to get the intervals.icu connect link.",
-  done: "Nothing left to do. Teams are optional: get_dzr_teams.",
-};
-
-function describeOnboarding(status) {
-  if (!status.inServer) return { inServer: false, nextStep: null, help: "They are not in the DZR Discord server." };
-  return {
-    discordMember: !!status.community,
-    verified: !!status.verified,
-    zwiftIdLinked: !!status.zwiftId,
-    paidClubMember: !!status.paidClubMember,
-    clubRole: status.clubRole,
-    intervalsConnected: !!status.intervalsConnected,
-    missingCriteria: status.missingCriteria || [],
-    nextStep: status.nextStep,
-    help: status.nextStep ? ONBOARDING_STEP_HELP[status.nextStep] : "Verification is being processed; the verified role should arrive shortly.",
-  };
-}
 
 const TOOLS_THAT_REPLY_DIRECTLY = new Set([
   "rider_stats",
@@ -2868,6 +2843,7 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
     // Get or create conversation history
     let conversation = userConversations.get(conversationKey);
 
+    let onboarding = null;
     if (!conversation) {
       conversation = [
         {
@@ -2879,6 +2855,9 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
       // DM. Reading them back gives the coach that context without DZR storing anything.
       if (isCoachSession) {
         conversation.push(...(await readRecentDm(message, { stampContent: true })));
+      } else if (message.channel.type === ChannelType.DM) {
+        onboarding = await onboardingContext(db, message.author.id, CONVERSATION_TIMEOUT,
+          () => getOnboardingStatus(client, message.author.id));
       }
     } else {
       conversation[0] = {
@@ -2926,8 +2905,9 @@ async function runChatTurn(message, client, { coachOnly, stats = null }) {
         await replyAndTag(text, { fromModel: coachTurn.fromModel });
       }
     } else {
+      // Both the assistant and fulfillment read this input. Keep the summary out of saved history.
       const clubTurn = await runClubResponsesTurn({
-        conversation,
+        conversation: onboarding ? [onboarding, ...conversation] : conversation,
         instructions: systemPrompt,
         activeTools,
         message,

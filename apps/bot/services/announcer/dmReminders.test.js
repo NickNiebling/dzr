@@ -89,6 +89,7 @@ test("a due look sends the reminder with buttons and records it in the shared DM
   assert.deepEqual(ids, ["annrem:done:link_zwift_id_channel", "annrem:stop:link_zwift_id_channel"]);
   const doc = db.docs.get(`${COLLECTION}/42`);
   assert.equal(doc.reminders.link_zwift_id_channel.count, 1);
+  assert.deepEqual(doc.reminders.link_zwift_id_channel.sentAt, deps.now());
   assert.ok(doc.lastBotDmAt);
   assert.equal(db.docs.get("bot_state/dm_reminders_daily").count, 1);
 });
@@ -115,6 +116,7 @@ test("closed DMs are recorded so the member is not tried again", async () => {
   assert.deepEqual(await processDue(null, { deps }), [{ id: "7", outcome: "dm_closed" }]);
   const doc = db.docs.get(`${COLLECTION}/7`);
   assert.ok(doc.reminders.link_zwift_id_channel.dmFailedAt);
+  assert.equal(doc.reminders.link_zwift_id_channel.sentAt, undefined);
   assert.equal(decideReminder(doc, "join_companion", NOW.getTime() + 60 * DAY, CFG).reason, "dms_closed");
 });
 
