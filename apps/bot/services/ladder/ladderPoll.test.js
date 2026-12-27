@@ -22,6 +22,7 @@ function setup(t, overrides = {}) {
   const tx = {
     get: async ref => ({ data: () => docs.get(ref.id) }),
     set: (ref, data) => docs.set(ref.id, data),
+    update: (ref, data) => Object.assign(docs.get(ref.id), data),
   };
   db.runTransaction = fn => (queue = queue.then(() => fn(tx)));
   db.collection = name => ({
@@ -587,4 +588,44 @@ test("cleanup that fails is finished by repeating the command, and a closed or d
   assert.match(reply(), /gamle afstemning er lukket/);
   assert.deepEqual(doc().replaced, []);
   assert.equal(messages.length, 2);
+});
+
+test("overlapping erstat during cleanup finishes the cleanup without posting or losing links", async t => {
+  const { run, reply, interaction, messages, order, doc } = setupReplacement(t);
+  await run({ tid1: "19-20", tid2: "20-21" });
+  const old = messages.map(m => m.url);
+  const { post } = interaction.client.rest;
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  post.mock.mockImplementationOnce(async () => { started.resolve(); await pending.promise; });
+  const first = run({ tid1: "18-19", erstat: true });
+  await started.promise;
+  assert.deepEqual(doc().replaced, old);
+
+  await run({ tid1: "17-18", erstat: true });
+  assert.match(reply(), /ikke oprettet en ny afstemning/);
+  assert.equal(messages.length, 3);
+  assert.deepEqual(doc().replaced, []);
+
+  // The next replacement is posted while the first cleanup is still waiting, and its own cleanup fails.
+  t.mock.method(console, "error", () => {});
+  post.mock.mockImplementationOnce(async () => { throw new Error("offline"); }, post.mock.callCount());
+  await run({ tid1: "17-18", erstat: true });
+  assert.equal(messages.length, 4);
+  pending.resolve();
+  await first;
+  assert.deepEqual(doc().replaced, [messages[2].url]);
+
+  await run({ tid1: "17-18" });
+  assert.deepEqual(order.at(-1), closed(32));
+  assert.deepEqual(doc().replaced, []);
+});
+
+test("cleanup that stops halfway keeps only the poll that is still open", async t => {
+  const { run, interaction, messages, doc } = setupReplacement(t);
+  t.mock.method(console, "error", () => {});
+  await run({ tid1: "19-20", tid2: "20-21" });
+  interaction.client.rest.post.mock.mockImplementationOnce(async () => { throw new Error("offline"); }, 1);
+  await run({ erstat: true });
+  assert.deepEqual(doc().replaced, [messages[1].url]);
 });

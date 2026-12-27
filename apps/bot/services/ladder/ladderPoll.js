@@ -155,6 +155,7 @@ const ALREADY_CLOSED = new Set([RESTJSONErrorCodes.PollExpired, RESTJSONErrorCod
 
 // Stops the watches first, so nobody gets an alert from a poll that no longer counts.
 async function retireReplacedPolls(client, ref, replaced, urls, userId) {
+  const retired = [];
   try {
     await pollWatcher.stopReplacedPollWatches(client, replaced, urls, userId);
     for (const url of replaced) {
@@ -162,14 +163,25 @@ async function retireReplacedPolls(client, ref, replaced, urls, userId) {
       await client.rest.post(Routes.expirePoll(channelId, id)).catch(error => {
         if (!ALREADY_CLOSED.has(error.code)) throw error;
       });
+      retired.push(url);
     }
-    await ref.update({ replaced: [] });
-    return true;
   } catch (error) {
-    // The list stays in the document, so repeating the command tries again.
+    // Links that are not retired stay in the document, so repeating the command tries again.
     console.error("[ladder_poll] Could not retire replaced polls:", error);
-    return false;
   }
+  if (retired.length) {
+    try {
+      // Another call can have changed the list since it was read.
+      await ref.firestore.runTransaction(async (tx) => {
+        const current = (await tx.get(ref)).data()?.replaced ?? [];
+        tx.update(ref, { replaced: current.filter(url => !retired.includes(url)) });
+      });
+    } catch (error) {
+      console.error("[ladder_poll] Could not save retired polls:", error);
+      return false;
+    }
+  }
+  return retired.length === replaced.length;
 }
 
 // `replace` posts a new poll for a week that already has one. Without it a repeated call returns the existing poll.
@@ -219,8 +231,10 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
     }
     const posted = saved?.url ? saved.urls ?? [saved.url] : [];
     let replaced = saved?.replaced ?? [];
-    if (posted.length && !replace) {
-      return { duplicate: true, url: saved.url, urls: posted, slots: saved.slots ?? [], ref, replaced };
+    // The previous replacement must be cleaned up before the week can be replaced again.
+    const postponed = replace && replaced.length > 0;
+    if (posted.length && (!replace || postponed)) {
+      return { duplicate: true, postponed, url: saved.url, urls: posted, slots: saved.slots ?? [], ref, replaced };
     }
     const createdAt = saved?.createdAt?.toMillis?.() ?? Number(saved?.createdAt ?? now);
     if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
