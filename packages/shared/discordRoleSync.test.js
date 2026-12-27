@@ -55,6 +55,28 @@ function sync(f, source = 'test') {
   return f.website.syncMemberRoleOnLogin({ userId: f.state.userId, source });
 }
 
+test('a custom member role does not replace community on a new verified grant', async () => {
+  const f = createJoinFixture();
+  f.state.docs.set('system_settings/global', { membership: { memberRoleId: 'custom' } });
+  await sync(f);
+  assert.equal(f.state.roles.has('community'), false);
+  linkZwift(f);
+  await sync(f);
+  await sync(f);
+  assert.deepEqual(f.state.roleCalls.filter(call => call.id === 'community'), [{ id: 'community', present: true }]);
+  assert.equal(f.state.roles.has('custom'), true);
+  assert.equal(f.state.roles.has('verified'), true);
+});
+
+test('website verification skips an existing community role on every sync', async () => {
+  const f = createJoinFixture();
+  f.state.roles.add('community');
+  linkZwift(f);
+  await sync(f);
+  await sync(f);
+  assert.deepEqual(f.state.roleCalls, [{ id: 'verified', present: true }]);
+});
+
 test('join login, payment and Zwift linking produce one Verified transition and announcement', async () => {
   const f = createJoinFixture();
   await f.website.syncAccessRoles(f.state.userId, 'onboarding-discord-login');
