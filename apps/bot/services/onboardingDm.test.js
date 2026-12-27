@@ -73,22 +73,22 @@ function fixture(status, { sendError = null } = {}) {
 
 const unpaidNewcomer = { inServer: true, community: true, verified: false, paidClubMember: false, clubRole: false, nextStep: "link_zwift_id_channel" };
 
-test("community role sends only the Zwift prompt and records both keys", async () => {
+test("community role sends only the Zwift prompt and leaves the intro unclaimed", async () => {
   const f = fixture(unpaidNewcomer);
   const result = await f.run("community");
-  assert.deepEqual(result.keys, ["intro", "link_zwift_id_channel"]);
+  assert.deepEqual(result.keys, ["link_zwift_id_channel"]);
   assert.equal(f.sent.length, 1);
   assert.equal(f.sent[0], [
     "Dit næste skridt er at linke dit Zwift ID. Så bliver du ✅ **Verificeret Medlem** og får adgang til flere funktioner på Discord og hjemmesiden.",
     "Svar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
   ].join("\n\n"));
-  assert.ok(f.steps().intro.sentAt && f.steps().link_zwift_id_channel.sentAt);
-  assert.equal(f.steps().intro.claimingAtMs, null);
+  assert.ok(f.steps().link_zwift_id_channel.sentAt);
+  assert.equal(f.steps().intro, undefined);
 });
 
 test("the custom Zwift prompt also stands alone", () => {
   const texts = { link_zwift_id_channel: "Dit ID?" };
-  assert.equal(buildMessage(["intro", "link_zwift_id_channel"], {}, {}, texts), "Dit ID?");
+  assert.equal(buildMessage(["link_zwift_id_channel"], {}, {}, texts), "Dit ID?");
 });
 
 test("the same step is never sent twice", async () => {
@@ -100,11 +100,11 @@ test("the same step is never sent twice", async () => {
 });
 
 test("intro goes out alone on the community role when the step went out without it", async () => {
-  const f = fixture({ ...unpaidNewcomer, community: false });
+  const f = fixture({ ...unpaidNewcomer, community: false, nextStep: "meet_verification" });
   await f.claimStepOnly();
   const result = await f.run("community");
   assert.deepEqual(result.keys, ["intro"]);
-  assert.doesNotMatch(f.sent.at(-1), /Dit næste skridt/);
+  assert.match(f.sent.at(-1), /Kom godt i gang/);
 });
 
 test("/join without a community role event: the first step DM carries the intro", async () => {
@@ -120,7 +120,9 @@ test("/join order: channel link, then the join link, then connect_intervals", as
   const f = fixture(unpaidNewcomer);
   await f.run("community");
   f.deps.getOnboardingStatus = async () => ({ ...unpaidNewcomer, paidClubMember: true, clubRole: true, nextStep: "link_zwift_id_join" });
-  assert.deepEqual((await f.run("role")).keys, ["link_zwift_id_join"]);
+  assert.deepEqual((await f.run("role")).keys, ["intro", "link_zwift_id_join"]);
+  assert.match(f.sent[1], /Kom godt i gang/);
+  assert.ok(f.steps().intro.sentAt);
   f.deps.getOnboardingStatus = async () => ({ ...unpaidNewcomer, verified: true, paidClubMember: true, clubRole: true, nextStep: "connect_intervals" });
   const last = await f.run("role");
   assert.deepEqual(last.keys, ["connect_intervals"]);
