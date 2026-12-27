@@ -36,7 +36,7 @@ test("use the newest delivery only if still current, tolerate unavailable metada
     reminders: { connect_intervals: { sentAt: { toMillis: () => now } } },
   };
   assert.equal(await load(doc), null);
-  assert.match((await load(doc, () => ({ nextStep: "connect_intervals" }))).content, /connect intervals/);
+  assert.match((await load(doc, () => ({ nextStep: "connect_intervals" }))).content, /\/coach.*intervals\.icu/);
   assert.equal(await load(doc, () => ({ nextStep: "done" })), null);
   const unavailable = () => { throw new Error("offline"); };
   assert.equal(await load(doc, unavailable), null);
@@ -81,4 +81,18 @@ test("a delivered /join reminder refreshes an older Zwift request", async () => 
   }, () => ({ nextStep }));
   assert.ok(background.content.includes(sentAt.toISOString()));
   assert.match(background.content, /my_zwiftid/);
+});
+
+test("other steps explain the current guidance without suggesting a Zwift lookup", async () => {
+  for (const [nextStep, expected] of [
+    ["meet_verification", /verification criteria.*missingCriteria: Account age/],
+    ["club_role_pending", /payment and the club role.*syncs/],
+    ["become_club_member", /paid club member.*club_overview/],
+  ]) {
+    const status = { nextStep, missingCriteria: ["Account age"] };
+    const background = await load({ steps: { [nextStep]: { sentAt } } }, () => status);
+    assert.match(background.content, expected);
+    assert.doesNotMatch(background.content, /my_zwiftid/);
+    if (nextStep !== "meet_verification") assert.doesNotMatch(background.content, /Account age/);
+  }
 });
