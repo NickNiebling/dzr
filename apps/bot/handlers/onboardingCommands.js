@@ -2,7 +2,7 @@ const { getWelcomeMessage, processMessageContent } = require("../services/conten
 const config = require("../config/config");
 const shared = require("../constants.json");
 const { getOnboardingStatus, getClubRoleId } = require("../services/onboardingStatus");
-const { buildMessage, loadOnboardingTexts, STEP_KEYS, DM_HINTS, COLLECTION } = require("../services/onboardingDm");
+const { buildMessage, loadOnboardingTexts, wantedKeys, DM_HINTS, COLLECTION } = require("../services/onboardingDm");
 const { getMembershipFacts, feeText, getTeamsLookingForRiders } = require("../services/clubFacts");
 
 const ROLES = shared.discord.roles;
@@ -52,6 +52,12 @@ async function publicLine(interaction, preset) {
   return messages.map((msg) => processMessageContent(msg.content, previewVariables(interaction, roleId))).join("\n\n") || null;
 }
 
+async function previewDm(preset, userId) {
+  const trigger = preset === "join" ? "join" : preset === "fresh_unpaid" ? "community" : "role";
+  const status = trigger === "join" ? null : await getOnboardingStatus(null, userId, { preset });
+  return { status, keys: wantedKeys(trigger, status) };
+}
+
 /**
  * /onboarding_preview: send yourself the DM a member in the given status would get, and show the
  * public line. Uses the real templates and live fees/teams, and writes nothing.
@@ -63,16 +69,7 @@ async function handleOnboardingPreview(interaction) {
   }
   const preset = interaction.options.getString("as_status");
   try {
-    let keys;
-    let status = null;
-    if (preset === "join") {
-      keys = ["join"];
-    } else {
-      status = await getOnboardingStatus(null, interaction.user.id, { preset });
-      keys = STEP_KEYS.has(status.nextStep) ? [status.nextStep] : [];
-      if (preset === "fresh_unpaid") keys.unshift("intro");
-    }
-
+    const { status, keys } = await previewDm(preset, interaction.user.id);
     const line = await publicLine(interaction, preset).catch(() => null);
     const publicText = line ? `**Offentlig linje:**\n${line}` : "_Ingen offentlig linje konfigureret._";
 
@@ -119,4 +116,4 @@ async function handleOnboardingReset(interaction) {
   }
 }
 
-module.exports = { handleOnboardingPreview, handleOnboardingReset };
+module.exports = { previewDm, handleOnboardingPreview, handleOnboardingReset };

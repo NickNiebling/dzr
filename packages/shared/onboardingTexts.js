@@ -43,10 +43,9 @@ function defaultOnboardingTexts({ siteOrigin, channels }) {
       "• DZR-kittet i Zwift får du ved at gennemføre et DZR-event med kittet som præmie – spørg mig hvilke.",
     ].join("\n"),
     link_zwift_id_channel: [
-      "**Næste skridt: link dit Zwift ID** → så bliver du ✅ Verificeret Medlem og får adgang til members-zone på hjemmesiden og bot-kommandoerne.",
-      `Skriv \`zwiftid 1234567\` (dit eget ID) i <#${channels.zwiftId}>, brug \`/my_zwiftid\` – eller send det bare til mig her. Jeg viser dig profilen, så du kan bekræfte, at det er dig.`,
-      "Kender du ikke dit ID? Skriv dit navn, som det står på Zwift/ZwiftPower, til mig her – så finder jeg dig.",
-    ].join("\n"),
+      "Dit næste skridt er at linke dit Zwift ID. Så bliver du ✅ **Verificeret Medlem** og får adgang til flere funktioner på Discord og hjemmesiden.",
+      "Svar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
+    ].join("\n\n"),
     link_zwift_id_join: [
       "**Tak for din betaling! Sidste skridt: link dit Zwift ID**",
       `Gør det her: ${site}/join/zwift-id – så er du både ⭐ Klub Medlem og ✅ Verificeret Medlem.`,

@@ -67,6 +67,7 @@ async function loadOnboardingTexts(db, nowMs = Date.now()) {
 /** One message for the claimed keys: intro first, then the step, then the ask-me line. */
 function buildMessage(keys, status, extras = {}, texts = DEFAULT_TEXTS) {
   if (keys.includes("join")) return renderTemplate(texts.join, { name: extras.name || "der" });
+  if (keys.includes("link_zwift_id_channel")) return renderTemplate(texts.link_zwift_id_channel);
   const parts = [];
   if (keys.includes("intro")) parts.push(renderTemplate(texts.intro));
   for (const key of keys) {
@@ -86,7 +87,9 @@ function buildMessage(keys, status, extras = {}, texts = DEFAULT_TEXTS) {
 function wantedKeys(trigger, status) {
   if (trigger === "join") return ["join"];
   const step = STEP_KEYS.has(status?.nextStep) ? status.nextStep : null;
-  // The intro rides along with the first step DM, whatever role triggered it: members who come
+  // Leave the intro available for the next step after the standalone Zwift prompt.
+  if (step === "link_zwift_id_channel") return [step];
+  // The intro rides along with the first eligible step DM: members who come
   // through /join are added to the server without the community role, so that event never fires.
   // Claiming drops it once it has been sent.
   const keys = trigger === "community" || step ? ["intro"] : [];
