@@ -10,12 +10,6 @@
 
 const MAX_ONBOARDING_CHARS = 1800;
 
-const LINK_ZWIFT_ID_MESSAGE = [
-  "👋 Hej!",
-  "Link dit Zwift ID for at blive ✅ **Verificeret Medlem** og få adgang til flere funktioner på Discord og hjemmesiden.",
-  "Svar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
-].join("\n\n");
-
 const ONBOARDING_TEXT_SPECS = {
   join: { label: "Welcome DM (on joining the server)", placeholders: { name: "The member's display name" } },
   intro: { label: "Server intro (sent with the first step)", placeholders: {} },
@@ -48,7 +42,10 @@ function defaultOnboardingTexts({ siteOrigin, channels }) {
       `• <#${channels.help}> – få hjælp`,
       "• DZR-kittet i Zwift får du ved at gennemføre et DZR-event med kittet som præmie – spørg mig hvilke.",
     ].join("\n"),
-    link_zwift_id_channel: LINK_ZWIFT_ID_MESSAGE,
+    link_zwift_id_channel: [
+      "Dit næste skridt er at linke dit Zwift ID. Så bliver du ✅ **Verificeret Medlem** og får adgang til flere funktioner på Discord og hjemmesiden.",
+      "Svar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
+    ].join("\n\n"),
     link_zwift_id_join: [
       "**Tak for din betaling! Sidste skridt: link dit Zwift ID**",
       `Gør det her: ${site}/join/zwift-id – så er du både ⭐ Klub Medlem og ✅ Verificeret Medlem.`,
@@ -109,4 +106,4 @@ function renderTemplate(template, vars = {}) {
   return lines.join("\n").trim();
 }
 
-module.exports = { LINK_ZWIFT_ID_MESSAGE, MAX_ONBOARDING_CHARS, ONBOARDING_TEXT_SPECS, defaultOnboardingTexts, resolveOnboardingTexts, renderTemplate };
+module.exports = { MAX_ONBOARDING_CHARS, ONBOARDING_TEXT_SPECS, defaultOnboardingTexts, resolveOnboardingTexts, renderTemplate };

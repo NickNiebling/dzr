@@ -78,7 +78,10 @@ test("community role sends only the Zwift prompt and records both keys", async (
   const result = await f.run("community");
   assert.deepEqual(result.keys, ["intro", "link_zwift_id_channel"]);
   assert.equal(f.sent.length, 1);
-  assert.equal(f.sent[0], "👋 Hej!\n\nLink dit Zwift ID for at blive ✅ **Verificeret Medlem** og få adgang til flere funktioner på Discord og hjemmesiden.\n\nSvar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.");
+  assert.equal(f.sent[0], [
+    "Dit næste skridt er at linke dit Zwift ID. Så bliver du ✅ **Verificeret Medlem** og får adgang til flere funktioner på Discord og hjemmesiden.",
+    "Svar blot med dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
+  ].join("\n\n"));
   assert.ok(f.steps().intro.sentAt && f.steps().link_zwift_id_channel.sentAt);
   assert.equal(f.steps().intro.claimingAtMs, null);
 });
@@ -101,7 +104,7 @@ test("intro goes out alone on the community role when the step went out without 
   await f.claimStepOnly();
   const result = await f.run("community");
   assert.deepEqual(result.keys, ["intro"]);
-  assert.doesNotMatch(f.sent.at(-1), /Link dit Zwift ID/);
+  assert.doesNotMatch(f.sent.at(-1), /Dit næste skridt/);
 });
 
 test("/join without a community role event: the first step DM carries the intro", async () => {

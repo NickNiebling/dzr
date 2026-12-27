@@ -12,7 +12,6 @@ export type OnboardingTextKey =
 
 export type OnboardingLinks = { siteOrigin: string; channels: Record<string, string> }
 
-export const LINK_ZWIFT_ID_MESSAGE: string;
 export const MAX_ONBOARDING_CHARS: number
 
 export const ONBOARDING_TEXT_SPECS: Record<OnboardingTextKey, { label: string; placeholders: Record<string, string> }>

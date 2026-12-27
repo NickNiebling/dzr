@@ -6,8 +6,6 @@
 //
 // {year} in any text, the admin's included, becomes the membership year being renewed.
 
-const { LINK_ZWIFT_ID_MESSAGE } = require("./onboardingTexts");
-
 const MAX_REMINDER_CHARS = 1800;
 
 const REMINDER_STEP_LABELS = {
@@ -29,7 +27,11 @@ function defaultReminderTexts({ siteOrigin }) {
   const site = String(siteOrigin || "").replace(/\/+$/, "");
   const wrap = (...lines) => [INTRO, lines.join("\n"), OUTRO].join("\n\n");
   return {
-    link_zwift_id_channel: LINK_ZWIFT_ID_MESSAGE,
+    link_zwift_id_channel: [
+      "👋 Hej!",
+      "Har du tid til at linke dit Zwift ID nu? Så bliver du ✅ **Verificeret Medlem** og får adgang til flere funktioner på Discord og hjemmesiden.",
+      "Send mig dit **Zwift ID eller dit Zwift-navn** her i chatten, så hjælper jeg dig videre.",
+    ].join("\n\n"),
     link_zwift_id_join: wrap(
       "**Du mangler stadig at linke dit Zwift ID**",
       `Gør det her: ${site}/join/zwift-id – så er du både ⭐ Klub Medlem og ✅ Verificeret Medlem.`,
