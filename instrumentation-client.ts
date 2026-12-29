@@ -1,3 +1,4 @@
+import { withSessionRetry } from "./packages/shared/sessionFetch"
 import { sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
 import { isObscuraRejection, prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
@@ -39,3 +40,5 @@ client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {
     recordFetchFailure(hint.data, crumb.data?.url, location.origin, navigator.onLine, document.visibilityState)
   }
 })
+
+window.fetch = withSessionRetry(window.fetch.bind(window))
