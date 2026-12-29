@@ -66,3 +66,42 @@ test("session retry leaves successful reads, updates and unrelated requests alon
     assert.equal(request.mock.callCount(), 1);
   }
 });
+
+test("session diagnostics pair both responses without exposing headers or bodies", async t => {
+  const report = t.mock.fn();
+  const responses = [
+    new Response("private", { status: 503, headers: { "content-type": "Text/HTML; token=secret" } }),
+    Response.json({ user: "private" }),
+    Response.json({}),
+  ];
+  const fetchSession = withSessionRetry(async () => responses.shift(), report);
+  assert.deepEqual(await (await fetchSession("/api/auth/session")).json(), { user: "private" });
+  await fetchSession("/api/auth/session");
+  assert.equal(report.mock.callCount(), 1);
+  assert.deepEqual(report.mock.calls[0].arguments, [{
+    status: 503, content_type: "text/html", redirected: false, result: "invalid_json",
+    retry: "valid_json", retry_status: 200, retry_content_type: "application/json", retry_redirected: false,
+  }]);
+});
+
+test("session diagnostics distinguish redirects, bad retries and transport errors", async t => {
+  const report = t.mock.fn();
+  const redirect = new Response("bad", { headers: { "content-type": "private/value" } });
+  Object.defineProperty(redirect, "redirected", { value: true });
+  const responses = [redirect, new Response("bad"), new Response("bad"), new Response("bad")];
+  const failure = new TypeError("private");
+  const fetchSession = withSessionRetry(async () => {
+    if (!responses.length) throw failure;
+    return responses.shift();
+  }, report);
+  const url = "/api/auth/session";
+  assert.equal(await fetchSession(url), redirect);
+  await fetchSession(url);
+  await assert.rejects(fetchSession(url), error => error === failure);
+  const records = report.mock.calls.map(call => call.arguments[0]);
+  assert.deepEqual(records[0], {
+    status: 200, content_type: "other", redirected: true, result: "invalid_json", retry: "not_attempted",
+  });
+  assert.deepEqual(records.map(record => record.retry), ["not_attempted", "invalid_json", "fetch_error"]);
+  assert.ok(!JSON.stringify(records).includes("private"));
+});

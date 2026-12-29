@@ -41,4 +41,6 @@ client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {
   }
 })
 
-window.fetch = withSessionRetry(window.fetch.bind(window))
+window.fetch = withSessionRetry(window.fetch.bind(window), attributes => {
+  Sentry.metrics.count('auth.session.response_failure', 1, { attributes })
+})
