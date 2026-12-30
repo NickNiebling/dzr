@@ -4,7 +4,7 @@ const { ChannelType, MessageFlags, PermissionsBitField } = require("discord.js")
 const { discord: { roles } } = require("../../constants.json");
 const { discord: { guildId } } = require("../../config/config");
 const ladderTeams = require("./ladderTeams");
-const { createLadderPoll, parseSlot } = require("./ladderPoll");
+const { createLadderPoll, parseSlot, buildPoll } = require("./ladderPoll");
 const pollWatcher = require("../pollWatcher");
 
 // The interaction router also imports image rendering and Firebase at startup.
@@ -336,6 +336,16 @@ test("only a confirmed missing role triggers fallback after a lookup", async t =
   assert.equal(thread.send.mock.calls[0].arguments[0].content, "@everyone");
 });
 
+test("only ten actual times require a reaction to decline", () => {
+  const times = Array.from({ length: 10 }, (_, i) => `Tid ${i + 1}`);
+  const nine = buildPoll("Hvornår?", times.slice(0, 9));
+  assert.deepEqual(nine.answers, [...times.slice(0, 9), "Kan ikke"]);
+  assert.equal(nine.content, undefined);
+  const ten = buildPoll("Hvornår?", times);
+  assert.deepEqual(ten.answers, times);
+  assert.match(ten.content, /👎/);
+});
+
 test("two slots split the week into two watched polls within Discord's limits", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-22T12:00:00Z") });
   const { interaction, reply, thread, bot, watch, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
@@ -344,19 +354,19 @@ test("two slots split the week into two watched polls within Discord's limits", 
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
   const [start, followup] = thread.send.mock.calls.map(call => call.arguments[0]);
-  assert.equal(start.content, "@everyone");
+  assert.match(start.content, /^@everyone\nReagér med 👎 .*hvis du ikke kan/);
   assert.deepEqual(start.allowedMentions, { parse: ["everyone"] });
   assert.equal(followup.content, undefined);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
   assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [
     "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
-    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Springer over",
+    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Kan ikke",
   ]);
   assert.ok([...first, ...second].every(text => text.length <= 55));
   const nonces = thread.send.mock.calls.map(c => c.arguments[0].nonce);
   assert.equal(new Set(nonces).size, 2);
-  assert.deepEqual(watch.mock.calls.map(c => [c.arguments[3], c.arguments[5]]), messages.map(m => [m.url, "Springer over"]));
+  assert.deepEqual(watch.mock.calls.map(c => [c.arguments[3], c.arguments[5]]), [[messages[0].url, null], [messages[1].url, "Kan ikke"]]);
   assert.ok(messages.every(m => reply().includes(m.url)));
 
   // Repeating the command finds both polls and says so when the times differ.
@@ -551,7 +561,8 @@ test("erstat posts new polls in the same thread, then stops the old watches and 
   await run({ tid1: "18-19", erstat: true });
   assert.equal(messages.length, 4);
   const sent = thread.send.mock.calls.map(call => call.arguments[0]);
-  assert.deepEqual(sent.map(m => m.content), ["<@&123>", undefined, "<@&123>", "<@&123>"]);
+  assert.match(sent[0].content, /^<@&123>\nReagér med 👎/);
+  assert.deepEqual(sent.slice(1).map(m => m.content), [undefined, "<@&123>", "<@&123>"]);
   assert.deepEqual(sent[0].allowedMentions, { parse: [], roles: ["123"] });
   assert.deepEqual(order.slice(3), [["stop", messages[2].url], closed(32)]);
 });
