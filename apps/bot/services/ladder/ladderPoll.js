@@ -123,9 +123,9 @@ async function sendOrRecoverPoll(thread, { botId, roleId, number, index, questio
   let sent;
   try {
     sent = await thread.send({
-      ...(roleId && index === 0 && {
-        content: `<@&${roleId}>`,
-        allowedMentions: { parse: [], roles: [roleId] },
+      ...(index === 0 && {
+        content: roleId ? `<@&${roleId}>` : "@everyone",
+        allowedMentions: roleId ? { parse: [], roles: [roleId] } : { parse: ["everyone"] },
       }),
       nonce: index ? thread.id + "-" + index : thread.id, enforceNonce: true,
       poll: {
@@ -175,6 +175,8 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     return { error: "Jeg mangler rettigheder til at læse, oprette tråde eller sende afstemninger i holdets kanal." };
   }
 
+  // Temporary fallback for legacy links and deleted roles. Propagate lookup failures.
+  const role = team.roleId ? await channel.guild.roles.fetch(team.roleId) : null;
   const number = String(target.week).padStart(2, "0");
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
@@ -236,7 +238,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
-        const delivery = await sendOrRecoverPoll(thread, { botId, roleId: team.roleId, number, index, question, answers, matches });
+        const delivery = await sendOrRecoverPoll(thread, { botId, roleId: role?.id, number, index, question, answers, matches });
         if (delivery.missing) {
           if (expired()) return timedOut;
           // New times are allowed only when no part of the poll was posted.

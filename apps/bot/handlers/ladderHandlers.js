@@ -237,16 +237,18 @@ async function handleLadderLink(interaction) {
 
     const optaktMin = interaction.options.getInteger("minutes");
     const role = interaction.options.getRole("role");
-    if (role && (!canManage || role.id === interaction.guildId)) {
-      await interaction.editReply({ content: canManage
-        ? "Vælg en holdrolle i stedet for @everyone."
-        : "Kun administratorer kan tilknytte en holdrolle." });
+    if (!role || role.id === interaction.guildId) {
+      await interaction.editReply({ content: "Vælg en holdrolle til /ladder_poll. @everyone kan ikke vælges." });
       return;
     }
-    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage, role?.id);
+    if (!canManage && !role.mentionable) {
+      await interaction.editReply({ content: "Kun administratorer kan tilknytte en beskyttet rolle." });
+      return;
+    }
+    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage, role.id);
     if (error) {
       const messages = {
-        admin_required: "Kun administratorer kan ændre kanal eller optakttid for et eksisterende Ladder-hold.",
+        admin_required: "Kun administratorer kan ændre kanal, rolle eller optakttid for et eksisterende Ladder-hold.",
         channel_taken: "Kanalen er allerede tilknyttet et andet Ladder-hold.",
         team_limit: `Der kan højst tilføjes ${ladderTeams.MAX_TEAMS} hold. En administrator kan fjerne et hold.`,
       };

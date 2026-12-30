@@ -36,7 +36,7 @@ async function link(teamName, channelId, optaktMin, canManage = false, roleId) {
   const linkedChannelId = channelId ? String(channelId) : existing?.channelId;
 
   if (existing && !canManage) {
-    if (linkedChannelId !== existing.channelId || (optaktMin != null && optaktMin !== existing.previewMinutes)) {
+    if ((roleId && roleId !== existing.roleId) || linkedChannelId !== existing.channelId || (optaktMin != null && optaktMin !== existing.previewMinutes)) {
       return { error: "admin_required" };
     }
     return { team: toTeam(existing) };
@@ -53,7 +53,7 @@ async function link(teamName, channelId, optaktMin, canManage = false, roleId) {
       }
     }
   }
-  if (roleId && canManage) team.roleId = roleId;
+  if (roleId) team.roleId = roleId;
   if (optaktMin != null) team.previewMinutes = optaktMin;
   teams[teamKey] = team;
   store.persist();

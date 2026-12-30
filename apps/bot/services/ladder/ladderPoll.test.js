@@ -322,9 +322,22 @@ test("one slot gives one dated poll", async t => {
   ]);
 });
 
-test("only the first poll mentions the linked role", async t => {
-  const { interaction, team, thread, bot } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
+test("only a confirmed missing role triggers fallback after a lookup", async t => {
+  const { interaction, team, thread, channel } = setup(t);
   team.roleId = "123";
+  channel.guild.roles = { fetch: async () => { throw new Error("offline"); } };
+  await assert.rejects(createLadderPoll(interaction.client, team.name), /offline/);
+  assert.equal(thread.send.mock.callCount(), 0);
+
+  channel.guild.roles.fetch = async () => null;
+  await createLadderPoll(interaction.client, team.name);
+  assert.equal(thread.send.mock.calls[0].arguments[0].content, "@everyone");
+});
+
+test("only the first poll mentions the linked role", async t => {
+  const { interaction, team, thread, bot, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
+  team.roleId = "123";
+  channel.guild.roles = { fetch: async id => ({ id }) };
   storePolls(thread, bot);
   await handleLadderPoll(interaction);
   const [first, second] = thread.send.mock.calls.map(call => call.arguments[0]);
@@ -340,6 +353,10 @@ test("two slots split the week into two watched polls within Discord's limits", 
   await handleLadderPoll(interaction);
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
+  const [start, followup] = thread.send.mock.calls.map(call => call.arguments[0]);
+  assert.equal(start.content, "@everyone");
+  assert.deepEqual(start.allowedMentions, { parse: ["everyone"] });
+  assert.equal(followup.content, undefined);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
   assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [

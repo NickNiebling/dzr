@@ -12,7 +12,7 @@ const fakeDb = {
 require.cache[firebasePath] = { id: firebasePath, filename: firebasePath, loaded: true, exports: { db: fakeDb } };
 
 async function runLink(teamName, channelId, {
-  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false, role = null,
+  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false, role = { id: "123", mentionable: true },
 } = {}) {
   let reply;
   await handleLadderLink({
@@ -31,16 +31,17 @@ async function runLink(teamName, channelId, {
   return reply.content;
 }
 
-test("only admins can assign a poll role and relinking preserves it", async () => {
+test("links require a team role and only admins can assign protected roles", async () => {
   const name = "Role test";
   const channel = "911";
   const role = { id: "912" };
   assert.match(await runLink(name, channel, { role }), /administrator/);
   assert.match(await runLink(name, channel, { admin: true, role: { id: config.discord.guildId } }), /everyone/);
   assert.equal(await ladderTeams.getTeam(name), null);
-  await runLink(name, channel);
+  assert.match(await runLink(name, channel, { admin: true, role: null }), /holdrolle/);
+  await ladderTeams.link(name, channel);
   assert.match(await runLink(name, channel, { admin: true, role }), /<@&912>/);
-  await runLink(name, channel, { admin: true, minutes: 45 });
+  assert.match(await runLink(name, channel), /administrator/);
   assert.equal((await ladderTeams.getTeam(name)).roleId, role.id);
   await ladderTeams.unlink(name);
 });
@@ -52,7 +53,7 @@ test("a member can link a new team with an optakt time from a thread", async () 
 
   const reply = await runLink(teamName, threadId, { parentId, minutes: 45 });
 
-  assert.deepEqual(await ladderTeams.findByChannel(parentId), { name: teamName, channelId: parentId, optaktMin: 45 });
+  assert.deepEqual(await ladderTeams.findByChannel(parentId), { name: teamName, channelId: parentId, roleId: "123", optaktMin: 45 });
   assert.equal(await ladderTeams.findByChannel(threadId), null);
   assert.match(reply, /Chonky Chaser er tilknyttet <#200000000000000000>\./);
   assert.match(reply, /Optakt: 45 min før start\./);
@@ -62,7 +63,7 @@ test("a member can confirm an existing link but cannot change or remove it", asy
   const teamName = "Chonky Complainers";
   const channelId = "300000000000000000";
   const otherChannelId = "400000000000000000";
-  await ladderTeams.link(teamName, channelId, 45);
+  await ladderTeams.link(teamName, channelId, 45, false, "123");
 
   for (const minutes of [null, 45]) {
     assert.match(await runLink(teamName, channelId, { minutes }), /Optakt: 45 min før start\./);
@@ -71,7 +72,7 @@ test("a member can confirm an existing link but cannot change or remove it", asy
   assert.match(await runLink(teamName, channelId, { minutes: 30 }), /administrator/i);
   assert.match(await runLink(teamName, channelId, { remove: true }), /administrator/i);
 
-  assert.deepEqual(await ladderTeams.getTeam(teamName), { name: teamName, channelId, optaktMin: 45 });
+  assert.deepEqual(await ladderTeams.getTeam(teamName), { name: teamName, channelId, roleId: "123", optaktMin: 45 });
   assert.equal(await ladderTeams.findByChannel(otherChannelId), null);
 });
 
@@ -102,7 +103,7 @@ test("an admin can change a link and its optakt time, then remove the team", asy
 
   const update = await runLink(teamName, channelId, { admin: true, minutes: 90 });
   assert.match(update, /Optakt: 90 min før start\./);
-  assert.deepEqual(await ladderTeams.findByChannel(channelId), { name: teamName, channelId, optaktMin: 90 });
+  assert.deepEqual(await ladderTeams.findByChannel(channelId), { name: teamName, channelId, roleId: "123", optaktMin: 90 });
   assert.equal(await ladderTeams.findByChannel(previousChannel), null);
   assert.equal((await ladderTeams.getTeam("DZR Racing 2")).channelId, undefined);
 

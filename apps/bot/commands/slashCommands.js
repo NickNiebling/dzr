@@ -809,7 +809,7 @@ const commands = [
         .setRequired(true)
     )
     .addRoleOption(option =>
-      option.setName("role").setDescription("Holdrolle der tagges ved /ladder_poll (kun administratorer)")
+      option.setName("role").setDescription("Holdrolle der tagges ved /ladder_poll").setRequired(true)
     )
     .addBooleanOption(option =>
       option
