@@ -62,12 +62,12 @@ test("captains can manage the entire link including protected roles", async () =
   assert.equal(await ladderTeams.getTeam(name), null);
 });
 
-test("a member can link a new team with an optakt time from a thread", async () => {
+test("a captain can link a new team with an optakt time from a thread", async () => {
   const teamName = "Chonky Chaser";
   const threadId = "100000000000000000";
   const parentId = "200000000000000000";
 
-  const reply = await runLink(teamName, threadId, { parentId, minutes: 45 });
+  const reply = await runLink(teamName, threadId, { captain: true, parentId, minutes: 45 });
 
   assert.deepEqual(await ladderTeams.findByChannel(parentId), { name: teamName, channelId: parentId, roleId: "123", optaktMin: 45 });
   assert.equal(await ladderTeams.findByChannel(threadId), null);
@@ -75,39 +75,14 @@ test("a member can link a new team with an optakt time from a thread", async () 
   assert.match(reply, /Optakt: 45 min før start\./);
 });
 
-test("a member can confirm an existing link but cannot change or remove it", async () => {
-  const teamName = "Chonky Complainers";
-  const channelId = "300000000000000000";
-  const otherChannelId = "400000000000000000";
-  await ladderTeams.link(teamName, channelId, 45, false, "123");
-
-  for (const minutes of [null, 45]) {
-    assert.match(await runLink(teamName, channelId, { minutes }), /Optakt: 45 min før start\./);
-  }
-  assert.match(await runLink(teamName, otherChannelId), /administrator/i);
-  assert.match(await runLink(teamName, channelId, { minutes: 30 }), /administrator/i);
-  assert.match(await runLink(teamName, channelId, { remove: true }), /administrator/i);
-
-  assert.deepEqual(await ladderTeams.getTeam(teamName), { name: teamName, channelId, roleId: "123", optaktMin: 45 });
-  assert.equal(await ladderTeams.findByChannel(otherChannelId), null);
-});
-
-test("a member cannot take another team's channel, even with simultaneous new links", async () => {
-  const channelId = "500000000000000000";
-  const names = ["Chonky Leg Breakers", "A whole lot of Danes"];
-  const replies = await Promise.all(names.map((name) => runLink(name, channelId)));
-  const linked = await ladderTeams.findByChannel(channelId);
-  assert.ok(names.includes(linked?.name));
-
-  const linkedIndex = names.indexOf(linked.name);
-  const rejectedIndex = 1 - linkedIndex;
-  assert.match(replies[linkedIndex], /✅/);
-  assert.match(replies[rejectedIndex], /allerede tilknyttet/i);
-  assert.equal(await ladderTeams.getTeam(names[rejectedIndex]), null);
-
-  assert.match(await runLink("DZR", channelId), /allerede tilknyttet/i);
-  assert.equal(await ladderTeams.getTeam("DZR"), null);
-  assert.deepEqual(await ladderTeams.findByChannel(channelId), linked);
+test("ordinary members cannot create, change or remove links", async () => {
+  const name = "DZR";
+  assert.match(await runLink(name, "111"), /holdkaptajner/);
+  assert.equal(await ladderTeams.getTeam(name), null);
+  await ladderTeams.link(name, "111");
+  assert.match(await runLink(name, "222"), /holdkaptajner/);
+  assert.match(await runLink(name, "111", { remove: true }), /holdkaptajner/);
+  assert.equal((await ladderTeams.getTeam(name)).channelId, "111");
 });
 
 test("an admin can change a link and its optakt time, then remove the team", async () => {

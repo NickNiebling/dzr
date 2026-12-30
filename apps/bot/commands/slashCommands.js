@@ -796,8 +796,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("ladder_teams")
     .setDescription("Se og fjern tilknyttede Ladder-hold")
-    .setDMPermission(false)
-    .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
+    .setDMPermission(false),
   new SlashCommandBuilder()
     .setName("ladder_link")
     .setDescription("Tilknyt eller fjern et Ladder-hold for optakt og løbsdagsbeskeder")
