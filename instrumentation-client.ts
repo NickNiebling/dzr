@@ -1,5 +1,6 @@
+import { withSessionRetry } from "./packages/shared/sessionFetch"
 import { sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent } from "./packages/shared/fetchFailure"
-import { prepareSentryEvent } from './packages/shared/sentryEvent'
+import { isObscuraRejection, prepareSentryEvent } from './packages/shared/sentryEvent'
 import * as Sentry from '@sentry/nextjs'
 import constants from './packages/shared/constants.json'
 
@@ -19,6 +20,7 @@ const client = Sentry.init({
   },
   maxBreadcrumbs: 0,
   beforeSend(event, hint) {
+    if (isObscuraRejection(event)) return null
     const tags = fetchFailureTags(hint.originalException)
     if (tags) event.tags = { ...event.tags, ...tags }
     return prepareSentryEvent(event)
@@ -37,4 +39,8 @@ client?.on('beforeOutgoingRequestBreadcrumb', (crumb, hint) => {
   if (crumb.category === 'fetch' && 'data' in hint) {
     recordFetchFailure(hint.data, crumb.data?.url, location.origin, navigator.onLine, document.visibilityState)
   }
+})
+
+window.fetch = withSessionRetry(window.fetch.bind(window), attributes => {
+  Sentry.metrics.count('auth.session.response_failure', 1, { attributes })
 })

@@ -1,5 +1,6 @@
 const { db, getUserZwiftId } = require('./firebase');
 const { DEFAULT_VERIFICATION_CRITERIA, evaluateVerificationCriteria } = require('./verificationCriteria');
+const { communityMember } = require('../constants.json').discord.roles;
 
 class VerificationService {
   constructor() {
@@ -103,7 +104,9 @@ class VerificationService {
       const criteriaCheck = await this.checkVerificationCriteria(member, criteria);
 
       if (criteriaCheck.meetsAllCriteria && !hasVerifiedRole) {
-        // User meets criteria but doesn't have the role - assign it
+        if (communityMember !== settings.verifiedRoleId && !member.roles.cache.has(communityMember)) {
+          await member.roles.add(communityMember);
+        }
         await member.roles.add(settings.verifiedRoleId);
         console.log(`✅ Auto-assigned verified role to ${member.user.username} (${member.user.id})`);
         

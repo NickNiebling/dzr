@@ -47,6 +47,7 @@ test("NextAuth reports actionable failures with safe context and warns on offlin
     assert.deepEqual(prepared.tags, {
       "fetch.endpoint": endpoint,
       "fetch.failure": kind,
+      ...(endpoint === "auth-session" && kind === "transport" ? { "fetch.transport": "failed_to_fetch" } : {}),
       "fetch.online": String(online),
       "fetch.visibility": "visible",
     });

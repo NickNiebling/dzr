@@ -135,7 +135,9 @@ export async function syncMemberRoleOnLogin(input: {
 
   const failed: string[] = []
   let skippedReason: string | undefined
+  let hasCommunityRole = false
   for (const roleId of roleIds) {
+    if (roleId === COMMUNITY_MEMBER_ROLE_ID && hasCommunityRole) continue
     const configuredVerification = verificationSettings?.enabled && verificationSettings.verifiedRoleId === roleId
     const isLoginRole = roleId === requiredRoleId || roleId === VERIFIED_MEMBER_ROLE_ID
     if (configuredVerification || isLoginRole) {
@@ -144,12 +146,16 @@ export async function syncMemberRoleOnLogin(input: {
         : DEFAULT_VERIFICATION_CRITERIA
       try {
         const facts = await getVerificationFacts(guildId, userId, botToken, criteria)
+        hasCommunityRole = facts.roleIds.includes(COMMUNITY_MEMBER_ROLE_ID)
         if (facts.roleIds.includes(roleId)) continue
         const result = evaluateVerificationCriteria(criteria, facts)
         if (!result.meetsAllCriteria) {
           skippedReason = 'verification_requirements_not_met'
           console.info(`[verification] user=${userId} role=${roleId} source=${input.source} skipped: ${result.missingCriteria.join(', ')}`)
           continue
+        }
+        if (!hasCommunityRole && !roleIds.includes(COMMUNITY_MEMBER_ROLE_ID)) {
+          roleIds.push(COMMUNITY_MEMBER_ROLE_ID)
         }
       } catch (error) {
         skippedReason = 'verification_unavailable'
