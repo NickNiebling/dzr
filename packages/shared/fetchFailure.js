@@ -25,14 +25,22 @@ function fetchContextTags(url, origin, online, visibility) {
   };
 }
 
+// Only fixed labels may reach Sentry. Browser messages can otherwise contain URLs.
+const transportLabels = new Map([
+  ["Failed to fetch", "failed_to_fetch"],
+  ["Load failed", "load_failed"],
+  ["NetworkError when attempting to fetch resource.", "network_error"],
+]);
+
+function transportLabel(name, message) {
+  return name === "TypeError" ? transportLabels.get(message) : undefined;
+}
+
 function classifyFetchFailure(name, message) {
   if (name === "SyntaxError") {
     return message === "Unexpected end of JSON input" ? "incomplete-json" : "invalid-json";
   }
-  if (name === "TypeError" &&
-      ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(message)) {
-    return "transport";
-  }
+  if (transportLabel(name, message)) return "transport";
   return "other";
 }
 
@@ -84,7 +92,10 @@ function prepareNextAuthFetchEvent(event, origin, online, visibility) {
   }
   event.message = title;
   event.tags = { ...event.tags, ...tags, "fetch.endpoint": endpoint, "fetch.failure": kind };
+  if (endpoint === "auth-session" && kind === "transport") {
+    event.tags["fetch.transport"] = transportLabel(name, message);
+  }
   return event;
 }
 
-module.exports = { classifyFetchFailure, sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };
+module.exports = { transportLabel, sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };
