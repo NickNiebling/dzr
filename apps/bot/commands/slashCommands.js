@@ -808,7 +808,7 @@ const commands = [
         .setRequired(true)
     )
     .addRoleOption(option =>
-      option.setName("role").setDescription("Holdrolle der tagges ved /ladder_poll").setRequired(true)
+      option.setName("role").setDescription("Holdrolle til /ladder_poll (påkrævet ved tilknytning)")
     )
     .addBooleanOption(option =>
       option

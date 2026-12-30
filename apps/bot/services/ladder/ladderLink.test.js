@@ -58,7 +58,9 @@ test("captains can manage the entire link including protected roles", async () =
   await runLink(name, "924", { ...options, minutes: 30 });
   assert.equal(await ladderTeams.findByChannel(channel), null);
   assert.deepEqual(await ladderTeams.getTeam(name), { name, channelId: "924", roleId: "923", optaktMin: 30 });
-  assert.match(await runLink(name, "924", { ...options, remove: true }), /er fjernet/);
+  const link = require("../../commands/slashCommands").find(cmd => cmd.name === "ladder_link");
+  assert.equal(link.options.find(option => option.name === "role").required, false);
+  assert.match(await runLink(name, "924", { captain: true, remove: true, role: null }), /er fjernet/);
   assert.equal(await ladderTeams.getTeam(name), null);
 });
 
