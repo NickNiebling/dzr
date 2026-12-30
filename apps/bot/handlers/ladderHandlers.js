@@ -79,7 +79,9 @@ async function handleLadderPoll(interaction) {
   const slots = [options.getString("tid1"), options.getString("tid2")].filter(Boolean);
   let result;
   try {
-    result = await createLadderPoll(client, options.getString("team", true), { member, week: options.getInteger("uge"), slots });
+    result = await createLadderPoll(client, options.getString("team", true), {
+      member, week: options.getInteger("uge"), slots, replace: options.getBoolean("erstat") ?? false, userId: user.id,
+    });
   } catch (error) {
     return replyError(interaction, "ladder_poll", error);
   }
@@ -100,6 +102,10 @@ async function handleLadderPoll(interaction) {
     `${status}: ${result.urls.join(" og ")}`,
     slots.length > 0 && !sameSlots(slots, result.slots) &&
       `⚠️ Ugens afstemning blev startet med ${result.slots.join(" og ") || "hele dage"}, så dine nye tidsslots er ikke brugt.`,
+    result.postponed && "⚠️ Der er ikke oprettet en ny afstemning, fordi oprydningen efter den forrige erstatning ikke var færdig.",
+    result.duplicate && "Vil du starte forfra med en ny, så kør kommandoen igen med erstat sat til True.",
+    result.retired === true && "Den gamle afstemning er lukket, og overvågningen af den er stoppet.",
+    result.retired === false && "⚠️ Den gamle afstemning eller overvågningen af den er måske ikke stoppet. Prøv /ladder_poll igen uden erstat for samme hold og uge.",
     result.warning,
     ...watches.map(watch => `Overvågning: ${watch}`),
   ].filter(Boolean).join("\n");

@@ -210,6 +210,24 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     return chosen.length === 1 ? "✅ Overvågningen er stoppet." : `✅ ${chosen.length} overvågninger er stoppet.`;
   }
 
+  /** Stops every member's watch on polls that were replaced. Tells the members who did not replace them. */
+  async function stopReplaced(client, links, newLinks, replacedBy) {
+    await load();
+    const messageIds = new Set(links.map((link) => parseMessageLink(link).messageId));
+    const replaced = [...watches.values()].filter((watch) => messageIds.has(watch.messageId));
+    for (const userId of new Set(replaced.map((watch) => watch.userId))) {
+      const stopped = await memberQueue.tryEnqueue(userId, async () => {
+        const current = memberWatches(userId).filter((watch) => messageIds.has(watch.messageId));
+        for (const watch of current) await remove(watch);
+        return current.length > 0;
+      });
+      if (!stopped || userId === replacedBy) continue;
+      const content = `ℹ️ En afstemning, du overvåger, er erstattet af en ny, så jeg er holdt op med at overvåge den gamle.\nNy afstemning: ${newLinks.join(" og ")}\nBrug \`/poll_watch\` for at overvåge den nye.`;
+      // The watch is already gone, so a failed message must not count as a failed stop.
+      await sendDm(client, userId, content).catch((error) => console.error("[pollWatcher] Replacement notice:", error?.message || error));
+    }
+  }
+
   async function saveDelivery(watch) {
     // A DM cannot be rolled back. Retry only the write if Firestore is temporarily down.
     unsaved.add(watch);
@@ -286,6 +304,7 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     add: (client, user, guildId, link, threshold, excludedAnswer) =>
       memberQueue.tryEnqueue(user.id, () => add(client, user.id, guildId, link, threshold, excludedAnswer)),
     stop: (userId, link) => memberQueue.tryEnqueue(userId, () => stop(userId, link)),
+    stopReplaced,
     check,
     maybeCheck,
   };
@@ -298,5 +317,6 @@ module.exports = {
   parseMessageLink,
   addPollWatch: pollWatcher.add,
   stopPollWatch: pollWatcher.stop,
+  stopReplacedPollWatches: pollWatcher.stopReplaced,
   maybeCheckPolls: pollWatcher.maybeCheck,
 };

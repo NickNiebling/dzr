@@ -1,7 +1,8 @@
-const { ChannelType, RESTJSONErrorCodes, ThreadAutoArchiveDuration } = require("discord.js");
+const { ChannelType, RESTJSONErrorCodes, Routes, ThreadAutoArchiveDuration } = require("discord.js");
 const config = require("../../config/config");
 const { ladderDocument } = require("./ladderStore");
 const ladderTeams = require("./ladderTeams");
+const pollWatcher = require("../pollWatcher");
 
 const CANNOT_RIDE = "Kan ikke";
 const SKIPS_WEEK = "Springer over";
@@ -96,16 +97,16 @@ async function findThread(channel, name, createdAt) {
   } while (before >= createdAt - 60_000);
 }
 
-// The bot's polls for the week, whichever times they were sent with.
-async function findPolls(thread, botId, number) {
+// The bot's polls for the week, whichever times they were sent with. Replaced polls are at or before `after`.
+async function findPolls(thread, botId, number, after) {
   const questions = [dayQuestion(number), slotQuestion(number)];
   const polls = [];
-  let after = "0";
+  let cursor = after ?? "0";
   for (;;) {
-    const messages = await thread.messages.fetch({ after, limit: 100 });
+    const messages = await thread.messages.fetch({ after: cursor, limit: 100 });
     polls.push(...messages.filter(m => m.author.id === botId && questions.some(q => m.poll?.question.text?.startsWith(q))).values());
     if (messages.size !== 100) return polls;
-    after = messages.first().id;
+    cursor = messages.first().id;
   }
 }
 
@@ -125,11 +126,13 @@ function pollSlots(poll, number) {
 }
 
 // A rejected send may have reached Discord. Only a successful read can confirm absence.
-async function sendOrRecoverPoll(thread, { botId, number, index, question, answers, content, matches }) {
+async function sendOrRecoverPoll(thread, { botId, number, after, index, question, answers, content, matches }) {
+  // Discord answers a repeated nonce with the first message, so a replacement needs a new one.
+  const nonce = after ?? thread.id;
   let sent;
   try {
     sent = await thread.send({
-      nonce: index ? thread.id + "-" + index : thread.id, enforceNonce: true,
+      nonce: index ? nonce + "-" + index : nonce, enforceNonce: true,
       content,
       poll: {
         question: { text: question },
@@ -143,7 +146,7 @@ async function sendOrRecoverPoll(thread, { botId, number, index, question, answe
   }
   if (sent && matches(sent)) return { message: sent };
 
-  const polls = await findPolls(thread, botId, number);
+  const polls = await findPolls(thread, botId, number, after);
   const message = polls.find(matches);
   if (message) return { message, polls };
   // A repeated nonce can return a poll with the original times.
@@ -152,8 +155,53 @@ async function sendOrRecoverPoll(thread, { botId, number, index, question, answe
   return { missing: true };
 }
 
+const messageId = url => url.split("/").at(-1);
+const newestMessageId = urls => urls.map(messageId).reduce((a, b) => BigInt(a) > BigInt(b) ? a : b);
+
+const ALREADY_CLOSED = new Set([RESTJSONErrorCodes.PollExpired, RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownChannel]);
+
+// Stops the watches first, so nobody gets an alert from a poll that no longer counts.
+async function retireReplacedPolls(client, ref, replaced, urls, userId) {
+  const retired = [];
+  try {
+    await pollWatcher.stopReplacedPollWatches(client, replaced, urls, userId);
+    for (const url of replaced) {
+      const [channelId, id] = url.split("/").slice(-2);
+      await client.rest.post(Routes.expirePoll(channelId, id)).catch(error => {
+        if (!ALREADY_CLOSED.has(error.code)) throw error;
+      });
+      retired.push(url);
+    }
+  } catch (error) {
+    // Links that are not retired stay in the document, so repeating the command tries again.
+    console.error("[ladder_poll] Could not retire replaced polls:", error);
+  }
+  if (retired.length) {
+    try {
+      // Another call can have changed the list since it was read.
+      await ref.firestore.runTransaction(async (tx) => {
+        const current = (await tx.get(ref)).data()?.replaced ?? [];
+        tx.update(ref, { replaced: current.filter(url => !retired.includes(url)) });
+      });
+    } catch (error) {
+      console.error("[ladder_poll] Could not save retired polls:", error);
+      return false;
+    }
+  }
+  return retired.length === replaced.length;
+}
+
+// `replace` posts a new poll for a week that already has one. Without it a repeated call returns the existing poll.
+async function createLadderPoll(client, teamName, options = {}) {
+  const { ref, replaced, ...result } = await postLadderPoll(client, teamName, options);
+  if (result.url && replaced?.length) {
+    result.retired = await retireReplacedPolls(client, ref, replaced, result.urls, options.userId);
+  }
+  return result;
+}
+
 // A scheduled caller can omit member. The slash command checks the caller's role separately.
-async function createLadderPoll(client, teamName, { member, week, slots: slotInputs = [], now = new Date() } = {}) {
+async function postLadderPoll(client, teamName, { member, week, slots: slotInputs = [], replace = false, now = new Date() }) {
   const slots = slotInputs.map(parseSlot);
   if (slots.includes(null)) return { error: "Skriv tidsslots som fx 19:00-20:00. Sluttiden skal være senere end starttiden." };
   if (new Set(slots).size !== slots.length) return { error: "De to tidsslots skal være forskellige." };
@@ -188,11 +236,15 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     if (saved?.channelId && saved.channelId !== channel.id) {
       return { error: "Denne uge er knyttet til en anden kanal." };
     }
-    if (saved?.url) {
+    const posted = saved?.url ? saved.urls ?? [saved.url] : [];
+    let replaced = saved?.replaced ?? [];
+    // The previous replacement must be cleaned up before the week can be replaced again.
+    const postponed = replace && replaced.length > 0;
+    if (posted.length && (!replace || postponed)) {
       const slots = saved.slots ?? [];
       // Older split polls used "Springer over" in the weekend poll.
       const exclusions = saved.exclusions ?? (slots.length === 2 ? [null, SKIPS_WEEK] : [CANNOT_RIDE]);
-      return { duplicate: true, url: saved.url, urls: saved.urls ?? [saved.url], slots, exclusions };
+      return { duplicate: true, postponed, url: saved.url, urls: posted, slots, exclusions, ref, replaced };
     }
     const createdAt = saved?.createdAt?.toMillis?.() ?? Number(saved?.createdAt ?? now);
     if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
@@ -201,9 +253,14 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     const threadId = saved?.threadId ?? null;
     const leaseUntil = now.getTime() + LEASE_MS;
     // A retry must complete the first attempt's polls, not mix two sets of times in one thread.
-    const claimed = saved?.slots ?? slots;
-    tx.set(ref, { status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil, slots: claimed });
-    return { threadId, createdAt, recover: Boolean(saved), slots: claimed };
+    // Only a finished poll can be replaced, so repeating a failed replacement continues it.
+    const claimed = posted.length ? slots : saved?.slots ?? slots;
+    const after = posted.length ? newestMessageId(posted) : saved?.after ?? null;
+    replaced = [...replaced, ...posted];
+    tx.set(ref, {
+      status: "creating", channelId: channel.id, threadId, createdAt: new Date(createdAt), leaseUntil, slots: claimed, after, replaced,
+    });
+    return { threadId, createdAt, recover: Boolean(saved), slots: claimed, after, replaced };
   });
   if (claim.duplicate || claim.error) return claim;
 
@@ -237,7 +294,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     if (thread.id !== claim.threadId) await ref.update({ threadId: thread.id });
 
     const botId = channel.guild.members.me.id;
-    let existing = recovered ? await findPolls(thread, botId, number) : [];
+    let existing = recovered ? await findPolls(thread, botId, number, claim.after) : [];
     // A poll members can already vote in decides the times, whatever was saved or asked for.
     if (existing.length) slotsInUse = pollSlots(existing[0].poll, number);
     for (const [index, { question, answers, content }] of buildPolls(target, number, slotsInUse).entries()) {
@@ -245,7 +302,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
-        const delivery = await sendOrRecoverPoll(thread, { botId, number, index, question, answers, content, matches });
+        const delivery = await sendOrRecoverPoll(thread, { botId, number, after: claim.after, index, question, answers, content, matches });
         if (delivery.missing) {
           if (expired()) return timedOut;
           // New times are allowed only when no part of the poll was posted.
@@ -274,7 +331,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
     return { error: "Kunne ikke bekræfte afstemningen. Prøv /ladder_poll igen senere." };
   }
 
-  const result = { url: urls[0], urls, exclusions, slots: slotsInUse, duplicate: !sentAny };
+  const result = { url: urls[0], urls, exclusions, slots: slotsInUse, duplicate: !sentAny, ref, replaced: claim.replaced };
   if (expired()) return result;
   try {
     await ref.update({ status: "posted", url: urls[0], urls, exclusions, slots: slotsInUse });

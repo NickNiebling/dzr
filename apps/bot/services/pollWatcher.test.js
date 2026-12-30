@@ -338,3 +338,24 @@ test("retrying a full Ladder poll keeps delivered alerts without an excluded ans
   await watcher.check(client);
   assert.equal(state.dms.length, 2);
 });
+
+test("replacing polls stops every watch on them, spares others and tells only the other members", async () => {
+  const { state, docs, client, user, watcher, restart } = setup();
+  const other = { id: "8" };
+  for (const id of [3, 4, 5]) await watcher.add(client, user, "1", link(id), 2);
+  for (const id of [3, 4]) await watcher.add(client, other, "1", link(id), 2);
+  state.dms.length = 0;
+  await restart().stopReplaced(client, [link(3), link(4)], [link(6)], user.id);
+  assert.deepEqual([...docs.keys()], ["5_9"]);
+  assert.deepEqual(state.dms.map(dm => dm.to), ["8"]);
+  assert.ok(state.dms[0].content.includes(link(6)));
+});
+
+test("a failed replacement notice does not undo the stop", async (t) => {
+  const { state, docs, client, user, watcher } = setup();
+  t.mock.method(console, "error", () => {});
+  await watcher.add(client, user, "1", LINK, 2);
+  state.dmError = new Error("offline");
+  await watcher.stopReplaced(client, [LINK], [link(6)], "8");
+  assert.equal(docs.size, 0);
+});
