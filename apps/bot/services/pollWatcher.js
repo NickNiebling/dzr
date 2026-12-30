@@ -163,8 +163,9 @@ function createPollWatcher({ backend, now = Date.now } = {}) {
     const id = watchId(watch);
     // Retrying /ladder_poll must not repeat the DM or reset delivered alerts.
     const existing = watches.get(id);
-    if (excludedAnswer && existing) {
-      if (existing.excludedAnswer !== excludedAnswer) {
+    // Ladder passes null for a full poll. Manual watches omit the argument.
+    if (excludedAnswer !== undefined && existing) {
+      if ((existing.excludedAnswer ?? null) !== excludedAnswer) {
         await storage().save(id, { ...existing, excludedAnswer });
         existing.excludedAnswer = excludedAnswer;
       }
