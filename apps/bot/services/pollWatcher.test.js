@@ -329,6 +329,16 @@ test("adding an exclusion to a manual watch preserves the threshold and delivere
   assert.equal(state.dms.length, 2);
 });
 
+test("retrying a full Ladder poll keeps delivered alerts without an excluded answer", async () => {
+  const { state, client, user, watcher } = setup({ votes: { 1: ["100"] } });
+  await watcher.add(client, user, "1", LINK, 1, null);
+  await watcher.check(client);
+  assert.equal(state.dms.length, 2);
+  await watcher.add(client, user, "1", LINK, 1, null);
+  await watcher.check(client);
+  assert.equal(state.dms.length, 2);
+});
+
 test("replacing polls stops every watch on them, spares others and tells only the other members", async () => {
   const { state, docs, client, user, watcher, restart } = setup();
   const other = { id: "8" };

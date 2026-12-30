@@ -8,7 +8,7 @@ const ladderClient = require("../services/ladder/ladderClient");
 const { buildLadderOptaktMessage, buildLadderScoutMessage } = require("../services/ladder/ladderEmbed");
 const { buildLadderAnalysisMessage } = require("../services/ladder/ladderAnalysis");
 const { buildLadderAiMessage } = require("../services/ladder/ladderAi");
-const { createLadderPoll, parseSlot, skipAnswer } = require("../services/ladder/ladderPoll");
+const { createLadderPoll, parseSlot } = require("../services/ladder/ladderPoll");
 const pollWatcher = require("../services/pollWatcher");
 const { roles } = require("../constants.json").discord;
 const config = require("../config/config");
@@ -89,9 +89,9 @@ async function handleLadderPoll(interaction) {
   if (!result.url) return editTextReply(interaction, "Afstemningen er ved at blive oprettet. Prøv /ladder_poll igen om lidt.");
 
   const watches = [];
-  for (const url of result.urls) {
+  for (const [index, url] of result.urls.entries()) {
     try {
-      watches.push(await pollWatcher.addPollWatch(client, user, guildId, url, threshold, skipAnswer(result.slots)));
+      watches.push(await pollWatcher.addPollWatch(client, user, guildId, url, threshold, result.exclusions[index]));
     } catch (error) {
       console.error("[ladder_poll] poll_watch:", error);
       watches.push("⚠️ Kunne ikke starte overvågning. Prøv /ladder_poll igen med samme hold og uge.");

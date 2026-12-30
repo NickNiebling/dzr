@@ -4,7 +4,7 @@ const { ChannelType, MessageFlags, PermissionsBitField } = require("discord.js")
 const { discord: { roles } } = require("../../constants.json");
 const { discord: { guildId } } = require("../../config/config");
 const ladderTeams = require("./ladderTeams");
-const { createLadderPoll, parseSlot } = require("./ladderPoll");
+const { createLadderPoll, parseSlot, buildPoll } = require("./ladderPoll");
 const pollWatcher = require("../pollWatcher");
 
 // The interaction router also imports image rendering and Firebase at startup.
@@ -323,6 +323,16 @@ test("one slot gives one dated poll", async t => {
   ]);
 });
 
+test("only ten actual times require a reaction to decline", () => {
+  const times = Array.from({ length: 10 }, (_, i) => `Tid ${i + 1}`);
+  const nine = buildPoll("Hvornår?", times.slice(0, 9));
+  assert.deepEqual(nine.answers, [...times.slice(0, 9), "Kan ikke"]);
+  assert.equal(nine.content, undefined);
+  const ten = buildPoll("Hvornår?", times);
+  assert.deepEqual(ten.answers, times);
+  assert.match(ten.content, /👎/);
+});
+
 test("two slots split the week into two watched polls within Discord's limits", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-22T12:00:00Z") });
   const { interaction, reply, thread, bot, watch, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
@@ -331,15 +341,17 @@ test("two slots split the week into two watched polls within Discord's limits", 
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
+  assert.match(thread.send.mock.calls[0].arguments[0].content, /Reagér med 👎 .*hvis du ikke kan/);
+  assert.equal(thread.send.mock.calls[1].arguments[0].content, undefined);
   assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [
     "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
-    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Springer over",
+    "3/1 Søndag 19:00-20:00", "3/1 Søndag 20:00-20:30", "Kan ikke",
   ]);
   assert.ok([...first, ...second].every(text => text.length <= 55));
   const nonces = thread.send.mock.calls.map(c => c.arguments[0].nonce);
   assert.equal(new Set(nonces).size, 2);
-  assert.deepEqual(watch.mock.calls.map(c => [c.arguments[3], c.arguments[5]]), messages.map(m => [m.url, "Springer over"]));
+  assert.deepEqual(watch.mock.calls.map(c => [c.arguments[3], c.arguments[5]]), [[messages[0].url, null], [messages[1].url, "Kan ikke"]]);
   assert.ok(messages.every(m => reply().includes(m.url)));
 
   // Repeating the command finds both polls and says so when the times differ.
