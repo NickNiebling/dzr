@@ -29,15 +29,20 @@ function parseTeamName(input) {
 }
 
 // Commands run in the linked channel default to this team.
-async function link(teamName, channelId, optaktMin, canManage = false, roleId) {
+async function link(teamName, channelId, optaktMin, canManage = false, { roleId, canSetRole = canManage } = {}) {
   const teams = await store.load();
   const teamKey = key(teamName);
   const existing = teams[teamKey];
   const linkedChannelId = channelId ? String(channelId) : existing?.channelId;
 
   if (existing && !canManage) {
-    if ((roleId && roleId !== existing.roleId) || linkedChannelId !== existing.channelId || (optaktMin != null && optaktMin !== existing.previewMinutes)) {
+    if (linkedChannelId !== existing.channelId || (optaktMin != null && optaktMin !== existing.previewMinutes)) {
       return { error: "admin_required" };
+    }
+    if (roleId && roleId !== existing.roleId) {
+      if (!canSetRole) return { error: "admin_required" };
+      existing.roleId = roleId;
+      store.persist();
     }
     return { team: toTeam(existing) };
   }

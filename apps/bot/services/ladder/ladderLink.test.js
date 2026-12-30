@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { PermissionsBitField } = require("discord.js");
+const { discord: { roles } } = require("../../constants.json");
 const config = require("../../config/config");
 const { handleLadderLink } = require("../../handlers/ladderHandlers");
 const ladderTeams = require("./ladderTeams");
@@ -12,11 +13,12 @@ const fakeDb = {
 require.cache[firebasePath] = { id: firebasePath, filename: firebasePath, loaded: true, exports: { db: fakeDb } };
 
 async function runLink(teamName, channelId, {
-  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false, role = { id: "123", mentionable: true },
+  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false, captain = false, role = { id: "123", mentionable: true },
 } = {}) {
   let reply;
   await handleLadderLink({
     guildId,
+    member: { roles: captain ? [roles.holdkaptajn] : [] },
     memberPermissions: new PermissionsBitField(admin ? PermissionsBitField.Flags.Administrator : 0n),
     channelId,
     channel: { id: channelId, parentId, isThread: () => Boolean(parentId) },
@@ -31,7 +33,7 @@ async function runLink(teamName, channelId, {
   return reply.content;
 }
 
-test("links require a team role and only admins can assign protected roles", async () => {
+test("links require a team role and members cannot assign protected roles", async () => {
   const name = "Role test";
   const channel = "911";
   const role = { id: "912" };
@@ -43,6 +45,20 @@ test("links require a team role and only admins can assign protected roles", asy
   assert.match(await runLink(name, channel, { admin: true, role }), /<@&912>/);
   assert.match(await runLink(name, channel), /administrator/);
   assert.equal((await ladderTeams.getTeam(name)).roleId, role.id);
+  await ladderTeams.unlink(name);
+});
+
+test("captains can select and replace protected roles without managing the link", async () => {
+  const name = "Captain test";
+  const channel = "921";
+  const options = { captain: true, role: { id: "922", mentionable: false } };
+  assert.match(await runLink(name, channel, options), /<@&922>/);
+  options.role.id = "923";
+  assert.match(await runLink(name, channel, options), /<@&923>/);
+  assert.match(await runLink(name, "924", options), /administrator/);
+  assert.match(await runLink(name, channel, { ...options, minutes: 30 }), /administrator/);
+  assert.match(await runLink(name, channel, { ...options, remove: true }), /administrator/);
+  assert.deepEqual(await ladderTeams.getTeam(name), { name, channelId: channel, roleId: "923" });
   await ladderTeams.unlink(name);
 });
 
@@ -63,7 +79,7 @@ test("a member can confirm an existing link but cannot change or remove it", asy
   const teamName = "Chonky Complainers";
   const channelId = "300000000000000000";
   const otherChannelId = "400000000000000000";
-  await ladderTeams.link(teamName, channelId, 45, false, "123");
+  await ladderTeams.link(teamName, channelId, 45, false, { roleId: "123" });
 
   for (const minutes of [null, 45]) {
     assert.match(await runLink(teamName, channelId, { minutes }), /Optakt: 45 min før start\./);
