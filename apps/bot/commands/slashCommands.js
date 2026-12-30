@@ -814,13 +814,13 @@ const commands = [
     .addBooleanOption(option =>
       option
         .setName("remove")
-        .setDescription("Fjern det tilknyttede hold (kun administratorer)")
+        .setDescription("Fjern det tilknyttede hold")
         .setRequired(false)
     )
     .addIntegerOption(option =>
       option
         .setName("minutes")
-        .setDescription("Minutter før start. For eksisterende hold kan kun administratorer ændre tiden.")
+        .setDescription("Hvor mange minutter før start skal optakten sendes?")
         .setMinValue(5)
         .setMaxValue(1440)
         .setRequired(false)

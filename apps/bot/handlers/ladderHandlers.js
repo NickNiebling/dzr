@@ -210,7 +210,8 @@ async function handleLadderLink(interaction) {
     return;
   }
 
-  const canManage = canManageLadderTeams(interaction);
+  const canManage = canCreateLadderPoll(interaction) || canManageLadderTeams(interaction);
+  const restricted = "Kun holdkaptajner og administratorer kan ændre eller fjerne hold.";
   try {
     const teamName = ladderTeams.parseTeamName(interaction.options.getString("team", true));
     if (!teamName) {
@@ -220,7 +221,7 @@ async function handleLadderLink(interaction) {
 
     if (interaction.options.getBoolean("remove")) {
       if (!canManage) {
-        await interaction.editReply({ content: "Kun administratorer kan fjerne Ladder-hold." });
+        await interaction.editReply({ content: restricted });
         return;
       }
       const removed = await ladderTeams.unlink(teamName);
@@ -241,24 +242,23 @@ async function handleLadderLink(interaction) {
       await interaction.editReply({ content: "Vælg en holdrolle til /ladder_poll. @everyone kan ikke vælges." });
       return;
     }
-    const canSetRole = canManage || canCreateLadderPoll(interaction);
-    if (!canSetRole && !role.mentionable) {
+    if (!canManage && !role.mentionable) {
       await interaction.editReply({ content: "Kun holdkaptajner og administratorer kan tilknytte en beskyttet rolle." });
       return;
     }
-    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage, { roleId: role.id, canSetRole });
+    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage, role.id);
     if (error) {
       const messages = {
-        admin_required: "Kun administratorer kan ændre kanal eller optakttid. Holdkaptajner og administratorer kan ændre holdrollen.",
+        manage_required: restricted,
         channel_taken: "Kanalen er allerede tilknyttet et andet Ladder-hold.",
-        team_limit: `Der kan højst tilføjes ${ladderTeams.MAX_TEAMS} hold. En administrator kan fjerne et hold.`,
+        team_limit: `Der kan højst tilføjes ${ladderTeams.MAX_TEAMS} hold.`,
       };
       await interaction.editReply({ content: messages[error] });
       return;
     }
     const effectiveOptaktMin = team.optaktMin || config.ladder.optaktMin;
     await interaction.editReply({
-      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\n\nOptakt og løbsdagsbeskeder sendes til denne kanal.\n\nOptakt: ${effectiveOptaktMin} min før start.${team.roleId ? `\nHoldrolle: <@&${team.roleId}>` : ""}`,
+      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\nHoldrolle: <@&${team.roleId}>\nOptakt: ${effectiveOptaktMin} min før start.`,
       allowedMentions: { parse: [] },
     });
   } catch (error) {

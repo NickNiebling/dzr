@@ -48,18 +48,18 @@ test("links require a team role and members cannot assign protected roles", asyn
   await ladderTeams.unlink(name);
 });
 
-test("captains can select and replace protected roles without managing the link", async () => {
+test("captains can manage the entire link including protected roles", async () => {
   const name = "Captain test";
   const channel = "921";
   const options = { captain: true, role: { id: "922", mentionable: false } };
   assert.match(await runLink(name, channel, options), /<@&922>/);
   options.role.id = "923";
   assert.match(await runLink(name, channel, options), /<@&923>/);
-  assert.match(await runLink(name, "924", options), /administrator/);
-  assert.match(await runLink(name, channel, { ...options, minutes: 30 }), /administrator/);
-  assert.match(await runLink(name, channel, { ...options, remove: true }), /administrator/);
-  assert.deepEqual(await ladderTeams.getTeam(name), { name, channelId: channel, roleId: "923" });
-  await ladderTeams.unlink(name);
+  await runLink(name, "924", { ...options, minutes: 30 });
+  assert.equal(await ladderTeams.findByChannel(channel), null);
+  assert.deepEqual(await ladderTeams.getTeam(name), { name, channelId: "924", roleId: "923", optaktMin: 30 });
+  assert.match(await runLink(name, "924", { ...options, remove: true }), /er fjernet/);
+  assert.equal(await ladderTeams.getTeam(name), null);
 });
 
 test("a member can link a new team with an optakt time from a thread", async () => {
@@ -79,7 +79,7 @@ test("a member can confirm an existing link but cannot change or remove it", asy
   const teamName = "Chonky Complainers";
   const channelId = "300000000000000000";
   const otherChannelId = "400000000000000000";
-  await ladderTeams.link(teamName, channelId, 45, false, { roleId: "123" });
+  await ladderTeams.link(teamName, channelId, 45, false, "123");
 
   for (const minutes of [null, 45]) {
     assert.match(await runLink(teamName, channelId, { minutes }), /Optakt: 45 min før start\./);
