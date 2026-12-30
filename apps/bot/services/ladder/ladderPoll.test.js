@@ -330,6 +330,8 @@ test("two slots split the week into two watched polls within Discord's limits", 
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
+  assert.match(thread.send.mock.calls[0].arguments[0].content, /Reagér med 👎 .*hvis du ikke kan/);
+  assert.equal(thread.send.mock.calls[1].arguments[0].content, undefined);
   assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [
     "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",

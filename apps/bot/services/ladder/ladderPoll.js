@@ -123,6 +123,9 @@ async function sendOrRecoverPoll(thread, { botId, number, index, question, answe
   let sent;
   try {
     sent = await thread.send({
+      content: answers.length === 10
+        ? "Reagér med 👎 på denne afstemning, hvis du ikke kan køre på nogen af tidspunkterne."
+        : undefined,
       nonce: index ? thread.id + "-" + index : thread.id, enforceNonce: true,
       poll: {
         question: { text: question },
