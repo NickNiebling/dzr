@@ -87,4 +87,4 @@ function prepareNextAuthFetchEvent(event, origin, online, visibility) {
   return event;
 }
 
-module.exports = { sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };
+module.exports = { classifyFetchFailure, sentryFetchOptions, recordFetchFailure, fetchFailureTags, prepareNextAuthFetchEvent };

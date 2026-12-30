@@ -1,3 +1,5 @@
+const { classifyFetchFailure } = require("./fetchFailure");
+
 // Keep header parameters and arbitrary server-provided values out of telemetry.
 function responseDetails(response) {
   const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -49,6 +51,16 @@ function withSessionRetry(fetchImpl, report = () => {}) {
         return response;
       }
 
+      return retryOnce(first);
+    }, error => {
+      if (classifyFetchFailure(error?.name, error?.message) !== "transport" ||
+          init?.signal?.aborted || globalThis.navigator?.onLine === false) {
+        throw error;
+      }
+      return retryOnce({ result: "transport" });
+    });
+
+    async function retryOnce(first) {
       let retry;
       try {
         retry = await fetchImpl(input, { ...init, cache: "no-store" });
@@ -65,7 +77,7 @@ function withSessionRetry(fetchImpl, report = () => {}) {
         retry_redirected: details.redirected,
       });
       return retry;
-    });
+    }
   };
 }
 
