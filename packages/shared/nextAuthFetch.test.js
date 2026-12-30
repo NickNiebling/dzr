@@ -29,6 +29,7 @@ test("DZR-1W: Sentry preserves transport errors through NextAuth session logging
   prepareNextAuthFetchEvent(event, origin, true, "visible");
   assert.equal(event.message, "[next-auth][error][CLIENT_FETCH_ERROR] auth-session (transport)");
   assert.equal(event.level, "error");
+  assert.equal(event.tags["fetch.transport"], "load_failed");
 });
 
 const { withSessionRetry } = require("./sessionFetch");
@@ -104,4 +105,63 @@ test("session diagnostics distinguish redirects, bad retries and transport error
   });
   assert.deepEqual(records.map(record => record.retry), ["not_attempted", "invalid_json", "fetch_error"]);
   assert.ok(!JSON.stringify(records).includes("private"));
+});
+
+test("DZR-1Z: a transient transport failure recovers before NextAuth logs an error", async t => {
+  globalThis.window = globalThis;
+  t.after(() => { delete globalThis.window; });
+  const session = { user: { name: "Test" } };
+  const report = t.mock.fn();
+  const log = t.mock.method(console, "error", () => {});
+  let attempts = 0;
+  const request = async (url, init) => {
+    if (++attempts === 1) throw new TypeError("Load failed");
+    assert.equal(init.cache, "no-store");
+    return Response.json(session);
+  };
+  t.mock.method(globalThis, "fetch", withSessionRetry(request, report));
+  assert.deepEqual(await getSession({ broadcast: false }), session);
+  assert.equal(attempts, 2);
+  assert.equal(log.mock.callCount(), 0);
+  assert.equal(report.mock.calls[0].arguments[0].result, "transport");
+  assert.equal(report.mock.calls[0].arguments[0].retry, "valid_json");
+});
+
+test("transport retry is bounded and skips offline, cancelled and unrelated errors", async t => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, "onLine", original);
+    else delete navigator.onLine;
+  });
+  for (const [online, init, message, attempts] of [
+    [true, {}, "Failed to fetch", 2],
+    [false, {}, "Load failed", 1],
+    [true, { signal: AbortSignal.abort() }, "Load failed", 1],
+    [true, { method: "POST" }, "Load failed", 1],
+    [true, {}, "Invalid URL", 1],
+  ]) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+    const error = new TypeError(message);
+    const request = t.mock.fn(async () => { throw error; });
+    await assert.rejects(withSessionRetry(request)("/api/auth/session", init), e => e === error);
+    assert.equal(request.mock.callCount(), attempts);
+  }
+});
+
+test("transport diagnostics distinguish a dropped connection from a skipped retry", async t => {
+  const report = t.mock.fn();
+  const controller = new AbortController();
+  const request = t.mock.fn(async () => { throw new TypeError("Failed to fetch"); });
+  const read = withSessionRetry(request, report);
+  await assert.rejects(read("/api/auth/session"), TypeError);
+  controller.abort();
+  await assert.rejects(read("/api/auth/session", { signal: controller.signal }), TypeError);
+  const [failed, skipped] = report.mock.calls.map(call => call.arguments[0]);
+  assert.equal(failed.transport, "failed_to_fetch");
+  assert.equal(failed.retry, "fetch_error");
+  assert.equal(failed.retry_failure, "failed_to_fetch");
+  assert.ok(failed.elapsed && failed.retry_elapsed);
+  assert.equal(skipped.retry, "not_attempted");
+  assert.equal(skipped.skip_reason, "aborted");
+  assert.equal(report.mock.callCount(), 2);
 });
