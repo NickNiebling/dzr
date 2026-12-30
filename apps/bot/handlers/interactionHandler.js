@@ -34,7 +34,7 @@ const {
   handleLadderAnalysis,
   handleLadderAi,
   handleLadderScout,
-  canCreateLadderPoll,
+  canManageLadderTeam,
   handleLadderPoll,
 } = require("./ladderHandlers");
 const ladderTeams = require("../services/ladder/ladderTeams");
@@ -107,7 +107,7 @@ async function handleAutocomplete(interaction) {
       await interaction.respond(ladderClient.autocomplete(focusedOption.value));
     } else if (focusedOption.name === 'team' && ["ladder_optakt", "ladder_analysis", "ladder_ai", "ladder_scout", "ladder_poll"].includes(commandName)) {
       const poll = commandName === "ladder_poll";
-      if (poll && !canCreateLadderPoll(interaction)) return await interaction.respond([]);
+      if (poll && !canManageLadderTeam(interaction)) return await interaction.respond([]);
       const typed = focusedOption.value.toLowerCase();
       const names = (await ladderTeams.list()).filter(team => !poll || team.channelId).map(team => team.name);
       await interaction.respond(

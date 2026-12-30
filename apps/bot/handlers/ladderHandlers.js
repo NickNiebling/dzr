@@ -59,20 +59,20 @@ async function replyError(interaction, name, error, options) {
   await editTextReply(interaction, error.userMessage || "⚠️ Der skete en fejl.", options);
 }
 
-function canManageLadderTeams(interaction) {
-  return interaction.guildId === config.discord.guildId && interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator);
-}
+const ladderAccessMessage = "Kun holdkaptajner og administratorer på DZR-serveren har adgang.";
 
-function canCreateLadderPoll({ guildId, member }) {
-  return guildId === config.discord.guildId && [roles.holdkaptajn, roles.admin].some(id =>
-    member?.roles?.cache?.has(id) || member?.roles?.includes?.(id));
+function canManageLadderTeam({ guildId, member, memberPermissions }) {
+  if (guildId !== config.discord.guildId) return false;
+  const ids = member?.roles?.cache ?? member?.roles;
+  return memberPermissions?.has(PermissionsBitField.Flags.Administrator) ||
+    [roles.holdkaptajn, roles.admin].some(id => ids?.has?.(id) || ids?.includes?.(id));
 }
 
 const sameSlots = (inputs, used) => inputs.map(parseSlot).sort().join() === [...used].sort().join();
 
 async function handleLadderPoll(interaction) {
-  if (!canCreateLadderPoll(interaction)) {
-    return editTextReply(interaction, "Kun holdkaptajner og administratorer på DZR-serveren kan oprette en Ladder-afstemning.");
+  if (!canManageLadderTeam(interaction)) {
+    return editTextReply(interaction, ladderAccessMessage);
   }
   const { client, user, guildId, member, options } = interaction;
   const threshold = options.getInteger("antal") ?? 5;
@@ -160,8 +160,8 @@ function buildLadderTeamsOverview(teams) {
 }
 
 async function handleLadderTeams(interaction) {
-  if (!canManageLadderTeams(interaction)) {
-    await editTextReply(interaction, "Kun administratorer på DZR-serveren kan se Ladder-konfigurationen.", { useComponentsV2: true });
+  if (!canManageLadderTeam(interaction)) {
+    await editTextReply(interaction, ladderAccessMessage, { useComponentsV2: true });
     return;
   }
 
@@ -177,9 +177,9 @@ function isLadderTeamsButton(interaction) {
 }
 
 async function handleLadderTeamsButton(interaction) {
-  if (!canManageLadderTeams(interaction)) {
+  if (!canManageLadderTeam(interaction)) {
     await interaction.reply(componentsV2Reply([
-      new TextDisplayBuilder().setContent("Kun administratorer på DZR-serveren kan fjerne Ladder-hold."),
+      new TextDisplayBuilder().setContent(ladderAccessMessage),
     ], MessageFlags.Ephemeral));
     return;
   }
@@ -211,12 +211,7 @@ async function handleLadderTeamsButton(interaction) {
 }
 
 async function handleLadderLink(interaction) {
-  if (interaction.guildId !== config.discord.guildId) {
-    await interaction.editReply({ content: "Denne kommando kan kun bruges på DZR-serveren." });
-    return;
-  }
-
-  const canManage = canManageLadderTeams(interaction);
+  if (!canManageLadderTeam(interaction)) return editTextReply(interaction, ladderAccessMessage);
   try {
     const teamName = ladderTeams.parseTeamName(interaction.options.getString("team", true));
     if (!teamName) {
@@ -225,10 +220,6 @@ async function handleLadderLink(interaction) {
     }
 
     if (interaction.options.getBoolean("remove")) {
-      if (!canManage) {
-        await interaction.editReply({ content: "Kun administratorer kan fjerne Ladder-hold." });
-        return;
-      }
       const removed = await ladderTeams.unlink(teamName);
       await interaction.editReply({ content: removed ? `${teamName} er fjernet fra Ladder-oversigten.` : `${teamName} var ikke tilføjet.`, allowedMentions: { parse: [] } });
       return;
@@ -242,19 +233,16 @@ async function handleLadderLink(interaction) {
     }
 
     const optaktMin = interaction.options.getInteger("minutes");
-    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage);
-    if (error) {
-      const messages = {
-        admin_required: "Kun administratorer kan ændre kanal eller optakttid for et eksisterende Ladder-hold.",
-        channel_taken: "Kanalen er allerede tilknyttet et andet Ladder-hold.",
-        team_limit: `Der kan højst tilføjes ${ladderTeams.MAX_TEAMS} hold. En administrator kan fjerne et hold.`,
-      };
-      await interaction.editReply({ content: messages[error] });
+    const role = interaction.options.getRole("role");
+    if (!role || role.id === interaction.guildId) {
+      await interaction.editReply({ content: "Vælg en holdrolle til /ladder_poll. @everyone kan ikke vælges." });
       return;
     }
+    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, role.id);
+    if (error) return editTextReply(interaction, `Der kan højst tilføjes ${ladderTeams.MAX_TEAMS} hold.`);
     const effectiveOptaktMin = team.optaktMin || config.ladder.optaktMin;
     await interaction.editReply({
-      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\n\nOptakt og løbsdagsbeskeder sendes til denne kanal.\n\nOptakt: ${effectiveOptaktMin} min før start.`,
+      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\nHoldrolle: <@&${team.roleId}>\nOptakt: ${effectiveOptaktMin} min før start.`,
       allowedMentions: { parse: [] },
     });
   } catch (error) {
@@ -340,7 +328,7 @@ async function handleLadderScout(interaction) {
 }
 
 module.exports = {
-  canCreateLadderPoll,
+  canManageLadderTeam,
   handleLadderPoll,
   handleLadderTeams,
   isLadderTeamsButton,

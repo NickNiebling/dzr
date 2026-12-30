@@ -25,19 +25,19 @@ test("a team linked from a channel is found by that channel", async () => {
       "a whole lot of danes": { name: "A whole lot of Danes", channelId: "444", previewMinutes: 55 },
     }),
   });
-  assert.equal((await ladderTeams.link("A whole lot of Danes", "111", null, true)).team.channelId, "111");
+  assert.equal((await ladderTeams.link("A whole lot of Danes", "111")).team.channelId, "111");
   assert.deepEqual(await ladderTeams.findByChannel("111"), { name: "A whole lot of Danes", channelId: "111", optaktMin: 55 });
   assert.equal(await ladderTeams.findByChannel("222"), null);
 });
 
 test("an admin can move a channel's link to another team", async () => {
-  await ladderTeams.link("Chonky Chaser", "111", null, true);
+  await ladderTeams.link("Chonky Chaser", "111");
   assert.equal((await ladderTeams.findByChannel("111")).name, "Chonky Chaser");
   assert.equal((await ladderTeams.getTeam("A whole lot of Danes")).channelId, undefined);
 });
 
 test("linking the same team again keeps one entry, whatever the spelling", async () => {
-  await ladderTeams.link("A WHOLE LOT OF DANES", "333", 75, true);
+  await ladderTeams.link("A WHOLE LOT OF DANES", "333", 75);
   const names = (await ladderTeams.list()).map((t) => t.name);
   assert.equal(names.filter((n) => n.toLowerCase() === "a whole lot of danes").length, 1);
   assert.deepEqual(await ladderTeams.findByChannel("333"), { name: "A WHOLE LOT OF DANES", channelId: "333", optaktMin: 75 });

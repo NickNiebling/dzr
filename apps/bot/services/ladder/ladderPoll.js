@@ -126,14 +126,17 @@ function pollSlots(poll, number) {
 }
 
 // A rejected send may have reached Discord. Only a successful read can confirm absence.
-async function sendOrRecoverPoll(thread, { botId, number, after, index, question, answers, content, matches }) {
+async function sendOrRecoverPoll(thread, { botId, roleId, number, after, index, question, answers, content, matches }) {
   // Discord answers a repeated nonce with the first message, so a replacement needs a new one.
   const nonce = after ?? thread.id;
   let sent;
   try {
     sent = await thread.send({
+      ...(index === 0 && {
+        allowedMentions: { parse: [], roles: [roleId] },
+      }),
       nonce: index ? nonce + "-" + index : nonce, enforceNonce: true,
-      content,
+      content: index === 0 ? [`<@&${roleId}>`, content].filter(Boolean).join("\n") : content,
       poll: {
         question: { text: question },
         answers: answers.map(text => ({ text })),
@@ -226,6 +229,17 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
     return { error: "Jeg mangler rettigheder til at læse, oprette tråde eller sende afstemninger i holdets kanal." };
   }
 
+  // Check outside the transaction, but allow retries that only clean up old polls.
+  let roleError;
+  try {
+    if (!team.roleId || team.roleId === channel.guild.id || !await channel.guild.roles.fetch(team.roleId)) {
+      roleError = "Tilknyt en holdrolle med /ladder_link, før du opretter en afstemning.";
+    }
+  } catch (error) {
+    console.error("[ladder_poll] Role lookup failed:", error);
+    roleError = "Kunne ikke hente holdrollen. Prøv igen senere.";
+  }
+
   const number = String(target.week).padStart(2, "0");
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
@@ -250,6 +264,7 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
     if (saved?.status === "creating" && (saved.leaseUntil ?? createdAt + LEASE_MS) > now.getTime()) {
       return { duplicate: true };
     }
+    if (roleError) return { error: roleError };
     const threadId = saved?.threadId ?? null;
     const leaseUntil = now.getTime() + LEASE_MS;
     // A retry must complete the first attempt's polls, not mix two sets of times in one thread.
@@ -302,7 +317,7 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
-        const delivery = await sendOrRecoverPoll(thread, { botId, number, after: claim.after, index, question, answers, content, matches });
+        const delivery = await sendOrRecoverPoll(thread, { botId, roleId: team.roleId, number, after: claim.after, index, question, answers, content, matches });
         if (delivery.missing) {
           if (expired()) return timedOut;
           // New times are allowed only when no part of the poll was posted.

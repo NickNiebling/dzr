@@ -796,8 +796,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("ladder_teams")
     .setDescription("Se og fjern tilknyttede Ladder-hold")
-    .setDMPermission(false)
-    .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
+    .setDMPermission(false),
   new SlashCommandBuilder()
     .setName("ladder_link")
     .setDescription("Tilknyt eller fjern et Ladder-hold for optakt og løbsdagsbeskeder")
@@ -808,16 +807,19 @@ const commands = [
         .setDescription("Holdnavn eller link til holdet på ladder.cycleracing.club")
         .setRequired(true)
     )
+    .addRoleOption(option =>
+      option.setName("role").setDescription("Holdrolle til /ladder_poll (påkrævet ved tilknytning)")
+    )
     .addBooleanOption(option =>
       option
         .setName("remove")
-        .setDescription("Fjern det tilknyttede hold (kun administratorer)")
+        .setDescription("Fjern det tilknyttede hold")
         .setRequired(false)
     )
     .addIntegerOption(option =>
       option
         .setName("minutes")
-        .setDescription("Minutter før start. For eksisterende hold kan kun administratorer ændre tiden.")
+        .setDescription("Hvor mange minutter før start skal optakten sendes?")
         .setMinValue(5)
         .setMaxValue(1440)
         .setRequired(false)

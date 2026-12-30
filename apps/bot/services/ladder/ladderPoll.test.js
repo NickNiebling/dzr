@@ -31,13 +31,13 @@ function setup(t, overrides = {}) {
       async update(data) { Object.assign(docs.get(this.id), data); },
     }),
   });
-  const team = { name: "DZR", channelId: "10" };
+  const team = { name: "DZR", channelId: "10", roleId: "123" };
   t.mock.method(ladderTeams, "getTeam", async name => name.trim().toLowerCase() === "dzr" ? team : null);
   const watch = t.mock.method(pollWatcher, "addPollWatch", async () => "✅ Aktiv");
   const thread = { id: "20", parentId: team.channelId, messages: { fetch: async () => [] }, send: t.mock.fn(async ({ poll }) => ({ url, poll })) };
   const bot = { id: "99" };
   const channel = {
-    id: team.channelId, type: ChannelType.GuildText, guild: { id: guildId, members: { me: bot } },
+    id: team.channelId, type: ChannelType.GuildText, guild: { id: guildId, members: { me: bot }, roles: { fetch: async id => ({ id }) } },
     permissionsFor: member => member.permissions,
     threads: { create: t.mock.fn(async () => thread) },
   };
@@ -145,7 +145,7 @@ test("concurrent calls reserve one poll per team and ISO week, including across 
   const previous = new Date("2025-12-26T12:00:00Z");
   assert.equal((await createLadderPoll(client, "DZR", { now: previous })).url, url);
   assert.match((await createLadderPoll(client, "DZR", { now: previous, week: 53 })).error, /ISO-år/);
-  ladderTeams.getTeam.mock.mockImplementationOnce(async () => ({ name: "DZR B", channelId: channel.id }));
+  ladderTeams.getTeam.mock.mockImplementationOnce(async () => ({ name: "DZR B", channelId: channel.id, roleId: "456" }));
   assert.equal((await createLadderPoll(client, "DZR B", { now })).url, url);
   assert.equal(channel.threads.create.mock.callCount(), 4);
   assert.equal(watch.mock.callCount(), 0);
@@ -323,6 +323,22 @@ test("one slot gives one dated poll", async t => {
   ]);
 });
 
+test("missing, deleted or unavailable roles never start a poll", async t => {
+  const { interaction, team, thread, channel, docs } = setup(t);
+  const run = () => createLadderPoll(interaction.client, team.name);
+  delete team.roleId;
+  assert.match((await run()).error, /ladder_link/);
+  team.roleId = "123";
+  channel.guild.roles.fetch = async () => null;
+  assert.match((await run()).error, /ladder_link/);
+  t.mock.method(console, "error", () => {});
+  channel.guild.roles.fetch = async () => { throw new Error("offline"); };
+  assert.match((await run()).error, /Prøv igen/);
+  assert.equal(docs.size, 0);
+  assert.equal(channel.threads.create.mock.callCount(), 0);
+  assert.equal(thread.send.mock.callCount(), 0);
+});
+
 test("only ten actual times require a reaction to decline", () => {
   const times = Array.from({ length: 10 }, (_, i) => `Tid ${i + 1}`);
   const nine = buildPoll("Hvornår?", times.slice(0, 9));
@@ -340,9 +356,11 @@ test("two slots split the week into two watched polls within Discord's limits", 
   await handleLadderPoll(interaction);
   const [first, second] = messages.map(m => m.poll.answers.map(a => a.text));
   assert.equal(messages.length, 2);
+  const [start, followup] = thread.send.mock.calls.map(call => call.arguments[0]);
+  assert.match(start.content, /^<@&123>\nReagér med 👎 .*hvis du ikke kan/);
+  assert.deepEqual(start.allowedMentions, { parse: [], roles: ["123"] });
+  assert.equal(followup.content, undefined);
   assert.deepEqual(first.slice(0, 3), ["28/12 Mandag 19:00-20:00", "28/12 Mandag 20:00-20:30", "29/12 Tirsdag 19:00-20:00"]);
-  assert.match(thread.send.mock.calls[0].arguments[0].content, /Reagér med 👎 .*hvis du ikke kan/);
-  assert.equal(thread.send.mock.calls[1].arguments[0].content, undefined);
   assert.deepEqual([first.length, first.at(-1)], [10, "1/1 Fredag 20:00-20:30"]);
   assert.deepEqual(second, [
     "2/1 Lørdag 19:00-20:00", "2/1 Lørdag 20:00-20:30",
@@ -522,7 +540,7 @@ function setupReplacement(t, overrides) {
 const closed = id => ["close", `/channels/20/polls/${id}/expire`];
 
 test("erstat posts new polls in the same thread, then stops the old watches and closes the old polls", async t => {
-  const { run, reply, messages, order, stop, watch, channel, doc, interaction } = setupReplacement(t);
+  const { run, reply, messages, order, stop, watch, channel, doc, interaction, thread } = setupReplacement(t);
   await run({ tid1: "19-20", tid2: "20-21" });
   assert.equal(order.length, 0);
   const old = messages.map(m => m.url);
@@ -543,6 +561,10 @@ test("erstat posts new polls in the same thread, then stops the old watches and 
   assert.equal(messages.length, 3);
   await run({ tid1: "18-19", erstat: true });
   assert.equal(messages.length, 4);
+  const sent = thread.send.mock.calls.map(call => call.arguments[0]);
+  assert.match(sent[0].content, /^<@&123>\nReagér med 👎/);
+  assert.deepEqual(sent.slice(1).map(m => m.content), [undefined, "<@&123>", "<@&123>"]);
+  assert.deepEqual(sent[0].allowedMentions, { parse: [], roles: ["123"] });
   assert.deepEqual(order.slice(3), [["stop", messages[2].url], closed(32)]);
 });
 
@@ -587,7 +609,7 @@ test("a replacement that Discord stored before the bot lost the answer is adopte
 });
 
 test("cleanup that fails is finished by repeating the command, and a closed or deleted poll counts as done", async t => {
-  const { run, reply, interaction, messages, doc } = setupReplacement(t);
+  const { run, reply, interaction, messages, doc, team, channel } = setupReplacement(t);
   t.mock.method(console, "error", () => {});
   await run({});
   const { post } = interaction.client.rest;
@@ -595,6 +617,9 @@ test("cleanup that fails is finished by repeating the command, and a closed or d
   await run({ erstat: true });
   assert.match(reply(), /måske ikke stoppet/);
   assert.deepEqual(doc().replaced, [messages[0].url]);
+  // Cleanup needs no new mention, even if a role lookup would fail.
+  team.roleId = "123";
+  channel.guild.roles = { fetch: async () => { throw new Error("offline"); } };
   post.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { code: 520001 }); });
   await run({});
   assert.match(reply(), /gamle afstemning er lukket/);
