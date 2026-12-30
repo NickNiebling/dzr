@@ -223,8 +223,6 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
     return { error: "Jeg mangler rettigheder til at læse, oprette tråde eller sende afstemninger i holdets kanal." };
   }
 
-  // Temporary fallback for legacy links and deleted roles. Propagate lookup failures.
-  const role = team.roleId ? await channel.guild.roles.fetch(team.roleId) : null;
   const number = String(target.week).padStart(2, "0");
   const key = `poll-${target.year}-W${number}-${encodeURIComponent(team.name.trim().toLowerCase())}`;
   const ref = ladderDocument(key);
@@ -296,6 +294,7 @@ async function postLadderPoll(client, teamName, { member, week, slots: slotInput
       const matches = m => m.poll?.question.text === question && pollSlots(m.poll, number).join() === slotsInUse.join();
       let message = existing.find(matches);
       if (!message) {
+        const role = index === 0 && team.roleId ? await channel.guild.roles.fetch(team.roleId) : null;
         if (expired()) return timedOut;
         const delivery = await sendOrRecoverPoll(thread, { botId, roleId: role?.id, number, after: claim.after, index, question, answers, matches });
         if (delivery.missing) {

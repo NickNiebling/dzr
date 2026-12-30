@@ -327,24 +327,13 @@ test("only a confirmed missing role triggers fallback after a lookup", async t =
   const { interaction, team, thread, channel } = setup(t);
   team.roleId = "123";
   channel.guild.roles = { fetch: async () => { throw new Error("offline"); } };
-  await assert.rejects(createLadderPoll(interaction.client, team.name), /offline/);
+  t.mock.method(console, "error", () => {});
+  assert.ok((await createLadderPoll(interaction.client, team.name)).error);
   assert.equal(thread.send.mock.callCount(), 0);
 
   channel.guild.roles.fetch = async () => null;
   await createLadderPoll(interaction.client, team.name);
   assert.equal(thread.send.mock.calls[0].arguments[0].content, "@everyone");
-});
-
-test("only the first poll mentions the linked role", async t => {
-  const { interaction, team, thread, bot, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
-  team.roleId = "123";
-  channel.guild.roles = { fetch: async id => ({ id }) };
-  storePolls(thread, bot);
-  await handleLadderPoll(interaction);
-  const [first, second] = thread.send.mock.calls.map(call => call.arguments[0]);
-  assert.equal(first.content, "<@&123>");
-  assert.deepEqual(first.allowedMentions, { parse: [], roles: ["123"] });
-  assert.equal(second.content, undefined);
 });
 
 test("two slots split the week into two watched polls within Discord's limits", async t => {
@@ -538,7 +527,9 @@ function setupReplacement(t, overrides) {
 const closed = id => ["close", `/channels/20/polls/${id}/expire`];
 
 test("erstat posts new polls in the same thread, then stops the old watches and closes the old polls", async t => {
-  const { run, reply, messages, order, stop, watch, channel, doc, interaction } = setupReplacement(t);
+  const { run, reply, messages, order, stop, watch, channel, doc, interaction, team, thread } = setupReplacement(t);
+  team.roleId = "123";
+  channel.guild.roles = { fetch: async id => ({ id }) };
   await run({ tid1: "19-20", tid2: "20-21" });
   assert.equal(order.length, 0);
   const old = messages.map(m => m.url);
@@ -559,6 +550,9 @@ test("erstat posts new polls in the same thread, then stops the old watches and 
   assert.equal(messages.length, 3);
   await run({ tid1: "18-19", erstat: true });
   assert.equal(messages.length, 4);
+  const sent = thread.send.mock.calls.map(call => call.arguments[0]);
+  assert.deepEqual(sent.map(m => m.content), ["<@&123>", undefined, "<@&123>", "<@&123>"]);
+  assert.deepEqual(sent[0].allowedMentions, { parse: [], roles: ["123"] });
   assert.deepEqual(order.slice(3), [["stop", messages[2].url], closed(32)]);
 });
 
@@ -603,7 +597,7 @@ test("a replacement that Discord stored before the bot lost the answer is adopte
 });
 
 test("cleanup that fails is finished by repeating the command, and a closed or deleted poll counts as done", async t => {
-  const { run, reply, interaction, messages, doc } = setupReplacement(t);
+  const { run, reply, interaction, messages, doc, team, channel } = setupReplacement(t);
   t.mock.method(console, "error", () => {});
   await run({});
   const { post } = interaction.client.rest;
@@ -611,6 +605,9 @@ test("cleanup that fails is finished by repeating the command, and a closed or d
   await run({ erstat: true });
   assert.match(reply(), /måske ikke stoppet/);
   assert.deepEqual(doc().replaced, [messages[0].url]);
+  // Cleanup needs no new mention, even if a role lookup would fail.
+  team.roleId = "123";
+  channel.guild.roles = { fetch: async () => { throw new Error("offline"); } };
   post.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(), { code: 520001 }); });
   await run({});
   assert.match(reply(), /gamle afstemning er lukket/);
