@@ -29,7 +29,7 @@ function parseTeamName(input) {
 }
 
 // Commands run in the linked channel default to this team.
-async function link(teamName, channelId, optaktMin, canManage = false) {
+async function link(teamName, channelId, optaktMin, canManage = false, roleId) {
   const teams = await store.load();
   const teamKey = key(teamName);
   const existing = teams[teamKey];
@@ -53,6 +53,7 @@ async function link(teamName, channelId, optaktMin, canManage = false) {
       }
     }
   }
+  if (roleId && canManage) team.roleId = roleId;
   if (optaktMin != null) team.previewMinutes = optaktMin;
   teams[teamKey] = team;
   store.persist();

@@ -808,6 +808,9 @@ const commands = [
         .setDescription("Holdnavn eller link til holdet på ladder.cycleracing.club")
         .setRequired(true)
     )
+    .addRoleOption(option =>
+      option.setName("role").setDescription("Holdrolle der tagges ved /ladder_poll (kun administratorer)")
+    )
     .addBooleanOption(option =>
       option
         .setName("remove")

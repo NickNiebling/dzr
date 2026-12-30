@@ -119,10 +119,14 @@ function pollSlots(poll, number) {
 }
 
 // A rejected send may have reached Discord. Only a successful read can confirm absence.
-async function sendOrRecoverPoll(thread, { botId, number, index, question, answers, matches }) {
+async function sendOrRecoverPoll(thread, { botId, roleId, number, index, question, answers, matches }) {
   let sent;
   try {
     sent = await thread.send({
+      ...(roleId && index === 0 && {
+        content: `<@&${roleId}>`,
+        allowedMentions: { parse: [], roles: [roleId] },
+      }),
       nonce: index ? thread.id + "-" + index : thread.id, enforceNonce: true,
       poll: {
         question: { text: question },
@@ -232,7 +236,7 @@ async function createLadderPoll(client, teamName, { member, week, slots: slotInp
       let message = existing.find(matches);
       if (!message) {
         if (expired()) return timedOut;
-        const delivery = await sendOrRecoverPoll(thread, { botId, number, index, question, answers, matches });
+        const delivery = await sendOrRecoverPoll(thread, { botId, roleId: team.roleId, number, index, question, answers, matches });
         if (delivery.missing) {
           if (expired()) return timedOut;
           // New times are allowed only when no part of the poll was posted.

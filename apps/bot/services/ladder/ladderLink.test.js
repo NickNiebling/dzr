@@ -12,7 +12,7 @@ const fakeDb = {
 require.cache[firebasePath] = { id: firebasePath, filename: firebasePath, loaded: true, exports: { db: fakeDb } };
 
 async function runLink(teamName, channelId, {
-  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false,
+  guildId = config.discord.guildId, parentId, minutes = null, remove = false, admin = false, role = null,
 } = {}) {
   let reply;
   await handleLadderLink({
@@ -22,6 +22,7 @@ async function runLink(teamName, channelId, {
     channel: { id: channelId, parentId, isThread: () => Boolean(parentId) },
     options: {
       getString: () => teamName,
+      getRole: () => role,
       getBoolean: () => remove,
       getInteger: () => minutes,
     },
@@ -29,6 +30,20 @@ async function runLink(teamName, channelId, {
   });
   return reply.content;
 }
+
+test("only admins can assign a poll role and relinking preserves it", async () => {
+  const name = "Role test";
+  const channel = "911";
+  const role = { id: "912" };
+  assert.match(await runLink(name, channel, { role }), /administrator/);
+  assert.match(await runLink(name, channel, { admin: true, role: { id: config.discord.guildId } }), /everyone/);
+  assert.equal(await ladderTeams.getTeam(name), null);
+  await runLink(name, channel);
+  assert.match(await runLink(name, channel, { admin: true, role }), /<@&912>/);
+  await runLink(name, channel, { admin: true, minutes: 45 });
+  assert.equal((await ladderTeams.getTeam(name)).roleId, role.id);
+  await ladderTeams.unlink(name);
+});
 
 test("a member can link a new team with an optakt time from a thread", async () => {
   const teamName = "Chonky Chaser";

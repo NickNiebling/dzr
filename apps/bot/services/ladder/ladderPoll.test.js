@@ -322,6 +322,17 @@ test("one slot gives one dated poll", async t => {
   ]);
 });
 
+test("only the first poll mentions the linked role", async t => {
+  const { interaction, team, thread, bot } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });
+  team.roleId = "123";
+  storePolls(thread, bot);
+  await handleLadderPoll(interaction);
+  const [first, second] = thread.send.mock.calls.map(call => call.arguments[0]);
+  assert.equal(first.content, "<@&123>");
+  assert.deepEqual(first.allowedMentions, { parse: [], roles: ["123"] });
+  assert.equal(second.content, undefined);
+});
+
 test("two slots split the week into two watched polls within Discord's limits", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-22T12:00:00Z") });
   const { interaction, reply, thread, bot, watch, channel } = setup(t, { tid1: "19:00-20:00", tid2: "20:00-20:30" });

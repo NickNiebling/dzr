@@ -236,7 +236,14 @@ async function handleLadderLink(interaction) {
     }
 
     const optaktMin = interaction.options.getInteger("minutes");
-    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage);
+    const role = interaction.options.getRole("role");
+    if (role && (!canManage || role.id === interaction.guildId)) {
+      await interaction.editReply({ content: canManage
+        ? "Vælg en holdrolle i stedet for @everyone."
+        : "Kun administratorer kan tilknytte en holdrolle." });
+      return;
+    }
+    const { team, error } = await ladderTeams.link(teamName, channelId, optaktMin, canManage, role?.id);
     if (error) {
       const messages = {
         admin_required: "Kun administratorer kan ændre kanal eller optakttid for et eksisterende Ladder-hold.",
@@ -248,7 +255,7 @@ async function handleLadderLink(interaction) {
     }
     const effectiveOptaktMin = team.optaktMin || config.ladder.optaktMin;
     await interaction.editReply({
-      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\n\nOptakt og løbsdagsbeskeder sendes til denne kanal.\n\nOptakt: ${effectiveOptaktMin} min før start.`,
+      content: `✅ ${escapeMarkdown(team.name)} er tilknyttet <#${team.channelId}>.\n\nOptakt og løbsdagsbeskeder sendes til denne kanal.\n\nOptakt: ${effectiveOptaktMin} min før start.${team.roleId ? `\nHoldrolle: <@&${team.roleId}>` : ""}`,
       allowedMentions: { parse: [] },
     });
   } catch (error) {
