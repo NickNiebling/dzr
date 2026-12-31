@@ -73,3 +73,16 @@ test("an admin only removes a Ladder team after confirming", async (t) => {
   assert.deepEqual(unlink.mock.calls[0].arguments, [teamName]);
   assert.equal(actions().some((id) => id === removeId || id === confirmId), false);
 });
+
+test("Ladder overview shows the role immediately below the channel", async (t) => {
+  t.mock.method(ladderTeams, "list", async () => [
+    { name: "Alpha", channelId: "11", roleId: "22" },
+    { name: "Beta", channelId: "33" },
+  ]);
+  const editReply = t.mock.fn();
+  await handleLadderTeams({ ...admin, editReply });
+  const overview = editReply.mock.calls[0].arguments[0].components[0].toJSON();
+  const sections = overview.components.slice(1).map(section => section.components[0].content);
+  assert.match(sections[0], /Kanal: <#11>\n-# Rolle: <@&22>\n-# Optakt:/);
+  assert.match(sections[1], /Rolle: Ikke angivet/);
+});
