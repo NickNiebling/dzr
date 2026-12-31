@@ -794,3 +794,17 @@ test('an early subscription payment wins over overlapping coverage and a stale s
   assert.deepEqual([present.payments, present.subscriptionTotalDkk, present.avgSubscriptionDkk], [2, 100, 100]);
   assert.deepEqual([future.subscriptions, future.payments, future.avgPaymentDkk], [1, 0, null]);
 });
+
+test('incomplete agreements cannot break paid history or create unpriced forecasts', () => {
+  const payment = { id: 'p', userId: 'u', status: 'succeeded', paidAt: '2026-05-01', coversYears: [2026], amountDkk: 100 };
+  const sub = { userId: 'u', status: 'active', amountDkk: 100 };
+  for (const changes of [{ initialYears: [2026], initialChargeId: 'missing' }, { amountDkk: -1 }, { amountDkk: undefined }]) {
+    const { members: [member], totals: [future] } = adminReport([payment], [{ ...sub, ...changes }]);
+    assert.deepEqual(member.coverage, { 2026: 'paid' });
+    assert.equal(future.payments, 0);
+  }
+  const charges = { annual: { status: 'PROCESSING', due: '2027-01-03' } };
+  const { members: [member], totals: [future] } = adminReport([payment], [{ ...sub, charges }]);
+  assert.equal(member.activeSubscription.nextChargeDate, '2027-01-03');
+  assert.equal(future.subscriptionTotalDkk, 100);
+});

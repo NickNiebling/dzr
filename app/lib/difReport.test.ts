@@ -333,3 +333,14 @@ test('Zwift ID issues distinguish missing, invalid and unreturned riders', () =>
   assert.equal(zwiftIdIssue(' 00123 ', missing), 'notFound')
   assert.equal(zwiftIdIssue(123, new Set()), '')
 })
+
+test('totals retain legacy date selection and sum DKK in øre', () => {
+  const totals = yearlyTotals([
+    payment('bad', 'invalid', { createdAt: '2026-01-01', amountDkk: 99 }),
+    payment('zero', '', { paidAt: 0, createdAt: '2026-01-01', amountDkk: 100 }),
+    payment('second', '2026-01-02', { amountDkk: 100.01 }),
+  ], [], new Date('2026-02-01'))
+  assert.deepEqual(totals.map(row => row.year), [2026, 2025])
+  assert.equal(totals[0].totalAmountDkk, 200.01)
+  assert.equal(totals[0].avgPaymentDkk, 100.005)
+})

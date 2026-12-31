@@ -30,7 +30,7 @@ function ActiveSubscription({ subscription }: { subscription: MemberRow['activeS
   return (
     <Tooltip label={<>
       Active subscription<br />
-      Amount: {amountDkk} DKK
+      {amountDkk != null && <>Amount: {amountDkk} DKK</>}
       {nextChargeDate && <><br />Next expected payment: {nextChargeDate.split('-').reverse().join('/')}</>}
     </>}>
       <span role="img" aria-label="Active subscription" tabIndex={0}>✅</span>

@@ -202,7 +202,7 @@ export type ReportingMember = {
   years: number[]
   difYears: number[]
   coverage: Record<number, 'paid' | 'subscription_paid' | 'subscription_expected'>
-  activeSubscription?: { amountDkk: number; activatedYear: number; nextChargeDate: string | null }
+  activeSubscription?: { amountDkk: number | null; activatedYear: number; nextChargeDate: string | null }
 }
 
 function isSubscription(payment: FirestoreRecord) {
@@ -214,24 +214,25 @@ export function yearlyTotals(payments: FirestoreRecord[], members: ReportingMemb
     count: number
     subscriptions: number
     payments: number
-    totalAmountDkk: number
+    totalOre: number
     subscriptionPayments: number
-    subscriptionTotalDkk: number
+    subscriptionOre: number
   }> = {}
   function row(year: number) {
     return totals[year] ??= {
-      count: 0, subscriptions: 0, payments: 0, totalAmountDkk: 0, subscriptionPayments: 0, subscriptionTotalDkk: 0,
+      count: 0, subscriptions: 0, payments: 0, totalOre: 0, subscriptionPayments: 0, subscriptionOre: 0,
     }
   }
 
   function addPayment(year: number, amount: number, subscription: boolean) {
     if (!Number.isFinite(amount)) return
+    const ore = Math.round(amount * 100)
     const total = row(year)
     total.payments++
-    total.totalAmountDkk += amount
+    total.totalOre += ore
     if (subscription) {
       total.subscriptionPayments++
-      total.subscriptionTotalDkk += amount
+      total.subscriptionOre += ore
     }
   }
 
@@ -245,7 +246,7 @@ export function yearlyTotals(payments: FirestoreRecord[], members: ReportingMemb
       if (status === 'subscription_paid' || (activeSubscription && year >= activeSubscription.activatedYear)) {
         total.subscriptions++
       }
-      if (status === 'subscription_expected' && activeSubscription) {
+      if (status === 'subscription_expected' && activeSubscription?.amountDkk != null) {
         addPayment(year, activeSubscription.amountDkk, true)
       }
     }
@@ -253,16 +254,18 @@ export function yearlyTotals(payments: FirestoreRecord[], members: ReportingMemb
 
   for (const payment of payments) {
     if (!succeeded(payment)) continue
-    const date = paymentDate(payment.paidAt) ?? paymentDate(payment.createdAt)
+    const date = paymentDate(payment.paidAt || payment.createdAt)
     if (date) addPayment(date.getUTCFullYear(), Number(payment.amountDkk), isSubscription(payment))
   }
 
   return Object.keys(totals).map(Number).sort((a, b) => b - a).map(year => {
-    const total = totals[year]
+    const { totalOre, subscriptionOre, ...counts } = totals[year]
     return {
-      year, ...total,
-      avgPaymentDkk: total.payments ? total.totalAmountDkk / total.payments : null,
-      avgSubscriptionDkk: total.subscriptionPayments ? total.subscriptionTotalDkk / total.subscriptionPayments : null,
+      year, ...counts,
+      totalAmountDkk: totalOre / 100,
+      subscriptionTotalDkk: subscriptionOre / 100,
+      avgPaymentDkk: counts.payments ? totalOre / 100 / counts.payments : null,
+      avgSubscriptionDkk: counts.subscriptionPayments ? subscriptionOre / 100 / counts.subscriptionPayments : null,
     }
   })
 }

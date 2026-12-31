@@ -22,6 +22,8 @@ const amountFields = [
   ['defaultAmountDkk', 'Default DKK (required)'],
 ] as const
 
+const average = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })
+
 const totalColumns = [
   ['Amount DKK', 'Payments received in the calendar year. Next year includes expected subscription payments.'],
   ['Payments', 'Number of payments in the calendar year. Next year includes expected subscription payments.'],
@@ -173,11 +175,11 @@ export default function MembershipAdminPage() {
                 <Td>{t.year}</Td>
                 <Td isNumeric>{t.totalAmountDkk}</Td>
                 <Td isNumeric>{t.payments}</Td>
-                <Td isNumeric>{t.avgPaymentDkk?.toFixed(2) ?? '—'}</Td>
+                <Td isNumeric>{t.avgPaymentDkk == null ? '—' : average.format(t.avgPaymentDkk)}</Td>
                 <Td isNumeric>{t.count}</Td>
                 <Td isNumeric>{t.subscriptions}</Td>
                 <Td isNumeric>{t.subscriptionTotalDkk}</Td>
-                <Td isNumeric>{t.avgSubscriptionDkk?.toFixed(2) ?? '—'}</Td>
+                <Td isNumeric>{t.avgSubscriptionDkk == null ? '—' : average.format(t.avgSubscriptionDkk)}</Td>
               </Tr>
             ))}
           </Tbody>

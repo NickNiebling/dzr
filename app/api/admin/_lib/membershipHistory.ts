@@ -39,11 +39,12 @@ export function reportingMembers(
     const member: ReportingMember = members.get(sub.userId) ?? {
       id: sub.userId, name: sub.fullName, zwiftId: '', years: [], difYears: [], coverage: {},
     }
-    const renewal = subscriptionRenewal(sub, member.years, now)
+    const amountDkk = Number.isFinite(sub.amountDkk) && sub.amountDkk > 0 ? sub.amountDkk : null
+    const renewal = amountDkk ? subscriptionRenewal(sub, member.years, now) : null
     const activatedYear = paymentDate(sub.activatedAt ?? sub.createdAt)?.getUTCFullYear() ?? now.getUTCFullYear()
     if (renewal?.expected && activatedYear <= nextYear) member.coverage[nextYear] ??= 'subscription_expected'
     if (!member.years.length && !member.coverage[nextYear]) continue
-    member.activeSubscription = { amountDkk: sub.amountDkk, activatedYear, nextChargeDate: renewal?.nextChargeDate ?? null }
+    member.activeSubscription = { amountDkk, activatedYear, nextChargeDate: renewal?.nextChargeDate ?? null }
     members.set(sub.userId, member)
   }
   return [...members.values()]

@@ -503,17 +503,23 @@ export function describeSubscription(sub: SubscriptionDoc | null, now = new Date
 
 /** Read-only projection. A payment can reach Firestore before the agreement is updated. */
 export function subscriptionRenewal(sub: SubscriptionDoc, paidYears: number[], now: Date) {
-  const initial = initialPayment(sub)
-  if (sub.status !== 'active' || (initial && !initial.paidId)) return null
+  if (sub.status !== 'active') return null
+  const charges = { ...sub.charges }
+  const initial = initialPayment({ ...sub, charges })
+  if (initial && !initial.paidId) return null
 
   const coveredThroughYear = Math.max(sub.coveredThroughYear ?? 0, ...paidYears) || null
-  const year = nextChargeYear({ coveredThroughYear, charges: sub.charges }, now)
+  // Recover missing annual years from the due date just as the provider sync does.
+  for (const [id, charge] of Object.entries(charges)) {
+    if (!charge?.years?.length) charges[id] = { ...charge, years: chargeYears(sub, { id, due: charge?.due }) }
+  }
+  const year = nextChargeYear({ coveredThroughYear, charges }, now)
   const nextYear = now.getUTCFullYear() + 1
   let nextChargeDate = chargePlan(year, now)?.due ?? `${year}-01-01`
   let expected = year === nextYear
 
   // nextChargeYear skips debits already scheduled, even if they have not settled.
-  for (const charge of Object.values(sub.charges ?? {})) {
+  for (const charge of Object.values(charges)) {
     if (charge.granted || SETTLED_UNPAID.has(String(charge.status))) continue
     const [scheduledYear] = charge.years
     if (!scheduledYear || scheduledYear <= (sub.coveredThroughYear ?? 0) || paidYears.includes(scheduledYear)) continue
