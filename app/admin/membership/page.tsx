@@ -14,13 +14,25 @@ import GiftsTable from './GiftsTable'
 import { useMembershipDate } from '@/app/lib/useMembershipDate'
 import { isRenewalDate } from '@/app/lib/membershipOffer'
 import RenewalDate from './RenewalDate'
-import { Box, Button, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tr, useToast, HStack } from '@chakra-ui/react'
+import { Box, Button, Heading, Input, Table, TableContainer, Tbody, Td, Text, Th, Thead, Tooltip, Tr, useToast, HStack } from '@chakra-ui/react'
 
 const amountFields = [
   ['minAmountDkk', 'Min DKK'],
   ['maxAmountDkk', 'Max DKK'],
   ['defaultAmountDkk', 'Default DKK (required)'],
 ] as const
+
+const average = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })
+
+const totalColumns = [
+  ['Amount DKK', 'Payments received in the calendar year. Next year includes expected subscription payments.'],
+  ['Payments', 'Number of payments in the calendar year. Next year includes expected subscription payments.'],
+  ['Avg payment DKK', 'Average per payment. Memberships paid for in previous years do not affect the average.'],
+  ['Members', 'Unique members covered for the year, including expected renewals for next year.'],
+  ['Subscriptions', 'Unique members covered by subscription payments or an active agreement, including prepaid memberships.'],
+  ['Sub. total DKK', 'Subscription payments in the calendar year, including expected payments for next year.'],
+  ['Sub. avg DKK', 'Average per subscription payment. Prepaid memberships without a new charge do not affect the average.'],
+]
 
 export default function MembershipAdminPage() {
   const toast = useToast()
@@ -29,17 +41,13 @@ export default function MembershipAdminPage() {
   const [serverTime, setServerTime] = useState<number>()
   const today = useMembershipDate(serverTime)
   const year = Number(today.slice(0, 4))
-  const [totals, setTotals] = useState<ReturnType<typeof yearlyTotals>>([])
+  const [totals, setTotals] = useState<ReturnType<typeof yearlyTotals> | 'error'>([])
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
 
   const load = useCallback(async () => {
-    const [settingsRes, totalsRes] = await Promise.all([
-      fetch('/api/admin/membership/settings'),
-      fetch('/api/admin/membership/totals'),
-    ])
+    const settingsRes = await fetch('/api/admin/membership/settings')
     const s = await settingsRes.json()
-    const t = await totalsRes.json()
     if (!settingsRes.ok || !isRenewalDate(s?.renewalDate)) {
       throw new Error(s?.error || 'Could not load settings')
     }
@@ -51,7 +59,6 @@ export default function MembershipAdminPage() {
       maxAmountDkk: String(s.maxAmountDkk ?? ''),
       clubMemberRoleId: s.clubMemberRoleId || '',
     })
-    setTotals(t.totals || [])
     setLoadError('')
   }, [])
 
@@ -60,6 +67,16 @@ export default function MembershipAdminPage() {
       setLoadError(err instanceof Error ? err.message : 'Could not load settings')
     })
   }, [load])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setTotals([])
+    fetch('/api/admin/membership/totals', { signal: controller.signal })
+      .then(res => res.ok ? res.json() : Promise.reject())
+      .then(data => setTotals(data.totals))
+      .catch(() => { if (!controller.signal.aborted) setTotals('error') })
+    return () => controller.abort()
+  }, [year])
 
   async function save() {
     if (!settings) {
@@ -141,20 +158,28 @@ export default function MembershipAdminPage() {
           <Thead>
             <Tr>
               <Th color="gray.400">Year</Th>
-              <Th color="gray.400" isNumeric>Amount DKK</Th>
-              <Th color="gray.400" isNumeric>Payments</Th>
-              <Th color="gray.400" isNumeric>Avg payment DKK</Th>
-              <Th color="gray.400" isNumeric>Members</Th>
+              {totalColumns.map(([title, description]) => (
+                <Th key={title} color="gray.400" isNumeric>
+                  <Tooltip label={description}>
+                    <Text as="span" tabIndex={0} cursor="help" borderBottom="1px dotted">{title}</Text>
+                  </Tooltip>
+                </Th>
+              ))}
             </Tr>
           </Thead>
           <Tbody>
-            {totals.map((t) => (
+            {totals === 'error' ? (
+              <Tr><Td colSpan={8} role="alert" color="red.300">Could not load totals</Td></Tr>
+            ) : totals.map((t) => (
               <Tr key={t.year}>
                 <Td>{t.year}</Td>
                 <Td isNumeric>{t.totalAmountDkk}</Td>
                 <Td isNumeric>{t.payments}</Td>
-                <Td isNumeric>{t.avgPaymentDkk?.toFixed(2) ?? '—'}</Td>
+                <Td isNumeric>{t.avgPaymentDkk == null ? '—' : average.format(t.avgPaymentDkk)}</Td>
                 <Td isNumeric>{t.count}</Td>
+                <Td isNumeric>{t.subscriptions}</Td>
+                <Td isNumeric>{t.subscriptionTotalDkk}</Td>
+                <Td isNumeric>{t.avgSubscriptionDkk == null ? '—' : average.format(t.avgSubscriptionDkk)}</Td>
               </Tr>
             ))}
           </Tbody>

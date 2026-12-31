@@ -692,3 +692,119 @@ test('a cancelled payment stays blocked until a processing debit actually settle
   assert.equal((await read()).subscription.unsettled, false);
   assert.equal(mod.manualPaymentBlocker(await mod.syncSubscription('u1')), null);
 });
+
+const report = require('../../app/lib/difReport.ts');
+const { reportingMembers } = loadCommonJs(compile('api/admin/_lib/membershipHistory'), {
+  '@/app/lib/difReport': report,
+  '@/app/lib/membershipSubscription': setup().mod,
+  '@/app/lib/sharedConstants': {},
+  '@/app/utils/firebaseAdminConfig': {},
+});
+
+function adminReport(payments, subscriptions, now = at('2026-12-15')) {
+  const members = reportingMembers({ payments, memberships: [] }, subscriptions, now);
+  return { members, totals: report.yearlyTotals(payments, members, now) };
+}
+
+test('admin reports separate payment dates, subscription coverage and active agreements', () => {
+  const paid = 'paid', recurring = 'subscription_paid', expected = 'subscription_expected';
+  for (const [current, next, status, counts] of [
+    [paid, undefined, null, [0, 0]],
+    [paid, expected, 'active', [1, 1]],
+    [paid, paid, 'active', [1, 1]],
+    [recurring, expected, 'active', [1, 1]],
+    [recurring, recurring, 'active', [1, 1]],
+    [recurring, recurring, 'stopped', [1, 1]],
+    [paid, paid, 'stopped', [0, 0]],
+    [recurring, undefined, 'stopped', [1, 0]],
+  ]) {
+    const coversYears = next === current ? [2026, 2027] : [2026];
+    const payment = {
+      id: 'p', userId: 'u', status: 'succeeded', paidAt: '2026-09-10', amountDkk: 100, coversYears,
+      paymentProvider: current === recurring ? 'vipps-recurring' : 'vipps',
+    };
+    const agreement = { userId: 'u', status, activatedAt: '2026-10-01', amountDkk: 100, charges: {} };
+    const { members: [member], totals: [future, present] } = adminReport([payment], [agreement]);
+    assert.equal(Boolean(member.activeSubscription), status === 'active');
+    assert.deepEqual(member.years, coversYears);
+    assert.deepEqual(member.difYears, coversYears);
+    assert.deepEqual([member.coverage[2026], member.coverage[2027]], [current, next]);
+    if (status === 'active') assert.equal(member.activeSubscription.nextChargeDate, next === expected ? '2027-01-01' : '2028-01-01');
+    assert.deepEqual([present.subscriptions, future.subscriptions], counts);
+    assert.equal(present.subscriptionTotalDkk, current === recurring ? 100 : 0);
+    assert.equal(future.count, Number(!!next));
+    assert.equal(future.payments, Number(next === expected));
+    assert.equal(future.subscriptionTotalDkk, next === expected ? 100 : 0);
+    assert.equal(future.avgSubscriptionDkk, next === expected ? 100 : null);
+  }
+});
+
+test('renewal projections include outstanding charges and retries once, and wait for initial payment', () => {
+  const { mod } = setup();
+  const now = at('2026-12-31T23:59:59Z');
+  const sub = { status: 'active', coveredThroughYear: 2026, charges: {} };
+  const renewal = (changes, years = [2026], date = now) => mod.subscriptionRenewal({ ...sub, ...changes }, years, date);
+  for (const status of ['pending', 'expired', 'stopped']) assert.equal(renewal({ status }), null);
+  for (const status of ['FAILED', 'PENDING', 'CANCELLED']) {
+    assert.equal(renewal({ initialYears: [2026], initialChargeId: 'first', charges: { first: { years: [2026], status } } }), null);
+  }
+  assert.equal(renewal({ initialYears: [2026], initialChargeId: null }), null);
+  const retry = { years: [2027], status: 'FAILED' };
+  assert.equal(renewal({ charges: { retry } }).expected, true);
+  const charges = { retry, scheduled: { years: [2027], status: 'PROCESSING', due: '2027-01-03' } };
+  assert.deepEqual(renewal({ charges }), { nextChargeDate: '2027-01-03', expected: true });
+  assert.deepEqual(renewal({ charges }, [2026, 2027]), { nextChargeDate: '2028-01-01', expected: false });
+  assert.equal(renewal({}, [2026], at('2027-01-01T00:00:00Z')).expected, false);
+});
+
+test('prepaid subscribers affect membership counts but only new charges affect averages', () => {
+  const subscriptions = Array.from({ length: 100 }, (_, i) => ({
+    userId: String(i), status: 'active', activatedAt: '2026-05-01', amountDkk: i < 60 ? 100 : 150, charges: {},
+  }));
+  const payments = subscriptions.map(({ userId }, i) => ({
+    id: userId, userId, paidAt: '2025-12-10', status: 'succeeded', amountDkk: 100,
+    coversYears: i < 50 ? [2025, 2026, 2027] : [2025, 2026],
+  }));
+  const projected = adminReport(payments, subscriptions);
+  assert.equal(projected.totals.find(row => row.year === 2025).subscriptions, 0);
+  const charges = subscriptions.slice(50).map(({ userId, amountDkk }) => ({
+    id: 'charge' + userId, userId, paidAt: '2027-01-01', status: 'succeeded', amountDkk,
+    coversYears: [2027], paymentProvider: 'vipps-recurring',
+  }));
+  const paid = adminReport([...payments, ...charges], subscriptions, at('2027-01-03'));
+  for (const { totals } of [projected, paid]) {
+    const row = totals.find(total => total.year === 2027);
+    assert.deepEqual([row.subscriptions, row.subscriptionPayments, row.subscriptionTotalDkk, row.avgSubscriptionDkk], [100, 50, 7000, 140]);
+    assert.deepEqual([row.count, row.payments, row.totalAmountDkk, row.avgPaymentDkk], [100, 50, 7000, 140]);
+  }
+});
+
+test('an early subscription payment wins over overlapping coverage and a stale scheduled charge', () => {
+  const payment = { id: 'early', userId: 'u', status: 'succeeded', paidAt: '2026-12-30', amountDkk: 100, coversYears: [2027] };
+  const payments = [
+    { ...payment, paymentProvider: 'vipps-recurring', recurring: { agreementId: 'old' } },
+    { ...payment, id: 'manual', coversYears: [2026, 2027] },
+    { ...payment, id: 'failed', status: 'failed', paymentProvider: 'vipps-recurring', coversYears: [2026] },
+  ];
+  const charges = { annual: { years: [2027], status: 'PENDING', due: '2027-01-01' } };
+  const agreement = { userId: 'u', status: 'active', agreementId: 'new', amountDkk: 150, charges };
+  const { members: [member], totals: [future, present] } = adminReport(payments, [agreement], at('2026-12-31'));
+  assert.deepEqual(member.coverage, { 2026: 'paid', 2027: 'subscription_paid' });
+  assert.equal(member.activeSubscription.nextChargeDate, '2028-01-01');
+  assert.deepEqual([present.payments, present.subscriptionTotalDkk, present.avgSubscriptionDkk], [2, 100, 100]);
+  assert.deepEqual([future.subscriptions, future.payments, future.avgPaymentDkk], [1, 0, null]);
+});
+
+test('incomplete agreements cannot break paid history or create unpriced forecasts', () => {
+  const payment = { id: 'p', userId: 'u', status: 'succeeded', paidAt: '2026-05-01', coversYears: [2026], amountDkk: 100 };
+  const sub = { userId: 'u', status: 'active', amountDkk: 100 };
+  for (const changes of [{ initialYears: [2026], initialChargeId: 'missing' }, { amountDkk: -1 }, { amountDkk: undefined }]) {
+    const { members: [member], totals: [future] } = adminReport([payment], [{ ...sub, ...changes }]);
+    assert.deepEqual(member.coverage, { 2026: 'paid' });
+    assert.equal(future.payments, 0);
+  }
+  const charges = { annual: { status: 'PROCESSING', due: '2027-01-03' } };
+  const { members: [member], totals: [future] } = adminReport([payment], [{ ...sub, charges }]);
+  assert.equal(member.activeSubscription.nextChargeDate, '2027-01-03');
+  assert.equal(future.subscriptionTotalDkk, 100);
+});
