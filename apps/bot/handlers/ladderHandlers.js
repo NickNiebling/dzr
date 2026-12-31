@@ -139,6 +139,7 @@ function buildLadderTeamsOverview(teams) {
     const details = [
       `### ${escapeMarkdown(team.name).slice(0, 256)}`,
       `-# Kanal: ${channel}`,
+      `-# Rolle: ${team.roleId ? `<@&${team.roleId}>` : "Ikke angivet"}`,
       `-# Optakt: ${team.optaktMin || optaktMin} min før start`,
     ].join("\n");
     const links = [
