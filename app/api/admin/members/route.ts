@@ -1,14 +1,14 @@
 import { matchingAccount, readDemographics } from '@/app/api/admin/_lib/memberDemographics'
 import { parseZwiftId } from '@/app/lib/zwiftId'
-import { membershipHistory } from '@/app/api/admin/_lib/membershipHistory'
-import { memberAge, payingMembers } from '@/app/lib/difReport'
+import { membershipReport } from '@/app/api/admin/_lib/membershipHistory'
+import { memberAge, type ReportingMember } from '@/app/lib/difReport'
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/app/api/admin/_lib/auth'
 import { adminDb } from '@/app/utils/firebaseAdminConfig'
 import { COLLECTIONS, COMMUNITY_MEMBER_ROLE_ID } from '@/app/lib/sharedConstants'
 import { listGuildMembers } from '@/app/api/admin/_lib/discord'
 
-async function memberRows(paying: ReturnType<typeof payingMembers>, zwiftIds: Map<string, string>) {
+async function memberRows(paying: ReportingMember[], zwiftIds: Map<string, string>) {
   const members = paying.map(member => ({ ...member, zwiftId: zwiftIds.get(member.id) || member.zwiftId }))
   const ids = members.filter(member => parseZwiftId(member.zwiftId)).map(member => member.id)
   const stored = await readDemographics(ids)
@@ -31,10 +31,10 @@ export async function GET(req: Request) {
       String(doc.get('discordId') || doc.id), String(doc.get('zwiftId') || '').trim(),
     ])))
   if (type === 'paying') {
-    const [zwiftIds, { payments, memberships }] = await Promise.all([
-      users, membershipHistory('fullName', 'zwiftId'),
+    const [zwiftIds, { members: paying }] = await Promise.all([
+      users, membershipReport('fullName', 'zwiftId'),
     ])
-    const members = await memberRows(payingMembers(payments, memberships), zwiftIds)
+    const members = await memberRows(paying, zwiftIds)
     return NextResponse.json({ members, total: members.length })
   }
   const [zwiftIds, members] = await Promise.all([users, listGuildMembers(5000)])

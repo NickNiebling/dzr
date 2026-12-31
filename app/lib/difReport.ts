@@ -195,31 +195,75 @@ function succeeded(payment: FirestoreRecord) {
   return String(payment.status ?? '').trim().toLowerCase() === 'succeeded'
 }
 
-export function yearlyTotals(payments: FirestoreRecord[], memberships: FirestoreRecord[], now = new Date()) {
-  const totals: Record<number, { members: Set<string>; payments: number; totalAmountDkk: number }> = {}
+export type ReportingMember = {
+  id: string
+  name: string
+  zwiftId: string
+  years: number[]
+  difYears: number[]
+  coverage: Record<number, 'paid' | 'subscription_paid' | 'subscription_expected'>
+  activeSubscription?: { amountDkk: number; activatedYear: number; nextChargeDate: string | null }
+}
+
+function isSubscription(payment: FirestoreRecord) {
+  return payment.paymentProvider === 'vipps-recurring'
+}
+
+export function yearlyTotals(payments: FirestoreRecord[], members: ReportingMember[], now = new Date()) {
+  const totals: Record<number, {
+    count: number
+    subscriptions: number
+    payments: number
+    totalAmountDkk: number
+    subscriptionPayments: number
+    subscriptionTotalDkk: number
+  }> = {}
   function row(year: number) {
-    return totals[year] ??= { members: new Set<string>(), payments: 0, totalAmountDkk: 0 }
+    return totals[year] ??= {
+      count: 0, subscriptions: 0, payments: 0, totalAmountDkk: 0, subscriptionPayments: 0, subscriptionTotalDkk: 0,
+    }
+  }
+
+  function addPayment(year: number, amount: number, subscription: boolean) {
+    if (!Number.isFinite(amount)) return
+    const total = row(year)
+    total.payments++
+    total.totalAmountDkk += amount
+    if (subscription) {
+      total.subscriptionPayments++
+      total.subscriptionTotalDkk += amount
+    }
   }
 
   const lastYear = now.getUTCFullYear() + (now.getUTCMonth() >= 6 ? 1 : 0)
   for (let year = 2025; year <= lastYear; year++) row(year)
-  for (const { id, year } of paidMemberships(payments, memberships)) {
-    row(year).members.add(id)
+  for (const { coverage, activeSubscription } of members) {
+    for (const [key, status] of Object.entries(coverage)) {
+      const year = Number(key)
+      const total = row(year)
+      total.count++
+      if (status === 'subscription_paid' || (activeSubscription && year >= activeSubscription.activatedYear)) {
+        total.subscriptions++
+      }
+      if (status === 'subscription_expected' && activeSubscription) {
+        addPayment(year, activeSubscription.amountDkk, true)
+      }
+    }
   }
 
   for (const payment of payments) {
     if (!succeeded(payment)) continue
-    const date = paymentDate(payment.paidAt || payment.createdAt)
-    const amount = Number(payment.amountDkk)
-    if (!date || !Number.isFinite(amount)) continue
-    const total = row(date.getUTCFullYear())
-    total.payments++
-    total.totalAmountDkk += amount
+    const date = paymentDate(payment.paidAt) ?? paymentDate(payment.createdAt)
+    if (date) addPayment(date.getUTCFullYear(), Number(payment.amountDkk), isSubscription(payment))
   }
 
   return Object.keys(totals).map(Number).sort((a, b) => b - a).map(year => {
-    const { members, payments, totalAmountDkk } = totals[year]
-    return { year, count: members.size, payments, totalAmountDkk, avgPaymentDkk: payments ? totalAmountDkk / payments : null }
+    const total = totals[year]
+    return {
+      year, ...total,
+      avgPaymentDkk: total.payments ? total.totalAmountDkk / total.payments : null,
+      avgSubscriptionDkk: total.subscriptionPayments ? total.subscriptionTotalDkk / total.subscriptionPayments : null,
+    }
   })
 }
 
@@ -250,11 +294,11 @@ function* paidMemberships(payments: readonly FirestoreRecord[], memberships: rea
   }
 }
 
-export function payingMembers(payments: FirestoreRecord[], memberships: FirestoreRecord[]) {
-  const members = new Map<string, { id: string; name: string; zwiftId: string; years: number[]; difYears: number[] }>()
+export function payingMembersById(payments: FirestoreRecord[], memberships: FirestoreRecord[]) {
+  const members = new Map<string, ReportingMember>()
   const nameDates = new Map<string, number>()
   for (const { id, payment, year, timestamp, eligible } of paidMemberships(payments, memberships)) {
-    const member = members.get(id) ?? { id, name: '', zwiftId: '', years: [], difYears: [] }
+    const member: ReportingMember = members.get(id) ?? { id, name: '', zwiftId: '', years: [], difYears: [], coverage: {} }
     const name = String(payment.fullName || '').trim()
     const date = timestamp?.getTime() ?? -Infinity
     if (name && (!member.name || date > (nameDates.get(id) ?? -Infinity))) {
@@ -262,11 +306,13 @@ export function payingMembers(payments: FirestoreRecord[], memberships: Firestor
       nameDates.set(id, date)
     }
     member.zwiftId ||= String(payment.zwiftId || '').trim()
-    if (!member.years.includes(year)) member.years.push(year)
+    if (!member.coverage[year]) member.years.push(year)
+    if (isSubscription(payment)) member.coverage[year] = 'subscription_paid'
+    else member.coverage[year] ??= 'paid'
     if (eligible && !member.difYears.includes(year)) member.difYears.push(year)
     members.set(id, member)
   }
-  return [...members.values()]
+  return members
 }
 
 export function getDifEligibility(

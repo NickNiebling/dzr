@@ -1,7 +1,7 @@
 'use client'
 
 import {
-  Box, Button, Flex, FormControl, FormLabel, HStack, Input, Stack,
+  Box, Button, Flex, FormControl, FormLabel, HStack, Input, Select, Stack,
   Table, Tbody, Td, Text, Th, Thead, Tr,
 } from '@chakra-ui/react'
 import {
@@ -15,7 +15,7 @@ type DataTableProps<TData> = {
   columns: TableOptions<TData>['columns']
   label?: string
   total?: number
-  filterLabels?: Record<string, string>
+  filterLabels?: Record<string, string | { label: string; options: string[] }>
   initialSorting?: SortingState
   getRowId?: TableOptions<TData>['getRowId']
 }
@@ -56,20 +56,21 @@ export default function DataTable<TData>({
           <Input size="sm" bg="gray.900" value={table.getState().globalFilter} onChange={(event) => table.setGlobalFilter(event.target.value)} />
         </FormControl>
         {table.getAllLeafColumns().map((column) => {
-          const filterLabel = filterLabels[column.id]
-          if (!filterLabel || !column.getCanFilter()) return null
+          const filter = filterLabels[column.id]
+          if (!filter || !column.getCanFilter()) return null
+          const value = String(column.getFilterValue() ?? '')
+          const update = (text: string) => column.setFilterValue(text.trim() ? text : undefined)
           return (
-            <FormControl key={column.id} w={{ base: 'full', sm: '9rem' }}>
-              <FormLabel fontSize="sm" mb={1}>{filterLabel}</FormLabel>
-              <Input
-                size="sm"
-                bg="gray.900"
-                value={String(column.getFilterValue() ?? '')}
-                onChange={(event) => {
-                  const value = event.currentTarget.value
-                  column.setFilterValue(value.trim() ? value : undefined)
-                }}
-              />
+            <FormControl key={column.id} w={{ base: 'full', sm: typeof filter === 'string' ? '9rem' : 'auto' }}>
+              <FormLabel fontSize="sm" mb={1}>{typeof filter === 'string' ? filter : filter.label}</FormLabel>
+              {typeof filter === 'string' ? (
+                <Input size="sm" bg="gray.900" value={value} onChange={event => update(event.target.value)} />
+              ) : (
+                <Select size="sm" bg="gray.900" value={value} onChange={event => update(event.target.value)}>
+                  <option value="">All</option>
+                  {filter.options.map(option => <option key={option}>{option}</option>)}
+                </Select>
+              )}
             </FormControl>
           )
         })}

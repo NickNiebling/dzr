@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { zwiftIdIssue } from './zwiftId.ts'
 import { fetchRiderDemographics } from '../utils/fetchZPdata.ts'
-import { memberAge, yearlyTotals, buildDifReport, getDifEligibility, payingMembers, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
+import { memberAge, yearlyTotals, buildDifReport, getDifEligibility, payingMembersById, mergeMemberDemographics, paymentDate, possibleBirthYears } from './difReport.ts'
 
 const payment = (id: string, paidAt: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -297,26 +297,30 @@ test('ZwiftRacing demographics distinguish empty matches from configuration and 
 })
 
 test('paying members merge legacy and repeat payments and keep late coverage separate from DIF', () => {
-  const members = payingMembers([
+  const members = payingMembersById([
     payment('legacy', '2025-10-01', { userId: '', fullName: 'Old name', coversYears: [], coveredThroughYear: 2025 }),
     payment('renewal', '2025-12-01', { userId: 'one', coversYears: [2025, 2026, 2030], fullName: 'Ada' }),
     payment('failed', '2025-01-01', { status: 'failed' }),
   ], [{ id: 'one', lastPaymentId: 'legacy' }])
-  assert.deepEqual(members, [
-    { id: 'one', name: 'Ada', zwiftId: '', years: [2025, 2026, 2030], difYears: [2026, 2030] },
+  assert.deepEqual([...members.values()], [
+    { id: 'one', name: 'Ada', zwiftId: '', years: [2025, 2026, 2030], difYears: [2026, 2030],
+      coverage: { 2025: 'paid', 2026: 'paid', 2030: 'paid' } },
   ])
 })
 
 test('yearly totals count unique members by coverage and payments by receipt date', () => {
-  const totals = yearlyTotals([
+  const payments = [
     payment('a', '2025-12-01', { coversYears: [2025, 2026], amountDkk: 100 }),
     payment('b', '2025-12-02', { userId: 'a', amountDkk: 25 }),
     payment('c', '2025-12-03', { status: 'failed', amountDkk: 99 }),
     payment('legacy', '2025-12-04', { userId: '', coversYears: [], coveredThroughYear: 2026, amountDkk: 10 }),
-  ], [{ id: 'other', lastPaymentId: 'legacy' }], new Date('2025-01-01'))
+  ]
+  const members = payingMembersById(payments, [{ id: 'other', lastPaymentId: 'legacy' }])
+  const totals = yearlyTotals(payments, [...members.values()], new Date('2025-01-01'))
+  const noSubscriptions = { subscriptions: 0, subscriptionPayments: 0, subscriptionTotalDkk: 0, avgSubscriptionDkk: null }
   assert.deepEqual(totals, [
-    { year: 2026, count: 2, payments: 0, totalAmountDkk: 0, avgPaymentDkk: null },
-    { year: 2025, count: 1, payments: 3, totalAmountDkk: 135, avgPaymentDkk: 45 },
+    { year: 2026, ...noSubscriptions, count: 2, payments: 0, totalAmountDkk: 0, avgPaymentDkk: null },
+    { year: 2025, ...noSubscriptions, count: 1, payments: 3, totalAmountDkk: 135, avgPaymentDkk: 45 },
   ])
 })
 
