@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Box, Button, Heading, HStack, Select, Text, Tooltip } from '@chakra-ui/react'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { MemberRow } from '@/app/api/admin/members/route'
@@ -42,17 +42,17 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   const [members, setMembers] = useState<MemberRow[] | 'idle' | 'loading' | 'error'>('idle')
   const [filter, setFilter] = useState('all')
 
-  async function load() {
+  const requested = members !== 'idle' && members !== 'error'
+  useEffect(() => {
+    if (!requested) return
+    const controller = new AbortController()
     setMembers('loading')
-    try {
-      const response = await fetch('/api/admin/members?type=paying')
-      const body = await response.json()
-      if (!response.ok || !Array.isArray(body.members)) throw new Error()
-      setMembers(body.members)
-    } catch {
-      setMembers('error')
-    }
-  }
+    fetch('/api/admin/members?type=paying', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject())
+      .then(body => setMembers(Array.isArray(body.members) ? body.members : 'error'))
+      .catch(() => { if (!controller.signal.aborted) setMembers('error') })
+    return () => controller.abort()
+  }, [requested, currentYear])
 
   const filtered = useMemo(() => {
     if (!Array.isArray(members)) return
@@ -65,7 +65,7 @@ export default function MembersTable({ currentYear, reportYear }: { currentYear:
   const { rows, selector } = useZwiftIssues(filtered)
 
   if (!Array.isArray(members) || !rows) return <>
-    <Button onClick={load} isLoading={members === 'loading'} loadingText="Loading members">Load members</Button>
+    <Button onClick={() => setMembers('loading')} isLoading={members === 'loading'} loadingText="Loading members">Load members</Button>
     {members === 'error' && <Text role="alert" color="red.300">Could not load members</Text>}
   </>
 

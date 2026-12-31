@@ -189,7 +189,7 @@ export default function MembershipAdminPage() {
       <HStack wrap="wrap" align="start" spacing={4}>
         <MissingRiderIds.Provider value={report?.missingRiderIds ?? []}>
           <PaymentsTable />
-          <MembersTable key={year} currentYear={year} reportYear={report?.year ?? year} />
+          <MembersTable currentYear={year} reportYear={report?.year ?? year} />
         </MissingRiderIds.Provider>
       </HStack>
     </AdminShell>
