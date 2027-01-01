@@ -50,7 +50,7 @@ function computeNextStep(facts) {
   return "done";
 }
 
-/** Simulated statuses for /onboarding_preview. Each yields the step its name says. */
+/** Simulated statuses for /preview_dm_onboarding. Each yields the step its name says. */
 const PREVIEW_PRESETS = {
   fresh_unpaid: { verified: false, missingCriteria: [ZWIFT_ID_CRITERION], paidClubMember: false, clubRole: false },
   paid_no_zwift: { verified: false, missingCriteria: [ZWIFT_ID_CRITERION], paidClubMember: true, clubRole: true },

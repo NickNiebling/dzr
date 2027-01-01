@@ -197,9 +197,9 @@ const commands = [
         .setMaxValue(365)
     )
     .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
-  // onboarding_preview (admin only)
+  // preview_dm_onboarding (admin only)
   new SlashCommandBuilder()
-    .setName("onboarding_preview")
+    .setName("preview_dm_onboarding")
     .setDescription("Send yourself the onboarding DM for a simulated member status (admin only)")
     .addStringOption(option =>
       option
@@ -254,7 +254,7 @@ const commands = [
     .setDescription("Bot DMs per step (sent, closed, engaged, converted, silent) and recent announcements (admin only)")
     .setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator),
   new SlashCommandBuilder()
-    .setName("announcer_preview_dm")
+    .setName("preview_dm_reminder")
     .setDescription("Send yourself a DM reminder as members get it (admin only)")
     .addStringOption(option =>
       option
