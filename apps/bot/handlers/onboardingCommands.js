@@ -59,7 +59,7 @@ async function previewDm(preset, userId) {
 }
 
 /**
- * /onboarding_preview: send yourself the DM a member in the given status would get, and show the
+ * /preview_dm_onboarding: send yourself the DM a member in the given status would get, and show the
  * public line. Uses the real templates and live fees/teams, and writes nothing.
  */
 async function handleOnboardingPreview(interaction) {
@@ -91,7 +91,7 @@ async function handleOnboardingPreview(interaction) {
     }
     await interaction.editReply({ content: `✅ DM sendt for status \`${preset}\` (${keys.join(" + ")}). Intet er gemt.\n\n${publicText}` });
   } catch (error) {
-    console.error("❌ onboarding_preview Error:", error);
+    console.error("❌ preview_dm_onboarding Error:", error);
     await interaction.editReply({ content: "⚠️ Preview failed: " + error.message });
   }
 }
